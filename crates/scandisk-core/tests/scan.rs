@@ -1,0 +1,392 @@
+//! Tests d'intégration du moteur : arborescences générées dans un dossier temporaire,
+//! tailles attendues vérifiées.
+
+// Fichier de tests : un échec doit faire paniquer immédiatement.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use scandisk_core::export::{self, ExportMeta};
+use scandisk_core::{
+    CancelToken, NodeFlags, NodeId, Progress, ScanEvent, ScanOptions, ScanOutcome, Tree, scan,
+    spawn_scan,
+};
+
+/// Dossier temporaire supprimé à la fin du test (pas de dépendance `tempfile`).
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> TempDir {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("scandisk-test-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        TempDir(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Contenu pseudo-aléatoire (incompressible) de `len` octets.
+fn write_file(path: &Path, len: usize) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15 ^ len as u64;
+    let data: Vec<u8> = (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .collect();
+    let mut f = File::create(path).unwrap();
+    f.write_all(&data).unwrap();
+    f.sync_all().unwrap();
+}
+
+fn run(root: &Path, options: &ScanOptions) -> ScanOutcome {
+    scan(root, options, &CancelToken::new(), &Progress::new()).unwrap()
+}
+
+fn run_default(root: &Path) -> ScanOutcome {
+    run(root, &ScanOptions::default())
+}
+
+/// Cherche un nœud par chemin relatif à la racine.
+fn find(tree: &Tree, rel: &str) -> NodeId {
+    let target = tree.root_path().join(rel);
+    tree.iter()
+        .map(|(id, _)| id)
+        .find(|&id| tree.path(id) == target)
+        .unwrap_or_else(|| panic!("{rel} introuvable"))
+}
+
+#[test]
+fn sizes_and_counts_are_aggregated() {
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("a.bin"), 1000);
+    write_file(&tmp.path().join("sub/b.bin"), 5000);
+    write_file(&tmp.path().join("sub/deeper/c.bin"), 0);
+    fs::create_dir(tmp.path().join("empty")).unwrap();
+
+    let out = run_default(tmp.path());
+    let tree = &out.tree;
+    assert!(!out.cancelled);
+    assert_eq!(out.errors, 0);
+    assert_eq!(tree.root().logical, 6000);
+    assert_eq!(tree.root().files, 3);
+    assert_eq!(tree.root().dirs, 3);
+    let sub = tree.get(find(tree, "sub"));
+    assert_eq!(sub.logical, 5000);
+    assert_eq!((sub.files, sub.dirs), (2, 1));
+    // La taille allouée d'un dossier est la somme de celles de ses fichiers.
+    let alloc_sum: u64 = tree
+        .iter()
+        .filter(|(_, n)| !n.is_dir())
+        .map(|(_, n)| n.allocated)
+        .sum();
+    assert_eq!(tree.root().allocated, alloc_sum);
+    assert!(tree.root().modified_secs().is_some());
+}
+
+#[test]
+fn allocated_covers_dense_files() {
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("dense.bin"), 1 << 20);
+    let out = run_default(tmp.path());
+    let node = out.tree.get(find(&out.tree, "dense.bin"));
+    assert_eq!(node.logical, 1 << 20);
+    assert!(node.allocated >= node.logical, "allouée {}", node.allocated);
+}
+
+// Sous Windows, `set_len` ne crée pas de fichier creux (il faut FSCTL_SET_SPARSE) :
+// ce cas se vérifie à la main (`fsutil sparse setflag`, voir docs/DECISIONS.md).
+#[cfg(unix)]
+#[test]
+fn sparse_file_has_small_allocation() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("sparse.img");
+    let f = File::create(&path).unwrap();
+    f.set_len(256 << 20).unwrap();
+    drop(f);
+
+    let out = run_default(tmp.path());
+    let node = out.tree.get(find(&out.tree, "sparse.img"));
+    assert_eq!(node.logical, 256 << 20);
+    assert!(node.allocated < 1 << 20, "allouée {}", node.allocated);
+    assert_eq!(out.tree.root().allocated, node.allocated);
+}
+
+#[test]
+fn hard_links_are_counted_once() {
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("a/original.bin"), 100_000);
+    fs::create_dir(tmp.path().join("b")).unwrap();
+    fs::hard_link(
+        tmp.path().join("a/original.bin"),
+        tmp.path().join("b/link.bin"),
+    )
+    .unwrap();
+    fs::hard_link(
+        tmp.path().join("a/original.bin"),
+        tmp.path().join("b/link2.bin"),
+    )
+    .unwrap();
+
+    let out = run_default(tmp.path());
+    let tree = &out.tree;
+    assert_eq!(tree.root().logical, 100_000);
+    assert_eq!(tree.root().files, 3);
+    let dups = tree
+        .iter()
+        .filter(|(_, n)| n.flags.contains(NodeFlags::HARDLINK_DUP))
+        .count();
+    assert_eq!(dups, 2);
+    // Chaque doublon garde sa taille affichable.
+    for (_, n) in tree.iter().filter(|(_, n)| !n.is_dir()) {
+        assert_eq!(n.logical, 100_000);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_are_not_followed_by_default() {
+    let tmp = TempDir::new();
+    let outside = TempDir::new();
+    write_file(&outside.path().join("big.bin"), 1 << 20);
+    write_file(&tmp.path().join("small.bin"), 10);
+    std::os::unix::fs::symlink(outside.path(), tmp.path().join("to_dir")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("big.bin"), tmp.path().join("to_file")).unwrap();
+
+    let out = run_default(tmp.path());
+    let tree = &out.tree;
+    let to_dir = tree.get(find(tree, "to_dir"));
+    assert!(to_dir.flags.contains(NodeFlags::LINK));
+    assert!(!to_dir.is_dir());
+    // Taille d'un lien symbolique = longueur du chemin cible.
+    let link_len = outside.path().as_os_str().len() as u64;
+    assert_eq!(to_dir.logical, link_len);
+    assert!(tree.root().logical < 1 << 20);
+    assert_eq!(tree.root().files, 3);
+    assert_eq!(tree.root().dirs, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn follow_links_counts_targets_once() {
+    let tmp = TempDir::new();
+    let outside = TempDir::new();
+    write_file(&outside.path().join("big.bin"), 1 << 20);
+    write_file(&tmp.path().join("inner/data.bin"), 4000);
+    std::os::unix::fs::symlink(outside.path(), tmp.path().join("to_outside")).unwrap();
+    // Deux liens vers un même fichier interne + un lien vers son dossier : pas de double compte.
+    std::os::unix::fs::symlink(tmp.path().join("inner/data.bin"), tmp.path().join("l1")).unwrap();
+    std::os::unix::fs::symlink(tmp.path().join("inner"), tmp.path().join("l_inner")).unwrap();
+
+    let options = ScanOptions {
+        follow_links: true,
+        ..ScanOptions::default()
+    };
+    let out = run(tmp.path(), &options);
+    let tree = &out.tree;
+    assert_eq!(tree.root().logical, (1 << 20) + 4000);
+    let to_outside = tree.get(find(tree, "to_outside"));
+    assert!(to_outside.flags.contains(NodeFlags::LINK | NodeFlags::DIR));
+    assert_eq!(to_outside.logical, 1 << 20);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_loops_terminate() {
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("a/f.bin"), 123);
+    std::os::unix::fs::symlink(tmp.path(), tmp.path().join("a/back_to_root")).unwrap();
+    std::os::unix::fs::symlink("..", tmp.path().join("a/parent")).unwrap();
+
+    let options = ScanOptions {
+        follow_links: true,
+        ..ScanOptions::default()
+    };
+    let out = run(tmp.path(), &options);
+    assert_eq!(out.tree.root().logical, 123);
+    assert!(out.tree.len() < 10, "{} nœuds", out.tree.len());
+    let skipped = out
+        .tree
+        .iter()
+        .filter(|(_, n)| n.flags.contains(NodeFlags::SKIPPED))
+        .count();
+    assert_eq!(skipped, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_directory_is_reported_not_fatal() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("ok.bin"), 500);
+    write_file(&tmp.path().join("locked/secret.bin"), 9999);
+    let locked = tmp.path().join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    // Sous root, les permissions ne bloquent rien : le test n'a alors pas de sens.
+    let is_root = fs::read_dir(&locked).is_ok();
+
+    let out = run_default(tmp.path());
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    if is_root {
+        return;
+    }
+    let tree = &out.tree;
+    assert_eq!(out.errors, 1);
+    assert!(
+        tree.get(find(tree, "locked"))
+            .flags
+            .contains(NodeFlags::ERROR)
+    );
+    assert_eq!(tree.root().logical, 500);
+    assert!(!out.cancelled);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn non_utf8_names_round_trip() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = TempDir::new();
+    let name = OsStr::from_bytes(b"caf\xe9.txt");
+    let path = tmp.path().join(name);
+    // Certains systèmes de fichiers refusent les noms non UTF-8 : rien à tester alors.
+    if File::create(&path).is_err() {
+        return;
+    }
+    let out = run_default(tmp.path());
+    let (id, _) = out.tree.iter().find(|(_, n)| n.name() == name).unwrap();
+    assert_eq!(out.tree.path(id), path);
+    assert!(out.tree.path(id).exists());
+}
+
+#[test]
+fn excluded_directories_are_skipped() {
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("keep/a.bin"), 100);
+    write_file(&tmp.path().join("skip/b.bin"), 100_000);
+    let options = ScanOptions {
+        excluded: vec![fs::canonicalize(tmp.path()).unwrap().join("skip")],
+        ..ScanOptions::default()
+    };
+    let out = run(tmp.path(), &options);
+    let skip = out.tree.get(find(&out.tree, "skip"));
+    assert!(skip.flags.contains(NodeFlags::SKIPPED));
+    assert_eq!(skip.logical, 0);
+    assert_eq!(out.tree.root().logical, 100);
+}
+
+#[test]
+fn cancelled_scan_returns_partial_tree() {
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("a/b.bin"), 10);
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let out = scan(
+        tmp.path(),
+        &ScanOptions::default(),
+        &cancel,
+        &Progress::new(),
+    )
+    .unwrap();
+    assert!(out.cancelled);
+    assert_eq!(out.tree.len(), 1);
+}
+
+#[test]
+fn root_errors_are_reported() {
+    let tmp = TempDir::new();
+    let missing = tmp.path().join("absent");
+    assert!(
+        scan(
+            &missing,
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &Progress::new()
+        )
+        .is_err()
+    );
+    write_file(&tmp.path().join("file.bin"), 1);
+    let file = tmp.path().join("file.bin");
+    assert!(
+        scan(
+            &file,
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &Progress::new()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn background_scan_matches_synchronous_scan() {
+    let tmp = TempDir::new();
+    for i in 0..50 {
+        write_file(&tmp.path().join(format!("d{}/f{i}.bin", i % 7)), i * 100);
+    }
+    let sync = run_default(tmp.path());
+
+    let handle = spawn_scan(tmp.path(), ScanOptions::default(), Duration::from_millis(5)).unwrap();
+    let mut finished = false;
+    for event in handle.events() {
+        if let ScanEvent::Finished(summary) = event {
+            assert!(!summary.cancelled);
+            assert_eq!(summary.progress.files, 50);
+            finished = true;
+            break;
+        }
+    }
+    assert!(finished);
+    let tree = handle.join();
+    assert_eq!(tree.root().logical, sync.tree.root().logical);
+    assert_eq!(tree.root().allocated, sync.tree.root().allocated);
+    assert_eq!(tree.len(), sync.tree.len());
+}
+
+#[test]
+fn exports_are_well_formed() {
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("x/y.bin"), 2048);
+    write_file(&tmp.path().join("z.bin"), 10);
+    let out = run_default(tmp.path());
+
+    let mut json = Vec::new();
+    export::write_json(&out.tree, ExportMeta::default(), None, &mut json).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(value["tree"]["logical"], 2058);
+    assert_eq!(value["tree"]["children"][0]["name"], "x");
+    assert_eq!(value["tree"]["children"][0]["children"][0]["logical"], 2048);
+
+    let mut shallow = Vec::new();
+    export::write_json(&out.tree, ExportMeta::default(), Some(0), &mut shallow).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&shallow).unwrap();
+    assert!(value["tree"].get("children").is_none());
+
+    let mut csv = Vec::new();
+    export::write_csv(&out.tree, None, &mut csv).unwrap();
+    let text = String::from_utf8(csv).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 1 + 4); // en-tête + racine, x, y.bin, z.bin
+    assert!(lines[1].contains(";2058;"));
+    assert!(lines[2].ends_with(";Dossier;1;2048;") || lines[2].contains(";Dossier;1;2048;"));
+}

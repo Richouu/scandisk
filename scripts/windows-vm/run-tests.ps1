@@ -1,0 +1,279 @@
+# Tests ScanDisk sur un vrai Windows (exécuté dans la VM par logon.cmd).
+# Compatible Windows PowerShell 5.1. Écrit tout dans <clé USB>\results\.
+#
+# Contenu attendu sur la clé USB :
+#   bin\scandisk-cli.exe   CLI compilé en release
+#   bin\tests\*.exe        binaires de test cargo (unitaires + intégration)
+param([Parameter(Mandatory = $true)][string]$Usb)
+
+$ErrorActionPreference = 'Continue'
+# Le CLI écrit en UTF-8 quand sa sortie est redirigée : PowerShell doit la lire ainsi.
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$OutputEncoding = [Text.Encoding]::UTF8
+$Results = Join-Path $Usb 'results'
+New-Item -ItemType Directory -Force $Results | Out-Null
+$LogFile = Join-Path $Results 'results.txt'
+$Work = 'C:\scandisk-work'
+$script:Failures = 0
+
+function Log([string]$Message) {
+    Add-Content -Path $LogFile -Value $Message -Encoding UTF8
+    Write-Output $Message
+}
+
+function Check([string]$Label, [bool]$Ok, [string]$Detail) {
+    $status = if ($Ok) { 'OK   ' } else { 'ÉCHEC' }
+    if (-not $Ok) { $script:Failures++ }
+    Log "$status  $Label — $Detail"
+}
+
+# Valeurs de référence calculées directement avec l'API Win32, indépendamment de ScanDisk.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ScanDiskRef {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetCompressedFileSizeW(string path, out uint high);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool GetDiskFreeSpaceW(string root, out uint spc, out uint bps, out uint free, out uint total);
+    public static ulong Cluster(string root) {
+        uint s, b, f, t;
+        GetDiskFreeSpaceW(root, out s, out b, out f, out t);
+        return (ulong)s * b;
+    }
+    // Renvoie ulong.MaxValue si l'API échoue (ex. alias d'exécution d'applications).
+    public static ulong Allocated(string path, ulong cluster) {
+        uint high;
+        uint low = GetCompressedFileSizeW(path, out high);
+        if (low == 0xFFFFFFFF && Marshal.GetLastWin32Error() != 0) return ulong.MaxValue;
+        ulong size = ((ulong)high << 32) | low;
+        return (size + cluster - 1) / cluster * cluster;
+    }
+}
+'@
+
+# --- Préparation ----------------------------------------------------------------------
+# rd sur un chemin \\?\ : supprime aussi les chemins > 260 caractères (Remove-Item de
+# PowerShell 5.1 échoue dessus) et ne suit pas les jonctions.
+if (Test-Path $Work) { cmd /c rd /s /q "\\?\$Work" }
+if (Test-Path $Work) { Log "Impossible de nettoyer $Work : arrêt"; Set-Content (Join-Path $Results 'DONE') 'erreur'; exit 1 }
+New-Item -ItemType Directory -Force "$Work\tmp", "$Work\cases" | Out-Null
+Copy-Item -Recurse (Join-Path $Usb 'bin') "$Work\bin"
+$Cli = "$Work\bin\scandisk-cli.exe"
+$Cases = "$Work\cases"
+$Cluster = [ScanDiskRef]::Cluster('C:\')
+
+$os = Get-CimInstance Win32_OperatingSystem
+Log "=== ScanDisk — tests Windows ($(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) ==="
+Log "Système : $($os.Caption) $($os.Version), $((Get-CimInstance Win32_Processor | Select-Object -First 1).NumberOfLogicalProcessors) processeurs logiques"
+Log "Cluster C: : $Cluster octets"
+Log ''
+
+function Invoke-Scan([string]$Path, [string[]]$Extra = @()) {
+    $json = "$Work\tmp\scan-$([guid]::NewGuid()).json"
+    & $Cli $Path --top 0 -q --json $json @Extra | Out-Null
+    $result = Get-Content -Raw -Encoding UTF8 $json | ConvertFrom-Json
+    Remove-Item $json
+    return $result
+}
+
+function Find-Node($Node, [string]$Name) {
+    if ($Node.name -eq $Name) { return $Node }
+    foreach ($child in @($Node.children)) {
+        if ($null -ne $child) {
+            $found = Find-Node $child $Name
+            if ($null -ne $found) { return $found }
+        }
+    }
+    return $null
+}
+
+function Count-Flag($Node, [string]$Flag) {
+    $n = if (@($Node.flags) -contains $Flag) { 1 } else { 0 }
+    foreach ($child in @($Node.children)) {
+        if ($null -ne $child) { $n += Count-Flag $child $Flag }
+    }
+    return $n
+}
+
+function New-CompressibleFile([string]$Path, [int]$Mib) {
+    $line = [Text.Encoding]::ASCII.GetBytes(('ScanDisk compressible ' * 40) + "`r`n")
+    $stream = [IO.File]::Create($Path)
+    $total = 0
+    while ($total -lt $Mib * 1MB) { $stream.Write($line, 0, $line.Length); $total += $line.Length }
+    $stream.SetLength($Mib * 1MB)
+    $stream.Close()
+}
+
+function New-RandomFile([string]$Path, [int]$Bytes) {
+    $data = New-Object byte[] $Bytes
+    (New-Object Random 42).NextBytes($data)
+    [IO.File]::WriteAllBytes($Path, $data)
+}
+
+# --- 1. Tests cargo -------------------------------------------------------------------
+Log '--- Tests cargo (unitaires + intégration) ---'
+$env:TEMP = "$Work\tmp"
+$env:TMP = "$Work\tmp"
+foreach ($exe in Get-ChildItem "$Work\bin\tests\*.exe") {
+    $out = & $exe.FullName 2>&1 | Out-String
+    $summary = ($out -split "`n" | Where-Object { $_ -match 'test result' }) -join ' '
+    Check "cargo $($exe.BaseName)" ($LASTEXITCODE -eq 0) $summary.Trim()
+    if ($LASTEXITCODE -ne 0) { Log $out }
+}
+Log ''
+
+# --- 2. Cas réels ---------------------------------------------------------------------
+Log '--- Cas Windows réels ---'
+
+# Compression NTFS classique
+$d = New-Item -ItemType Directory "$Cases\ntfs"
+New-CompressibleFile "$d\text.txt" 16
+compact /c /q "$d\text.txt" | Out-Null
+$node = Find-Node (Invoke-Scan $d).tree 'text.txt'
+$ref = [ScanDiskRef]::Allocated("$d\text.txt", $Cluster)
+Check 'Compression NTFS' (($node.allocated -eq $ref) -and ($node.allocated -lt $node.logical / 4)) "logique $($node.logical), allouée $($node.allocated), référence $ref"
+
+# Compression WOF / CompactOS (point d'analyse)
+$d = New-Item -ItemType Directory "$Cases\wof"
+New-CompressibleFile "$d\wof.bin" 16
+$compactOut = compact /c /exe:xpress8k "$d\wof.bin" 2>&1 | Out-String
+$attrs = (Get-Item "$d\wof.bin").Attributes
+$rawRef = [ScanDiskRef]::Allocated("$d\wof.bin", 1)
+Log "  diagnostic WOF : attributs [$attrs], GetCompressedFileSizeW brut $rawRef"
+Log ("  compact : " + (($compactOut -split "`n" | Where-Object { $_.Trim() }) -join ' | '))
+$node = Find-Node (Invoke-Scan $d).tree 'wof.bin'
+$ref = [ScanDiskRef]::Allocated("$d\wof.bin", $Cluster)
+Check 'Compression WOF (CompactOS)' (($node.allocated -eq $ref) -and ($node.allocated -lt $node.logical / 2) -and -not (@($node.flags) -contains 'link')) "logique $($node.logical), allouée $($node.allocated), référence $ref, indicateurs [$(@($node.flags) -join ',')]"
+
+# Fichier creux
+$d = New-Item -ItemType Directory "$Cases\sparse"
+fsutil file createnew "$d\sparse.bin" 268435456 | Out-Null
+fsutil sparse setflag "$d\sparse.bin" | Out-Null
+fsutil sparse setrange "$d\sparse.bin" 0 268435456 | Out-Null
+$node = Find-Node (Invoke-Scan $d).tree 'sparse.bin'
+$ref = [ScanDiskRef]::Allocated("$d\sparse.bin", $Cluster)
+Check 'Fichier creux (256 Mio)' (($node.logical -eq 268435456) -and ($node.allocated -eq $ref) -and ($node.allocated -lt 1MB)) "logique $($node.logical), allouée $($node.allocated), référence $ref"
+
+# Liens durs
+$d = New-Item -ItemType Directory "$Cases\hardlinks"
+New-RandomFile "$d\h1.bin" 100000
+New-Item -ItemType HardLink -Path "$d\h2.bin" -Target "$d\h1.bin" | Out-Null
+New-Item -ItemType HardLink -Path "$d\h3.bin" -Target "$d\h1.bin" | Out-Null
+$tree = (Invoke-Scan $d).tree
+$dups = Count-Flag $tree 'hardlink_dup'
+Check 'Liens durs comptés une fois' (($tree.logical -eq 100000) -and ($tree.files -eq 3) -and ($dups -eq 2)) "total $($tree.logical), fichiers $($tree.files), doublons $dups"
+
+# Chemin long (> 260 caractères)
+$long = "\\?\$Cases\long"
+for ($i = 1; $i -le 25; $i++) { $long += ('\segment_numero_{0:D2}' -f $i) }
+[IO.Directory]::CreateDirectory($long) | Out-Null
+New-RandomFile "$long\profond.bin" 4242
+$scan = Invoke-Scan "$Cases\long"
+$len = ($long.Length - 4 + '\profond.bin'.Length)
+Check "Chemin long ($len caractères)" (($scan.tree.logical -eq 4242) -and ($scan.errors -eq 0) -and ($scan.tree.dirs -eq 25)) "total $($scan.tree.logical), dossiers $($scan.tree.dirs), erreurs $($scan.errors)"
+
+# Jonctions et liens symboliques : boucle, cible externe
+$d = New-Item -ItemType Directory "$Cases\links"
+$outside = New-Item -ItemType Directory "$Cases\outside"
+New-Item -ItemType Directory "$d\a" | Out-Null
+New-RandomFile "$d\a\f.bin" 1000
+New-RandomFile "$outside\ext.bin" 5000
+cmd /c mklink /J "$d\a\boucle" "$d" | Out-Null
+cmd /c mklink /J "$d\vers_exterieur" "$outside" | Out-Null
+cmd /c mklink "$d\lien_fichier" "$d\a\f.bin" | Out-Null
+$plain = Invoke-Scan $d
+$follow = Invoke-Scan $d @('--follow-links')
+Check 'Jonctions non suivies par défaut' (($plain.tree.logical -eq 1000) -and ($plain.errors -eq 0)) "total $($plain.tree.logical), erreurs $($plain.errors)"
+Check 'Suivi des liens : boucle stoppée, cible comptée une fois' (($follow.tree.logical -eq 6000) -and ($follow.errors -eq 0)) "total $($follow.tree.logical), ignorés $(Count-Flag $follow.tree 'skipped')"
+
+# Attribut hors ligne (comme un fichier OneDrive « en ligne uniquement »)
+$d = New-Item -ItemType Directory "$Cases\offline"
+New-RandomFile "$d\o.bin" 10000
+attrib +O "$d\o.bin"
+$node = Find-Node (Invoke-Scan $d).tree 'o.bin'
+Check 'Attribut hors ligne détecté (cloud)' ((@($node.flags) -contains 'cloud') -and ($node.logical -eq 10000)) "indicateurs [$(@($node.flags) -join ',')]"
+
+# Dossier inaccessible (refus explicite pour Tout le monde, y compris les administrateurs)
+$d = New-Item -ItemType Directory "$Cases\denied"
+New-Item -ItemType Directory "$d\secret" | Out-Null
+New-RandomFile "$d\visible.bin" 700
+New-RandomFile "$d\secret\cache.bin" 9000
+icacls "$d\secret" /deny '*S-1-1-0:(RD)' | Out-Null
+$scan = Invoke-Scan $d
+$secret = Find-Node $scan.tree 'secret'
+Check 'Dossier inaccessible signalé sans arrêter le scan' (($scan.errors -eq 1) -and (@($secret.flags) -contains 'error') -and ($scan.tree.logical -eq 700)) "erreurs $($scan.errors), total $($scan.tree.logical)"
+icacls "$d\secret" /remove:d '*S-1-1-0' | Out-Null
+
+# Fichier verrouillé (ouvert sans partage par un autre processus)
+$d = New-Item -ItemType Directory "$Cases\locked"
+New-RandomFile "$d\verrou.bin" 50000
+$lock = [IO.File]::Open("$d\verrou.bin", 'Open', 'ReadWrite', 'None')
+$scan = Invoke-Scan $d
+$lock.Close()
+Check 'Fichier verrouillé lu sans erreur' (($scan.tree.logical -eq 50000) -and ($scan.errors -eq 0)) "total $($scan.tree.logical), erreurs $($scan.errors)"
+Log ''
+
+# --- 3. Benchmarks --------------------------------------------------------------------
+Log '--- Benchmark C:\Windows (le premier passage suit le démarrage : cache plutôt froid) ---'
+for ($i = 1; $i -le 3; $i++) {
+    $t = Measure-Command { & $Cli 'C:\Windows' --depth 0 --top 0 -q | Out-Null }
+    Log ("Passage {0} : {1:N2} s" -f $i, $t.TotalSeconds)
+}
+& $Cli 'C:\Windows' --depth 1 --top 5 -q | ForEach-Object { Log $_ }
+Log ''
+Log '--- Scan complet de C:\ ---'
+$t = Measure-Command { & $Cli 'C:\' --depth 1 --top 10 -q --show-errors | ForEach-Object { Log $_ } }
+Log ("Durée totale : {0:N2} s" -f $t.TotalSeconds)
+Log ''
+
+# Comparaison avec une somme naïve (sans dédoublonnage des liens durs) sur WinSxS
+$naive = (Get-ChildItem 'C:\Windows\WinSxS' -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+$sxs = (Invoke-Scan 'C:\Windows\WinSxS').tree
+Log ("WinSxS : ScanDisk {0:N0} o (liens durs une fois) / somme naïve Get-ChildItem {1:N0} o" -f $sxs.logical, $naive)
+Log ''
+
+# --- 4. Cohérence de la taille allouée sur un vrai arbre système ---------------------
+# Taille allouée de chaque fichier de System32 et des cas de test comparée à
+# GetCompressedFileSizeW. Ignorés : liens, erreurs, fichiers où l'API de référence
+# échoue, et fichiers modifiés depuis le début du test (journaux vivants).
+$StartTime = Get-Date
+function Test-AllocConsistency([string]$Root) {
+    $scan = Invoke-Scan $Root
+    $stats = @{ Checked = 0; Skipped = 0; Mismatches = 0; Examples = @() }
+    $stack = New-Object System.Collections.Stack
+    $stack.Push(@($scan.tree, $scan.tree.name))
+    while ($stack.Count -gt 0) {
+        $item = $stack.Pop()
+        $node = $item[0]; $path = $item[1]
+        $flags = @($node.flags)
+        if ($flags -contains 'dir') {
+            foreach ($c in @($node.children)) {
+                if ($null -ne $c) { $stack.Push(@($c, (Join-Path $path $c.name))) }
+            }
+            continue
+        }
+        if (($flags -contains 'link') -or ($flags -contains 'error')) { continue }
+        $ref = [ScanDiskRef]::Allocated("\\?\$path", $Cluster)
+        if ($ref -eq [uint64]::MaxValue) { $stats.Skipped++; continue }
+        $stats.Checked++
+        if ([uint64]$node.allocated -ne $ref) {
+            $changed = (Get-Item -LiteralPath "\\?\$path" -Force -ErrorAction SilentlyContinue).LastWriteTime -ge $StartTime.AddMinutes(-5)
+            if ($changed) { $stats.Skipped++; $stats.Checked--; continue }
+            $stats.Mismatches++
+            if ($stats.Examples.Count -lt 5) { $stats.Examples += "$path ($($node.allocated) au lieu de $ref)" }
+        }
+    }
+    return $stats
+}
+
+Log '--- Cohérence de la taille allouée ---'
+foreach ($root in 'C:\Windows\System32', $Cases) {
+    $r = Test-AllocConsistency $root
+    Check "Taille allouée = référence API ($root)" ($r.Mismatches -eq 0) "$($r.Checked) fichiers vérifiés, $($r.Mismatches) écart(s), $($r.Skipped) ignoré(s)"
+    foreach ($e in $r.Examples) { Log "    $e" }
+}
+Log ''
+
+Log "=== Terminé : $script:Failures échec(s) ==="
+Set-Content -Path (Join-Path $Results 'DONE') -Value $script:Failures

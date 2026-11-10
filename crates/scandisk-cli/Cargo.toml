@@ -1,0 +1,20 @@
+[package]
+name = "scandisk-cli"
+description = "ScanDisk en ligne de commande : scan d'un dossier, plus gros fichiers, export JSON/CSV"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "scandisk-cli"
+path = "src/main.rs"
+
+[dependencies]
+scandisk-core = { path = "../scandisk-core" }
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true

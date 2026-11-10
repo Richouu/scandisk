@@ -1,0 +1,457 @@
+//! Parcours parallèle d'une arborescence.
+//!
+//! Chaque dossier est lu par une tâche `rayon` : elle lit toutes ses entrées et leurs
+//! métadonnées sans verrou, puis verrouille l'arbre une seule fois pour insérer le lot
+//! d'enfants et propager leurs tailles aux ancêtres (agrégation au fil de l'eau : l'arbre
+//! partagé est cohérent à tout instant, ce qui permet l'affichage progressif). Les
+//! sous-dossiers sont ensuite confiés à de nouvelles tâches.
+
+use std::collections::HashSet;
+use std::fs::{self, DirEntry, Metadata};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use crate::model::{Node, NodeFlags, NodeId, Totals, Tree};
+use crate::platform::{self, FileId, MountTable, VolumeCtx};
+use crate::progress::{CancelToken, Progress};
+use crate::text;
+
+/// Fréquence de vérification de l'annulation pendant la lecture d'un gros dossier.
+const CANCEL_CHECK_EVERY: usize = 1024;
+
+/// Options d'un scan.
+#[derive(Debug, Clone)]
+pub struct ScanOptions {
+    /// Suivre les liens symboliques et jonctions (désactivé par défaut).
+    pub follow_links: bool,
+    /// Traverser les points de montage (désactivé par défaut). Les montages réseau et
+    /// les dossiers de `excluded` restent ignorés même dans ce cas.
+    pub cross_mounts: bool,
+    /// Dossiers jamais parcourus (par défaut `/proc`, `/sys`, `/dev`, `/run` sous Linux).
+    pub excluded: Vec<PathBuf>,
+    /// Nombre de threads de travail (0 = nombre de cœurs).
+    pub threads: usize,
+}
+
+impl ScanOptions {
+    /// Faut-il mémoriser les dossiers parcourus ? Oui dès qu'un même dossier peut être
+    /// atteint par deux chemins : liens suivis (boucles) ou montages traversés (un
+    /// montage lié réexpose un dossier déjà compté, avec le même `(dev, ino)`).
+    pub fn dedup_dirs(&self) -> bool {
+        self.follow_links || self.cross_mounts
+    }
+}
+
+impl Default for ScanOptions {
+    fn default() -> ScanOptions {
+        ScanOptions {
+            follow_links: false,
+            cross_mounts: false,
+            excluded: platform::default_excluded(),
+            threads: 0,
+        }
+    }
+}
+
+/// Erreurs empêchant de démarrer un scan (les erreurs pendant le scan, elles, ne
+/// l'interrompent jamais : elles sont comptées et marquées sur les nœuds).
+#[derive(Debug, thiserror::Error)]
+pub enum ScanError {
+    #[error("{} {} : {source}", text::ERR_ROOT_UNREADABLE, path.display())]
+    Root { path: PathBuf, source: io::Error },
+    #[error("{} {}", path.display(), text::ERR_NOT_A_DIRECTORY)]
+    NotADirectory { path: PathBuf },
+    #[error("{} : {source}", text::ERR_THREAD)]
+    Thread { source: io::Error },
+}
+
+/// Résultat d'un scan terminé ou annulé.
+#[derive(Debug)]
+pub struct ScanOutcome {
+    pub tree: Tree,
+    /// Nombre d'erreurs d'accès rencontrées.
+    pub errors: u64,
+    /// Vrai si le scan a été interrompu (l'arbre est alors partiel mais cohérent).
+    pub cancelled: bool,
+    pub elapsed: Duration,
+}
+
+/// Racine du scan préparée : chemin affiché et chemin réellement parcouru.
+pub(crate) struct Root {
+    /// Chemin absolu tel que donné par l'utilisateur (sert à reconstruire les chemins).
+    pub display: PathBuf,
+    /// Chemin canonique (liens résolus) : comparable aux points de montage du système.
+    pub walk: PathBuf,
+    pub meta: Metadata,
+}
+
+impl Root {
+    pub(crate) fn prepare(root: &Path) -> Result<Root, ScanError> {
+        let root_err = |source| ScanError::Root {
+            path: root.to_path_buf(),
+            source,
+        };
+        let display = std::path::absolute(root).map_err(root_err)?;
+        // La racine elle-même est suivie si c'est un lien : c'est ce que l'utilisateur vise.
+        let meta = fs::metadata(&display).map_err(root_err)?;
+        if !meta.is_dir() {
+            return Err(ScanError::NotADirectory { path: display });
+        }
+        let walk = fs::canonicalize(&display).unwrap_or_else(|_| display.clone());
+        Ok(Root {
+            display,
+            walk,
+            meta,
+        })
+    }
+
+    pub(crate) fn empty_tree(&self) -> Tree {
+        Tree::new(self.display.clone(), platform::modified_secs(&self.meta))
+    }
+}
+
+/// Scanne `root` de façon synchrone (bloque jusqu'à la fin ou l'annulation).
+pub fn scan(
+    root: &Path,
+    options: &ScanOptions,
+    cancel: &CancelToken,
+    progress: &Progress,
+) -> Result<ScanOutcome, ScanError> {
+    let root = Root::prepare(root)?;
+    let tree = Mutex::new(root.empty_tree());
+    run(&tree, root, options, cancel, progress);
+    Ok(ScanOutcome {
+        tree: tree.into_inner().unwrap_or_else(PoisonError::into_inner),
+        errors: progress.errors(),
+        cancelled: cancel.is_cancelled(),
+        elapsed: progress.snapshot().elapsed,
+    })
+}
+
+/// Lance le parcours dans un pool de threads dédié et remplit `tree`.
+pub(crate) fn run(
+    tree: &Mutex<Tree>,
+    root: Root,
+    options: &ScanOptions,
+    cancel: &CancelToken,
+    progress: &Progress,
+) {
+    let ctx = Ctx {
+        tree,
+        options,
+        cancel,
+        progress,
+        volume: VolumeCtx::for_root(&root.walk),
+        mounts: platform::mount_table(),
+        seen_files: Mutex::new(HashSet::new()),
+        seen_dirs: Mutex::new(HashSet::new()),
+    };
+    let dev = platform::device_id(&root.walk, &root.meta);
+    if options.dedup_dirs() {
+        if let Some(id) = platform::dir_id(&root.walk, &root.meta) {
+            ctx.seen_dirs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(id);
+        }
+    }
+    let walk = root.walk;
+    let job = || rayon::scope(|s| scan_dir(s, &ctx, NodeId::ROOT, walk, dev));
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(options.threads)
+        .thread_name(|i| format!("scandisk-{i}"))
+        .build();
+    match pool {
+        Ok(pool) => pool.install(job),
+        // Impossible de créer un pool dédié : on se rabat sur le pool global.
+        Err(_) => job(),
+    }
+}
+
+/// Contexte partagé par toutes les tâches d'un scan.
+struct Ctx<'a> {
+    tree: &'a Mutex<Tree>,
+    options: &'a ScanOptions,
+    cancel: &'a CancelToken,
+    progress: &'a Progress,
+    volume: VolumeCtx,
+    mounts: MountTable,
+    /// Fichiers déjà comptés (liens durs, ou tous les fichiers si on suit les liens).
+    seen_files: Mutex<HashSet<FileId>>,
+    /// Dossiers déjà parcourus (uniquement si [`ScanOptions::dedup_dirs`]).
+    seen_dirs: Mutex<HashSet<FileId>>,
+}
+
+/// Sous-dossier à parcourir après insertion du lot courant.
+struct Pending {
+    /// Position dans le lot d'enfants.
+    slot: usize,
+    path: PathBuf,
+    dev: Option<u64>,
+}
+
+/// Lit un dossier, insère ses enfants et lance le parcours des sous-dossiers.
+fn scan_dir<'s>(
+    s: &rayon::Scope<'s>,
+    ctx: &'s Ctx<'s>,
+    id: NodeId,
+    path: PathBuf,
+    dev: Option<u64>,
+) {
+    if ctx.cancel.is_cancelled() {
+        return;
+    }
+    ctx.progress.set_current(&path);
+    let entries = match fs::read_dir(&path) {
+        Ok(entries) => entries,
+        Err(_) => {
+            ctx.progress.add_error();
+            ctx.lock_tree().add_flags(id, NodeFlags::ERROR);
+            return;
+        }
+    };
+
+    let mut batch = Batch::default();
+    for (i, entry) in entries.enumerate() {
+        if i % CANCEL_CHECK_EVERY == 0 && ctx.cancel.is_cancelled() {
+            break;
+        }
+        match entry {
+            Ok(entry) => {
+                let (node, descend) = ctx.make_node(&entry, dev);
+                batch.push(node, descend);
+            }
+            Err(_) => {
+                ctx.progress.add_error();
+                batch.error = true;
+            }
+        }
+    }
+
+    let first = ctx.insert(id, batch.nodes, batch.totals, batch.error);
+    ctx.progress.add(
+        u64::from(batch.totals.files),
+        u64::from(batch.totals.dirs),
+        batch.totals.logical,
+    );
+    let Some(first) = first else { return };
+    for pending in batch.pending {
+        let child = first.offset(pending.slot);
+        s.spawn(move |s| scan_dir(s, ctx, child, pending.path, pending.dev));
+    }
+}
+
+/// Enfants d'un dossier en cours de lecture.
+#[derive(Default)]
+struct Batch {
+    nodes: Vec<Node>,
+    totals: Totals,
+    pending: Vec<Pending>,
+    error: bool,
+}
+
+impl Batch {
+    fn push(&mut self, node: Node, descend: Option<(PathBuf, Option<u64>)>) {
+        if node.is_dir() {
+            self.totals.dirs += 1;
+        } else {
+            self.totals.files += 1;
+            if node.counts_toward_totals() {
+                self.totals.logical += node.logical;
+                self.totals.allocated += node.allocated;
+            }
+        }
+        if let Some((path, dev)) = descend {
+            self.pending.push(Pending {
+                slot: self.nodes.len(),
+                path,
+                dev,
+            });
+        }
+        self.nodes.push(node);
+    }
+}
+
+impl Ctx<'_> {
+    fn lock_tree(&self) -> std::sync::MutexGuard<'_, Tree> {
+        self.tree.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Insère le lot sous `id` et propage les totaux. Renvoie l'id du premier enfant.
+    fn insert(&self, id: NodeId, nodes: Vec<Node>, totals: Totals, error: bool) -> Option<NodeId> {
+        let mut tree = self.lock_tree();
+        if error {
+            tree.add_flags(id, NodeFlags::ERROR);
+        }
+        if nodes.is_empty() {
+            return None;
+        }
+        let first = tree.push_children(id, nodes);
+        match first {
+            Some(_) => tree.add_to_ancestors(id, totals),
+            // Arène pleine (plus de 4 milliards d'entrées) : on signale sans planter.
+            None => {
+                tree.add_flags(id, NodeFlags::ERROR);
+                self.progress.add_error();
+            }
+        }
+        first
+    }
+
+    /// Construit le nœud d'une entrée ; renvoie aussi le dossier à parcourir, s'il y a lieu.
+    fn make_node(
+        &self,
+        entry: &DirEntry,
+        parent_dev: Option<u64>,
+    ) -> (Node, Option<(PathBuf, Option<u64>)>) {
+        let name = entry.file_name().into_boxed_os_str();
+        let Ok(file_type) = entry.file_type() else {
+            return (self.error_node(name, false), None);
+        };
+        if file_type.is_symlink() {
+            return self.link_node(entry, name, parent_dev);
+        }
+        let Ok(meta) = entry.metadata() else {
+            return (self.error_node(name, file_type.is_dir()), None);
+        };
+        if file_type.is_dir() {
+            self.dir_node(entry.path(), name, &meta, parent_dev, NodeFlags::empty())
+        } else {
+            (
+                self.file_node(entry, name, &meta, false, NodeFlags::empty()),
+                None,
+            )
+        }
+    }
+
+    fn error_node(&self, name: Box<std::ffi::OsStr>, is_dir: bool) -> Node {
+        self.progress.add_error();
+        let mut flags = NodeFlags::ERROR;
+        if is_dir {
+            flags.insert(NodeFlags::DIR);
+        }
+        Node::new(name, flags)
+    }
+
+    fn file_node(
+        &self,
+        entry: &DirEntry,
+        name: Box<std::ffi::OsStr>,
+        meta: &Metadata,
+        follow: bool,
+        mut flags: NodeFlags,
+    ) -> Node {
+        let info = platform::file_info(&self.volume, entry, meta, follow);
+        if info.cloud {
+            flags.insert(NodeFlags::CLOUD);
+        }
+        let shared = info.links > 1 || self.options.follow_links;
+        if let Some(id) = info.id.filter(|_| shared) {
+            let first_time = self
+                .seen_files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(id);
+            if !first_time {
+                flags.insert(NodeFlags::HARDLINK_DUP);
+            }
+        }
+        let mut node = Node::new(name, flags);
+        node.logical = info.logical;
+        node.allocated = info.allocated;
+        node.modified = platform::modified_secs(meta).unwrap_or(Node::UNKNOWN_TIME);
+        node
+    }
+
+    fn dir_node(
+        &self,
+        path: PathBuf,
+        name: Box<std::ffi::OsStr>,
+        meta: &Metadata,
+        parent_dev: Option<u64>,
+        mut flags: NodeFlags,
+    ) -> (Node, Option<(PathBuf, Option<u64>)>) {
+        flags.insert(NodeFlags::DIR);
+        let dev = platform::device_id(&path, meta);
+        let descend = if self.options.excluded.iter().any(|ex| ex == &path) {
+            flags.insert(NodeFlags::SKIPPED);
+            false
+        } else if self.is_mount_point(&path, dev, parent_dev) {
+            flags.insert(NodeFlags::MOUNT_POINT);
+            let network = self.mounts.network.contains(&path);
+            if network {
+                flags.insert(NodeFlags::SKIPPED);
+            }
+            self.options.cross_mounts && !network
+        } else {
+            true
+        };
+        let descend = descend && self.first_visit(&path, meta, &mut flags);
+        let mut node = Node::new(name, flags);
+        node.modified = platform::modified_secs(meta).unwrap_or(Node::UNKNOWN_TIME);
+        (node, descend.then_some((path, dev)))
+    }
+
+    /// Quand on suit les liens ou traverse les montages, un dossier n'est parcouru
+    /// qu'une fois : anti-boucle, et pas de double compte via un montage lié.
+    fn first_visit(&self, path: &Path, meta: &Metadata, flags: &mut NodeFlags) -> bool {
+        if !self.options.dedup_dirs() {
+            return true;
+        }
+        let Some(id) = platform::dir_id(path, meta) else {
+            return true;
+        };
+        let first = self
+            .seen_dirs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id);
+        if !first {
+            flags.insert(NodeFlags::SKIPPED);
+        }
+        first
+    }
+
+    fn is_mount_point(&self, path: &Path, dev: Option<u64>, parent_dev: Option<u64>) -> bool {
+        let dev_changed = matches!((dev, parent_dev), (Some(a), Some(b)) if a != b);
+        match &self.mounts.mount_points {
+            // La table est fiable pour les vrais montages (y compris les montages liés,
+            // invisibles via st_dev) et ignore les sous-volumes btrfs, qui changent
+            // st_dev sans être des montages. En suivant les liens, les chemins ne sont
+            // plus canoniques : on ajoute alors la comparaison des périphériques.
+            Some(set) => set.contains(path) || (self.options.follow_links && dev_changed),
+            None => dev_changed,
+        }
+    }
+
+    /// Lien symbolique ou jonction : suivi seulement si l'option est active.
+    fn link_node(
+        &self,
+        entry: &DirEntry,
+        name: Box<std::ffi::OsStr>,
+        parent_dev: Option<u64>,
+    ) -> (Node, Option<(PathBuf, Option<u64>)>) {
+        let path = entry.path();
+        if self.options.follow_links {
+            // Lien cassé : on retombe sur le traitement du lien lui-même.
+            if let Ok(meta) = fs::metadata(&path) {
+                if meta.is_dir() {
+                    return self.dir_node(path, name, &meta, parent_dev, NodeFlags::LINK);
+                }
+                return (
+                    self.file_node(entry, name, &meta, true, NodeFlags::LINK),
+                    None,
+                );
+            }
+        }
+        match entry.metadata() {
+            Ok(meta) => (
+                self.file_node(entry, name, &meta, false, NodeFlags::LINK),
+                None,
+            ),
+            Err(_) => (self.error_node(name, false), None),
+        }
+    }
+}

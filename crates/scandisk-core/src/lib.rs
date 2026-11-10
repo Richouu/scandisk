@@ -1,0 +1,21 @@
+//! Moteur de ScanDisk : scan parallèle d'une arborescence, modèle d'arbre en arène,
+//! agrégation des tailles logiques et allouées, requêtes et export.
+//!
+//! Aucune dépendance graphique : utilisable par l'interface egui comme par le CLI.
+
+pub mod analysis;
+pub mod export;
+pub mod handle;
+pub mod model;
+pub mod platform;
+pub mod progress;
+pub mod scan;
+pub mod text;
+pub mod units;
+
+pub use analysis::SizeKind;
+pub use handle::{ScanEvent, ScanHandle, ScanSummary, spawn_scan};
+pub use model::{Node, NodeFlags, NodeId, Tree};
+pub use progress::{CancelToken, Progress, ProgressSnapshot};
+pub use scan::{ScanError, ScanOptions, ScanOutcome, scan};
+pub use units::{UnitSystem, format_size};
