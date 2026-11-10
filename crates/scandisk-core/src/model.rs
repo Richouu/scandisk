@@ -196,7 +196,8 @@ impl Tree {
         &mut self.nodes[id.index()]
     }
 
-    /// Itère sur tous les nœuds avec leur identifiant.
+    /// Itère sur tous les nœuds de l'arène avec leur identifiant, **y compris les nœuds
+    /// détachés** (voir [`Tree::detach`]) : utiliser [`Tree::descendants`] pour l'arbre vivant.
     pub fn iter(&self) -> impl Iterator<Item = (NodeId, &Node)> {
         // Le nombre de nœuds tient dans un u32 (garanti par `push_children`).
         self.nodes
@@ -272,9 +273,169 @@ impl Tree {
         }
     }
 
+    /// Retire `totals` du nœud `from` et de tous ses ancêtres.
+    fn sub_from_ancestors(&mut self, from: NodeId, totals: Totals) {
+        let mut current = Some(from);
+        while let Some(id) = current {
+            let node = self.get_mut(id);
+            node.logical = node.logical.saturating_sub(totals.logical);
+            node.allocated = node.allocated.saturating_sub(totals.allocated);
+            node.files = node.files.saturating_sub(totals.files);
+            node.dirs = node.dirs.saturating_sub(totals.dirs);
+            current = node.parent();
+        }
+    }
+
     /// Marque un nœud déjà inséré.
     pub(crate) fn add_flags(&mut self, id: NodeId, flags: NodeFlags) {
         self.get_mut(id).flags.insert(flags);
+    }
+
+    /// Ce qu'un nœud (et son contenu) apporte aux totaux de ses ancêtres.
+    fn contribution(&self, id: NodeId) -> Totals {
+        let node = self.get(id);
+        if node.is_dir() {
+            Totals {
+                logical: node.logical,
+                allocated: node.allocated,
+                files: node.files,
+                dirs: node.dirs + 1,
+            }
+        } else if node.counts_toward_totals() {
+            Totals {
+                logical: node.logical,
+                allocated: node.allocated,
+                files: 1,
+                dirs: 0,
+            }
+        } else {
+            Totals {
+                files: 1,
+                ..Totals::default()
+            }
+        }
+    }
+
+    /// Détache un nœud (et son sous-arbre) de l'arbre, par exemple après l'avoir envoyé
+    /// à la corbeille, et retire sa contribution aux totaux de ses ancêtres.
+    ///
+    /// Les nœuds détachés restent dans l'arène (les `NodeId` déjà distribués restent
+    /// valides) mais ne sont plus atteignables depuis la racine : les parcours doivent
+    /// passer par [`Tree::descendants`] plutôt que [`Tree::iter`].
+    /// Renvoie `false` pour la racine ou un nœud déjà détaché.
+    pub fn detach(&mut self, id: NodeId) -> bool {
+        let Some(parent) = self.get(id).parent() else {
+            return false;
+        };
+        let next = self.get(id).next_sibling;
+        if self.get(parent).first_child == id.0 {
+            self.get_mut(parent).first_child = next;
+        } else {
+            let Some(prev) = self
+                .children(parent)
+                .find(|&c| self.get(c).next_sibling == id.0)
+            else {
+                return false;
+            };
+            self.get_mut(prev).next_sibling = next;
+        }
+        let totals = self.contribution(id);
+        self.sub_from_ancestors(parent, totals);
+        let node = self.get_mut(id);
+        node.parent = NONE;
+        node.next_sibling = NONE;
+        true
+    }
+
+    /// Remplace le contenu du dossier `id` par celui de `sub` (résultat d'un nouveau
+    /// scan de ce dossier) et corrige les totaux de tous ses ancêtres.
+    ///
+    /// L'ancien contenu est détaché (il reste dans l'arène, inaccessible). Renvoie
+    /// `false` si `id` n'est pas un dossier ou si l'arène déborderait.
+    pub fn graft(&mut self, id: NodeId, sub: Tree) -> bool {
+        if !self.get(id).is_dir() {
+            return false;
+        }
+        let Ok(base) = u32::try_from(self.nodes.len()) else {
+            return false;
+        };
+        let added = sub.nodes.len().saturating_sub(1);
+        let fits = u32::try_from(added)
+            .ok()
+            .and_then(|a| base.checked_add(a))
+            .is_some_and(|end| end < NONE);
+        if !fits {
+            return false;
+        }
+
+        let old = {
+            let n = self.get(id);
+            Totals {
+                logical: n.logical,
+                allocated: n.allocated,
+                files: n.files,
+                dirs: n.dirs,
+            }
+        };
+        let mut nodes = sub.nodes.into_iter();
+        let Some(sub_root) = nodes.next() else {
+            return false;
+        };
+        let new = Totals {
+            logical: sub_root.logical,
+            allocated: sub_root.allocated,
+            files: sub_root.files,
+            dirs: sub_root.dirs,
+        };
+        // Index dans `sub` (≥ 1) → index dans cette arène ; la racine de `sub` devient `id`.
+        let remap = |raw: u32| -> u32 {
+            match raw {
+                NONE => NONE,
+                0 => id.0,
+                i => base + (i - 1),
+            }
+        };
+        for mut node in nodes {
+            node.parent = remap(node.parent);
+            node.first_child = remap(node.first_child);
+            node.next_sibling = remap(node.next_sibling);
+            self.nodes.push(node);
+        }
+
+        self.sub_from_ancestors(id, old);
+        self.add_to_ancestors(id, new);
+        let node = self.get_mut(id);
+        node.first_child = remap(sub_root.first_child);
+        node.modified = sub_root.modified;
+        node.flags = NodeFlags(
+            (node.flags.0 & !NodeFlags::ERROR.0) | (sub_root.flags.0 & NodeFlags::ERROR.0),
+        );
+        true
+    }
+
+    /// Parcours en profondeur de `id` et de tous ses descendants atteignables
+    /// (ignore les nœuds détachés, contrairement à [`Tree::iter`]).
+    pub fn descendants(&self, id: NodeId) -> Descendants<'_> {
+        Descendants {
+            tree: self,
+            stack: vec![id],
+        }
+    }
+}
+
+/// Itérateur en profondeur sur un sous-arbre.
+pub struct Descendants<'a> {
+    tree: &'a Tree,
+    stack: Vec<NodeId>,
+}
+
+impl Iterator for Descendants<'_> {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<NodeId> {
+        let id = self.stack.pop()?;
+        self.stack.extend(self.tree.children(id));
+        Some(id)
     }
 }
 
@@ -327,6 +488,96 @@ mod tests {
         assert_eq!(tree.path(kids[1]), PathBuf::from("/racine/b"));
         assert_eq!(tree.depth(kids[1]), 1);
         assert_eq!(tree.path(NodeId::ROOT), PathBuf::from("/racine"));
+    }
+
+    /// Arbre : /r { d { x(10), y(20) }, z(5) }, totaux agrégés comme le ferait un scan.
+    fn sample() -> (Tree, NodeId, NodeId) {
+        let mut tree = Tree::new(PathBuf::from("/r"), None);
+        let dir = Node::new(OsStr::new("d").into(), NodeFlags::DIR);
+        let d = tree
+            .push_children(NodeId::ROOT, vec![dir, file("z", 5)])
+            .unwrap();
+        tree.add_to_ancestors(
+            NodeId::ROOT,
+            Totals {
+                logical: 5,
+                allocated: 5,
+                files: 1,
+                dirs: 1,
+            },
+        );
+        let x = tree
+            .push_children(d, vec![file("x", 10), file("y", 20)])
+            .unwrap();
+        tree.add_to_ancestors(
+            d,
+            Totals {
+                logical: 30,
+                allocated: 30,
+                files: 2,
+                dirs: 0,
+            },
+        );
+        (tree, d, x)
+    }
+
+    #[test]
+    fn detach_updates_totals() {
+        let (mut tree, d, x) = sample();
+        assert_eq!(tree.root().logical, 35);
+        assert!(tree.detach(x));
+        assert_eq!(tree.get(d).logical, 20);
+        assert_eq!(tree.root().logical, 25);
+        assert_eq!(tree.root().files, 2);
+        assert_eq!(tree.children(d).count(), 1);
+        assert!(tree.detach(d));
+        assert_eq!(tree.root().logical, 5);
+        assert_eq!((tree.root().files, tree.root().dirs), (1, 0));
+        assert_eq!(tree.descendants(NodeId::ROOT).count(), 2);
+        assert!(!tree.detach(NodeId::ROOT));
+        assert!(!tree.detach(d), "déjà détaché");
+    }
+
+    #[test]
+    fn graft_replaces_content() {
+        let (mut tree, d, _) = sample();
+        let mut sub = Tree::new(PathBuf::from("/r/d"), Some(42));
+        let inner = Node::new(OsStr::new("inner").into(), NodeFlags::DIR);
+        let i = sub
+            .push_children(NodeId::ROOT, vec![file("new", 100), inner])
+            .unwrap();
+        sub.add_to_ancestors(
+            NodeId::ROOT,
+            Totals {
+                logical: 100,
+                allocated: 100,
+                files: 1,
+                dirs: 1,
+            },
+        );
+        let deep = i.offset(1);
+        sub.push_children(deep, vec![file("deep", 7)]).unwrap();
+        sub.add_to_ancestors(
+            deep,
+            Totals {
+                logical: 7,
+                allocated: 7,
+                files: 1,
+                dirs: 0,
+            },
+        );
+
+        assert!(tree.graft(d, sub));
+        assert_eq!(tree.get(d).logical, 107);
+        assert_eq!((tree.get(d).files, tree.get(d).dirs), (2, 1));
+        assert_eq!(tree.get(d).modified_secs(), Some(42));
+        assert_eq!(tree.root().logical, 112);
+        assert_eq!((tree.root().files, tree.root().dirs), (3, 2));
+        let names: Vec<_> = tree.descendants(d).map(|id| tree.path(id)).collect();
+        assert!(names.contains(&PathBuf::from("/r/d/inner/deep")));
+        assert!(names.contains(&PathBuf::from("/r/d/new")));
+        assert!(!names.contains(&PathBuf::from("/r/d/x")));
+        assert_eq!(tree.descendants(NodeId::ROOT).count(), 6);
     }
 
     #[test]

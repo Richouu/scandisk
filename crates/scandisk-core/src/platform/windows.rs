@@ -16,12 +16,13 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_COMPRESSION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FileCompressionInfo, GetCompressedFileSizeW, GetDiskFreeSpaceW,
-    GetFileInformationByHandle, GetFileInformationByHandleEx, GetVolumePathNameW,
-    INVALID_FILE_SIZE, OPEN_EXISTING,
+    FILE_SHARE_WRITE, FileCompressionInfo, GetCompressedFileSizeW, GetDiskFreeSpaceExW,
+    GetDiskFreeSpaceW, GetDriveTypeW, GetFileInformationByHandle, GetFileInformationByHandleEx,
+    GetLogicalDriveStringsW, GetVolumeInformationW, GetVolumePathNameW, INVALID_FILE_SIZE,
+    OPEN_EXISTING,
 };
 
-use super::{FileId, FileInfo, MountTable, round_up};
+use super::{FileId, FileInfo, MountTable, Space, Volume, VolumeKind, round_up};
 
 // Attributs de fichier utiles (valeurs documentées par Microsoft, `winnt.h`).
 const ATTR_OFFLINE: u32 = 0x0000_1000;
@@ -255,12 +256,112 @@ pub fn mount_table() -> MountTable {
     MountTable::default()
 }
 
+// Types de lecteurs renvoyés par `GetDriveTypeW` (valeurs documentées, `winbase.h`).
+const DRIVE_REMOVABLE: u32 = 2;
+const DRIVE_FIXED: u32 = 3;
+const DRIVE_REMOTE: u32 = 4;
+const DRIVE_CDROM: u32 = 5;
+
+/// Chaîne UTF-16 terminée par NUL (pour les racines courtes du type `C:\`).
+fn wide_str(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Racines des lecteurs (`C:\`, `D:\`…).
+fn drive_roots() -> Vec<String> {
+    let mut buf = vec![0u16; 512];
+    let len = u32::try_from(buf.len()).unwrap_or(0);
+    // SAFETY: `buf` est un tampon inscriptible de `len` unités UTF-16.
+    let written = unsafe { GetLogicalDriveStringsW(len, buf.as_mut_ptr()) } as usize;
+    if written == 0 || written > buf.len() {
+        return Vec::new();
+    }
+    buf[..written]
+        .split(|&c| c == 0)
+        .filter(|s| !s.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
+fn volume_info(root: &[u16]) -> (String, String) {
+    let mut label = vec![0u16; 261];
+    let mut fs = vec![0u16; 261];
+    // SAFETY: `root` est terminé par NUL ; les tampons font 261 unités comme annoncé ;
+    // les sorties facultatives sont nulles.
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            label.as_mut_ptr(),
+            261,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            fs.as_mut_ptr(),
+            261,
+        )
+    };
+    if ok == 0 {
+        return (String::new(), String::new());
+    }
+    let text = |b: &[u16]| {
+        String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())])
+    };
+    (text(&label), text(&fs))
+}
+
+fn space_of(root: &[u16]) -> Option<Space> {
+    let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+    // SAFETY: `root` est terminé par NUL ; les trois sorties sont des variables locales.
+    let ok = unsafe { GetDiskFreeSpaceExW(root.as_ptr(), &mut avail, &mut total, &mut free) };
+    (ok != 0).then_some(Space { total, free: avail })
+}
+
+/// Lecteurs présents. Les lecteurs optiques sans disque sont ignorés. Appeler hors du
+/// thread de l'interface : un lecteur réseau déconnecté peut faire attendre.
+pub fn list_volumes() -> Vec<Volume> {
+    let mut volumes = Vec::new();
+    for root in drive_roots() {
+        let wide = wide_str(&root);
+        // SAFETY: `wide` est une chaîne UTF-16 terminée par NUL.
+        let kind = match unsafe { GetDriveTypeW(wide.as_ptr()) } {
+            DRIVE_FIXED => VolumeKind::Fixed,
+            DRIVE_REMOVABLE => VolumeKind::Removable,
+            DRIVE_REMOTE => VolumeKind::Network,
+            DRIVE_CDROM => VolumeKind::Optical,
+            _ => VolumeKind::Other,
+        };
+        let space = space_of(&wide);
+        if kind == VolumeKind::Optical && space.is_none() {
+            continue;
+        }
+        let (label, fs_type) = volume_info(&wide);
+        volumes.push(Volume {
+            mount_point: PathBuf::from(root),
+            label,
+            fs_type,
+            kind,
+            space,
+        });
+    }
+    volumes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn s(wide: &[u16]) -> String {
         String::from_utf16_lossy(&wide[..wide.len() - 1])
+    }
+
+    #[test]
+    fn system_drive_is_listed() {
+        let volumes = list_volumes();
+        let c = volumes
+            .iter()
+            .find(|v| v.mount_point.to_string_lossy().eq_ignore_ascii_case("C:\\"));
+        let c = c.expect("lecteur C: absent");
+        assert!(c.space.is_some_and(|s| s.total > 0 && s.free <= s.total));
     }
 
     #[test]

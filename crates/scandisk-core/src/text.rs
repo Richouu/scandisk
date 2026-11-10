@@ -85,3 +85,119 @@ pub const CLI_ERRORS_HINT: &str = "(relancer avec --show-errors pour les lister)
 pub const CLI_EXPORT_DONE: &str = "Export écrit dans";
 pub const CLI_EXPORT_FAILED: &str = "Échec de l'export vers";
 pub const CLI_PROGRESS_ITEMS: &str = "éléments";
+
+// --- Interface graphique ------------------------------------------------------------
+
+pub const GUI_APP_TITLE: &str = "ScanDisk";
+pub const GUI_PICK_FOLDER: &str = "📂 Analyser un dossier…";
+pub const GUI_PICK_TITLE: &str = "Choisir le dossier à analyser";
+pub const GUI_DRIVES: &str = "💽 Lecteurs";
+pub const GUI_RESCAN_ALL: &str = "🔄 Réanalyser";
+pub const GUI_CANCEL: &str = "⏹ Annuler";
+pub const GUI_MENU_OPTIONS: &str = "⚙ Options";
+pub const GUI_OPT_FOLLOW: &str = "Suivre les liens symboliques et jonctions";
+pub const GUI_OPT_CROSS: &str = "Traverser les points de montage";
+pub const GUI_OPT_SCAN_NOTE: &str = "(appliqué à la prochaine analyse)";
+pub const GUI_OPT_BINARY: &str = "Unités binaires (Kio, Mio, Gio)";
+pub const GUI_OPT_DECIMAL: &str = "Unités décimales (Ko, Mo, Go)";
+pub const GUI_OPT_BASIS_LOGICAL: &str = "Pourcentages selon la taille";
+pub const GUI_OPT_BASIS_ALLOCATED: &str = "Pourcentages selon la taille allouée";
+
+pub const GUI_HOME_TITLE: &str = "Choisissez un lecteur ou un dossier à analyser :";
+pub const GUI_HOME_REFRESH: &str = "🔄 Actualiser";
+pub const GUI_HOME_LOADING: &str = "Recherche des lecteurs…";
+pub const GUI_HOME_NONE: &str = "Aucun lecteur trouvé : utilisez « Analyser un dossier ».";
+pub const GUI_VOLUME_FREE_OF: &str = "libres sur";
+pub const GUI_VOLUME_UNKNOWN: &str = "espace inconnu";
+pub const GUI_KIND_FIXED: &str = "Disque";
+pub const GUI_KIND_REMOVABLE: &str = "Amovible";
+pub const GUI_KIND_NETWORK: &str = "Réseau";
+pub const GUI_KIND_OPTICAL: &str = "Optique";
+pub const GUI_KIND_OTHER: &str = "Autre";
+
+pub const GUI_COL_NAME: &str = "Nom";
+pub const GUI_COL_SIZE: &str = "Taille";
+pub const GUI_COL_ALLOCATED: &str = "Allouée";
+pub const GUI_COL_PERCENT: &str = "% du parent";
+pub const GUI_COL_FILES: &str = "Fichiers";
+pub const GUI_COL_DIRS: &str = "Dossiers";
+pub const GUI_COL_MODIFIED: &str = "Dernière modif.";
+
+pub const GUI_STATUS_SCANNING: &str = "Analyse en cours";
+pub const GUI_STATUS_RESCANNING: &str = "Réanalyse de";
+pub const GUI_STATUS_DONE: &str = "Analyse terminée en";
+pub const GUI_STATUS_CANCELLED: &str = "Analyse interrompue après";
+pub const GUI_STATUS_ITEMS: &str = "éléments";
+pub const GUI_STATUS_PER_SEC: &str = "él./s";
+pub const GUI_STATUS_ERRORS: &str = "erreurs d'accès";
+
+pub const GUI_MENU_REVEAL: &str = "📂 Afficher dans le gestionnaire de fichiers";
+pub const GUI_MENU_COPY: &str = "📋 Copier le chemin";
+pub const GUI_MENU_RESCAN: &str = "🔄 Rescanner ce dossier";
+pub const GUI_MENU_TRASH: &str = "🗑 Envoyer à la corbeille…";
+
+pub const GUI_TRASH_TITLE: &str = "Envoyer à la corbeille ?";
+pub const GUI_TRASH_DIR_NOTE: &str = "Le dossier et tout son contenu seront déplacés dans la corbeille (rien n'est supprimé définitivement).";
+pub const GUI_TRASH_FILE_NOTE: &str =
+    "Le fichier sera déplacé dans la corbeille (rien n'est supprimé définitivement).";
+pub const GUI_TRASH_CONFIRM: &str = "🗑 Envoyer à la corbeille";
+pub const GUI_TRASH_CANCEL: &str = "Annuler";
+pub const GUI_TRASH_DONE: &str = "Envoyé à la corbeille :";
+pub const GUI_TRASH_FAILED: &str = "Impossible d'envoyer à la corbeille";
+pub const GUI_REVEAL_FAILED: &str = "Impossible d'ouvrir le gestionnaire de fichiers";
+pub const GUI_COPIED: &str = "Chemin copié :";
+pub const GUI_SCAN_FAILED: &str = "Impossible d'analyser";
+pub const GUI_RESCAN_DONE: &str = "Dossier réanalysé :";
+pub const GUI_RESCAN_FAILED: &str = "Réanalyse impossible (arbre trop grand)";
+pub const GUI_DISMISS: &str = "✖";
+
+// --- Types de fichiers ----------------------------------------------------------------
+
+pub const CAT_VIDEO: &str = "Vidéos";
+pub const CAT_IMAGE: &str = "Images et photos";
+pub const CAT_AUDIO: &str = "Musique et audio";
+pub const CAT_ARCHIVE: &str = "Archives et fichiers compressés";
+pub const CAT_MAIL: &str = "Messagerie (Outlook, Thunderbird…)";
+pub const CAT_DOCUMENT: &str = "Documents";
+pub const CAT_DISK_IMAGE: &str = "Images disque et machines virtuelles";
+pub const CAT_PROGRAM: &str = "Programmes et installateurs";
+pub const CAT_DATABASE: &str = "Bases de données";
+pub const CAT_BACKUP: &str = "Sauvegardes";
+pub const CAT_TEMPORARY: &str = "Temporaires, caches et journaux";
+pub const CAT_OTHER: &str = "Autres";
+pub const NO_EXTENSION: &str = "(sans extension)";
+pub const CLI_ARG_TYPES: &str =
+    "Afficher la répartition par type de fichiers (catégories et extensions)";
+pub const CLI_TYPES_TITLE: &str = "Répartition par type de fichiers";
+pub const GUI_TAB_TREE: &str = "🗂 Arborescence";
+pub const GUI_TAB_TYPES: &str = "📊 Types de fichiers";
+pub const GUI_TYPES_SCOPE: &str = "Dans :";
+pub const GUI_TYPES_WHOLE: &str = "Toute l'analyse";
+pub const GUI_TYPES_WAIT: &str = "La répartition par type sera calculée à la fin de l'analyse.";
+pub const GUI_TYPES_PICK: &str =
+    "Sélectionnez une catégorie ou une extension pour voir ses plus gros fichiers.";
+pub const GUI_TYPES_FILES_TITLE: &str = "Plus gros fichiers";
+pub const GUI_TYPES_EMPTY: &str = "Aucun fichier.";
+pub const GUI_COL_TYPE: &str = "Type";
+pub const GUI_COL_PATH: &str = "Emplacement";
+pub const GUI_MENU_SHOW_IN_TREE: &str = "🗂 Afficher dans l'arborescence";
+pub const GUI_MENU_TYPES_OF: &str = "📊 Types de fichiers de ce dossier";
+pub const GUI_COL_SHARE: &str = "% du total";
+pub const GUI_OPT_THEME_SYSTEM: &str = "Thème du système";
+pub const GUI_OPT_THEME_LIGHT: &str = "Thème clair";
+pub const GUI_OPT_THEME_DARK: &str = "Thème sombre";
+pub const GUI_HOME_SUBTITLE: &str = "Analyse de l'occupation disque";
+pub const GUI_VOLUME_USED: &str = "utilisés";
+pub const GUI_SUM_SIZE: &str = "Taille";
+pub const GUI_SUM_ALLOCATED: &str = "Allouée sur le disque";
+pub const GUI_SUM_FILES: &str = "Fichiers";
+pub const GUI_SUM_DIRS: &str = "Dossiers";
+pub const GUI_SUM_ERRORS: &str = "Erreurs d'accès";
+pub const GUI_SUM_SCANNING: &str = "analyse en cours…";
+pub const GUI_ERRORS_TOOLTIP: &str = "Éléments inaccessibles (droits insuffisants) :";
+pub const GUI_ERRORS_MORE: &str = "autres";
+pub const GUI_TYPES_SHARE_TOOLTIP: &str = "du total";
+pub const GUI_VOLUME_ALSO: &str = "Aussi :";
+pub const GUI_ZOOM_IN: &str = "Agrandir le texte (Ctrl + molette vers le haut, ou Ctrl +)";
+pub const GUI_ZOOM_OUT: &str = "Réduire le texte (Ctrl + molette vers le bas, ou Ctrl −)";
+pub const GUI_ZOOM_RESET: &str = "Taille normale (Ctrl 0)";

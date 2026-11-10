@@ -1,0 +1,744 @@
+//! Vue arborescente paresseuse : seules les lignes des dossiers dépliés sont construites
+//! (et triées), et seules les lignes visibles à l'écran sont dessinées.
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+use scandisk_core::analysis::SizeKind;
+use scandisk_core::export::flag_labels;
+use scandisk_core::units::format_percent;
+use scandisk_core::{NodeFlags, NodeId, Tree, UnitSystem, format_size, text};
+
+use crate::format;
+use crate::style;
+use scandisk_core::categories::{Category, extension_of};
+
+/// Hauteur d'une ligne, en points.
+pub(crate) const ROW_HEIGHT: f32 = 24.0;
+/// Décalage par niveau de profondeur.
+pub(crate) const INDENT: f32 = 16.0;
+/// Pendant un scan, fréquence de reconstruction des lignes (les tailles changent).
+const LIVE_REBUILD: Duration = Duration::from_millis(400);
+/// Largeur minimale de la colonne « Nom ».
+const NAME_MIN_WIDTH: f32 = 160.0;
+
+/// Colonnes du tableau, dans l'ordre d'affichage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Name,
+    Size,
+    Allocated,
+    Percent,
+    Files,
+    Dirs,
+    Modified,
+}
+
+const COLUMNS: [(Column, &str, f32); 7] = [
+    (Column::Name, text::GUI_COL_NAME, 0.0),
+    (Column::Size, text::GUI_COL_SIZE, 92.0),
+    (Column::Allocated, text::GUI_COL_ALLOCATED, 92.0),
+    (Column::Percent, text::GUI_COL_PERCENT, 150.0),
+    (Column::Files, text::GUI_COL_FILES, 82.0),
+    (Column::Dirs, text::GUI_COL_DIRS, 76.0),
+    (Column::Modified, text::GUI_COL_MODIFIED, 128.0),
+];
+
+/// Réglages d'affichage partagés avec le reste de l'application.
+#[derive(Debug, Clone, Copy)]
+pub struct DisplayOptions {
+    pub units: UnitSystem,
+    /// Taille de référence pour les pourcentages.
+    pub basis: SizeKind,
+}
+
+/// Action demandée depuis le menu contextuel, traitée par l'application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewAction {
+    Reveal(NodeId),
+    CopyPath(NodeId),
+    Rescan(NodeId),
+    Trash(NodeId),
+    /// Ouvre l'arborescence sur cet élément (depuis l'onglet des types).
+    ShowInTree(NodeId),
+    /// Affiche la répartition par type de ce dossier.
+    TypesOf(NodeId),
+}
+
+/// Ligne affichée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Row {
+    pub id: NodeId,
+    pub depth: u16,
+    pub has_children: bool,
+    pub expanded: bool,
+}
+
+/// État de la vue : dossiers dépliés, sélection, tri et lignes construites.
+pub struct TreeView {
+    expanded: HashSet<NodeId>,
+    pub selected: Option<NodeId>,
+    sort: Column,
+    descending: bool,
+    rows: Vec<Row>,
+    dirty: bool,
+    last_build: Option<Instant>,
+    scroll_to: Option<usize>,
+    /// Élément à amener à l'écran après la prochaine reconstruction.
+    pending_focus: Option<NodeId>,
+    viewport: (f32, f32),
+    /// Rectangles des lignes visibles et des en-têtes au dernier affichage (tests).
+    pub(crate) row_rects: Vec<(NodeId, Rect)>,
+    pub(crate) header_rects: Vec<(Column, Rect)>,
+}
+
+impl Default for TreeView {
+    fn default() -> TreeView {
+        TreeView {
+            expanded: HashSet::from([NodeId::ROOT]),
+            selected: Some(NodeId::ROOT),
+            sort: Column::Size,
+            descending: true,
+            rows: Vec::new(),
+            dirty: true,
+            last_build: None,
+            scroll_to: None,
+            pending_focus: None,
+            viewport: (0.0, 0.0),
+            row_rects: Vec::new(),
+            header_rects: Vec::new(),
+        }
+    }
+}
+
+/// Enfants triés selon une colonne. Le nom est comparé sans tenir compte de la casse.
+pub fn sorted_children(
+    tree: &Tree,
+    id: NodeId,
+    column: Column,
+    descending: bool,
+    basis: SizeKind,
+) -> Vec<NodeId> {
+    let mut children: Vec<NodeId> = tree.children(id).collect();
+    let name_key = |id: NodeId| tree.get(id).name().to_string_lossy().to_lowercase();
+    match column {
+        Column::Name => {
+            let mut keyed: Vec<(String, NodeId)> =
+                children.iter().map(|&c| (name_key(c), c)).collect();
+            keyed.sort();
+            children = keyed.into_iter().map(|(_, c)| c).collect();
+            if descending {
+                children.reverse();
+            }
+            return children;
+        }
+        _ => {
+            let key = |id: NodeId| -> i128 {
+                let n = tree.get(id);
+                match column {
+                    Column::Size => i128::from(n.logical),
+                    Column::Allocated => i128::from(n.allocated),
+                    Column::Percent => i128::from(basis.of(n)),
+                    Column::Files => i128::from(n.files),
+                    Column::Dirs => i128::from(n.dirs),
+                    Column::Modified => i128::from(n.modified),
+                    Column::Name => 0,
+                }
+            };
+            children.sort_by(|&a, &b| {
+                let ord = key(a).cmp(&key(b));
+                let ord = if descending { ord.reverse() } else { ord };
+                ord.then_with(|| tree.get(a).name().cmp(tree.get(b).name()))
+            });
+        }
+    }
+    children
+}
+
+impl TreeView {
+    /// Force la reconstruction des lignes au prochain affichage.
+    pub fn invalidate(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Oublie un nœud retiré de l'arbre.
+    pub fn forget(&mut self, id: NodeId) {
+        self.expanded.remove(&id);
+        if self.selected == Some(id) {
+            self.selected = None;
+        }
+        self.dirty = true;
+    }
+
+    /// Déplie les ancêtres d'un élément, le sélectionne et le fait défiler à l'écran.
+    pub fn focus(&mut self, tree: &Tree, id: NodeId) {
+        let mut current = tree.get(id).parent();
+        while let Some(parent) = current {
+            self.expanded.insert(parent);
+            current = tree.get(parent).parent();
+        }
+        self.selected = Some(id);
+        self.pending_focus = Some(id);
+        self.dirty = true;
+    }
+
+    #[cfg(test)]
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// Reconstruit les lignes si nécessaire (`live` : scan en cours, tailles mouvantes).
+    pub fn refresh(&mut self, tree: &Tree, live: bool, basis: SizeKind) {
+        let stale = live && self.last_build.is_none_or(|t| t.elapsed() >= LIVE_REBUILD);
+        if self.dirty || stale {
+            self.build(tree, basis);
+        }
+    }
+
+    fn build(&mut self, tree: &Tree, basis: SizeKind) {
+        self.rows.clear();
+        let mut stack = vec![(NodeId::ROOT, 0u16)];
+        while let Some((id, depth)) = stack.pop() {
+            let has_children = tree.children(id).next().is_some();
+            let expanded = has_children && self.expanded.contains(&id);
+            self.rows.push(Row {
+                id,
+                depth,
+                has_children,
+                expanded,
+            });
+            if expanded {
+                let children = sorted_children(tree, id, self.sort, self.descending, basis);
+                stack.extend(
+                    children
+                        .into_iter()
+                        .rev()
+                        .map(|c| (c, depth.saturating_add(1))),
+                );
+            }
+        }
+        self.dirty = false;
+        self.last_build = Some(Instant::now());
+        if let Some(target) = self.pending_focus.take() {
+            self.scroll_to = self.rows.iter().position(|r| r.id == target);
+        }
+    }
+
+    fn toggle(&mut self, id: NodeId) {
+        if !self.expanded.remove(&id) {
+            self.expanded.insert(id);
+        }
+        self.dirty = true;
+    }
+
+    fn set_sort(&mut self, column: Column) {
+        if self.sort == column {
+            self.descending = !self.descending;
+        } else {
+            self.sort = column;
+            // Les tailles et nombres se lisent du plus grand au plus petit ; le nom de A à Z.
+            self.descending = column != Column::Name;
+        }
+        self.dirty = true;
+    }
+
+    /// Dessine l'en-tête et les lignes. `busy` : un scan tourne (pas de modification).
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        tree: &Tree,
+        opts: DisplayOptions,
+        busy: bool,
+        actions: &mut Vec<ViewAction>,
+    ) {
+        self.handle_keys(ui, tree);
+        self.row_rects.clear();
+        self.header_rects.clear();
+        let widths = column_widths(ui.available_width());
+        self.header(ui, &widths);
+
+        let mut area = egui::ScrollArea::vertical()
+            .id_salt("tree-rows")
+            .auto_shrink([false, false]);
+        if let Some(index) = self.scroll_to.take() {
+            let (offset, height) = self.viewport;
+            let top = index as f32 * ROW_HEIGHT;
+            if top < offset {
+                area = area.vertical_scroll_offset(top);
+            } else if top + ROW_HEIGHT > offset + height {
+                area = area.vertical_scroll_offset(top + ROW_HEIGHT - height);
+            }
+        }
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let total = self.rows.len();
+        let output = area.show_rows(ui, ROW_HEIGHT, total, |ui, range| {
+            for index in range {
+                if let Some(&row) = self.rows.get(index) {
+                    self.row(ui, tree, index, row, &widths, opts, busy, actions);
+                }
+            }
+        });
+        self.viewport = (output.state.clamped_offset().y, output.inner_rect.height());
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui, widths: &[f32; 7]) {
+        let (rect, _) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), ROW_HEIGHT + 2.0),
+            Sense::hover(),
+        );
+        let painter = ui.painter_at(rect);
+        let visuals = ui.visuals().clone();
+        painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
+        let font = FontId::proportional(13.0);
+        let mut x = rect.left();
+        for (i, (column, label, _)) in COLUMNS.iter().enumerate() {
+            let cell = Rect::from_min_size(
+                Pos2::new(x, rect.top()),
+                Vec2::new(widths[i], rect.height()),
+            );
+            self.header_rects.push((*column, cell));
+            let response = ui.interact(cell, ui.scope_id().with(("header", i)), Sense::click());
+            if response.hovered() {
+                painter.rect_filled(cell, 0.0, visuals.widgets.hovered.weak_bg_fill);
+            }
+            if response.clicked() {
+                self.set_sort(*column);
+            }
+            // La flèche de tri est dessinée (pas de glyphe : toutes les polices
+            // système ne l'ont pas, notamment sous Windows).
+            let sorted = self.sort == *column;
+            let arrow_room = if sorted { 14.0 } else { 0.0 };
+            let (pos, align) = if *column == Column::Name {
+                (
+                    Pos2::new(cell.left() + 8.0, cell.center().y),
+                    Align2::LEFT_CENTER,
+                )
+            } else {
+                (
+                    Pos2::new(cell.right() - 6.0 - arrow_room, cell.center().y),
+                    Align2::RIGHT_CENTER,
+                )
+            };
+            let color = visuals.strong_text_color();
+            let text_rect =
+                painter
+                    .with_clip_rect(cell)
+                    .text(pos, align, *label, font.clone(), color);
+            if sorted {
+                let x = if *column == Column::Name {
+                    text_rect.right() + 10.0
+                } else {
+                    cell.right() - 12.0
+                };
+                painter.add(sort_arrow(
+                    Pos2::new(x, cell.center().y),
+                    self.descending,
+                    color,
+                ));
+            }
+            painter.vline(
+                cell.right(),
+                cell.y_range(),
+                visuals.widgets.noninteractive.bg_stroke,
+            );
+            x += widths[i];
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &mut self,
+        ui: &mut egui::Ui,
+        tree: &Tree,
+        index: usize,
+        row: Row,
+        widths: &[f32; 7],
+        opts: DisplayOptions,
+        busy: bool,
+        actions: &mut Vec<ViewAction>,
+    ) {
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), Sense::click());
+        self.row_rects.push((row.id, rect));
+        let node = tree.get(row.id);
+        let visuals = ui.visuals().clone();
+        let painter = ui.painter_at(rect);
+        let selected = self.selected == Some(row.id);
+        if selected {
+            painter.rect_filled(rect, 0.0, visuals.selection.bg_fill);
+        } else if response.hovered() {
+            painter.rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
+        } else if index % 2 == 1 {
+            painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
+        }
+        let color = if selected {
+            visuals.selection.stroke.color
+        } else if node.flags.contains(NodeFlags::ERROR) {
+            visuals.error_fg_color
+        } else if node.flags.contains(NodeFlags::SKIPPED)
+            || node.flags.contains(NodeFlags::MOUNT_POINT)
+            || node.flags.contains(NodeFlags::LINK)
+            || node.flags.contains(NodeFlags::HARDLINK_DUP)
+        {
+            visuals.weak_text_color()
+        } else {
+            visuals.text_color()
+        };
+        let font = FontId::proportional(13.5);
+
+        // Colonne « Nom » : indentation, triangle, icône, nom et indicateurs.
+        let name_cell = Rect::from_min_size(rect.min, Vec2::new(widths[0], rect.height()));
+        let arrow_x = name_cell.left() + 6.0 + f32::from(row.depth) * INDENT;
+        if row.has_children {
+            painter.add(triangle(
+                Pos2::new(arrow_x + 5.0, rect.center().y),
+                row.expanded,
+                color,
+            ));
+        }
+        let icon = if node.flags.contains(NodeFlags::LINK) {
+            "🔗"
+        } else if node.is_dir() {
+            "📁"
+        } else {
+            style::category_icon(Category::of_extension(extension_of(node.name()).as_deref()))
+        };
+        let mut name = if row.id == NodeId::ROOT {
+            tree.root_path().to_string_lossy().into_owned()
+        } else {
+            node.name().to_string_lossy().into_owned()
+        };
+        let labels = flag_labels(node.flags);
+        if !labels.is_empty() {
+            name.push_str(&format!("  [{}]", labels.join(", ")));
+        }
+        let name_painter = painter.with_clip_rect(name_cell.shrink2(Vec2::new(2.0, 0.0)));
+        let text_x = arrow_x + INDENT;
+        name_painter.text(
+            Pos2::new(text_x, rect.center().y),
+            Align2::LEFT_CENTER,
+            icon,
+            font.clone(),
+            color,
+        );
+        name_painter.text(
+            Pos2::new(text_x + 22.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            name,
+            font.clone(),
+            color,
+        );
+
+        // Colonnes numériques.
+        let parent_size = node
+            .parent()
+            .map_or(opts.basis.of(node), |p| opts.basis.of(tree.get(p)));
+        let (files, dirs) = if node.is_dir() {
+            (
+                format::count(u64::from(node.files)),
+                format::count(u64::from(node.dirs)),
+            )
+        } else {
+            (String::new(), String::new())
+        };
+        let mut x = name_cell.right();
+        for (i, (column, _, _)) in COLUMNS.iter().enumerate().skip(1) {
+            let cell = Rect::from_min_size(
+                Pos2::new(x, rect.top()),
+                Vec2::new(widths[i], rect.height()),
+            );
+            x += widths[i];
+            let value = match column {
+                Column::Size => format_size(node.logical, opts.units),
+                Column::Allocated => format_size(node.allocated, opts.units),
+                Column::Percent => {
+                    percent_bar(
+                        &painter,
+                        cell,
+                        opts.basis.of(node),
+                        parent_size,
+                        &visuals,
+                        style::ACCENT,
+                    );
+                    format_percent(opts.basis.of(node), parent_size)
+                }
+                Column::Files => files.clone(),
+                Column::Dirs => dirs.clone(),
+                Column::Modified => format::date(node.modified_secs()),
+                Column::Name => String::new(),
+            };
+            // Toutes les valeurs sont alignées à droite (le pourcentage aussi, après sa barre).
+            let (pos, align) = (
+                Pos2::new(cell.right() - 6.0, cell.center().y),
+                Align2::RIGHT_CENTER,
+            );
+            // Les valeurs nulles (dossiers vides, liens) s'effacent pour alléger la lecture.
+            let empty = match column {
+                Column::Size | Column::Percent => node.logical == 0,
+                Column::Allocated => node.allocated == 0,
+                _ => false,
+            };
+            let cell_color = if empty && !selected {
+                visuals.weak_text_color()
+            } else {
+                color
+            };
+            painter
+                .with_clip_rect(cell)
+                .text(pos, align, value, font.clone(), cell_color);
+        }
+
+        // Interactions.
+        let on_arrow = response
+            .interact_pointer_pos()
+            .is_some_and(|p| p.x >= arrow_x - 2.0 && p.x < arrow_x + INDENT);
+        if response.clicked() || response.secondary_clicked() {
+            self.selected = Some(row.id);
+        }
+        if row.has_children
+            && ((response.clicked() && on_arrow) || (response.double_clicked() && !on_arrow))
+        {
+            self.toggle(row.id);
+        }
+        let response = if response.hovered() {
+            response.on_hover_text(tree.path(row.id).to_string_lossy())
+        } else {
+            response
+        };
+        response.context_menu(|ui| {
+            self.selected = Some(row.id);
+            context_menu(ui, row.id, node.is_dir(), true, busy, actions);
+        });
+    }
+
+    /// Navigation au clavier : ↑ ↓ pour la sélection, ← → pour replier / déplier,
+    /// Entrée pour basculer.
+    fn handle_keys(&mut self, ui: &egui::Ui, tree: &Tree) {
+        if ui.ctx().memory(|m| m.focused().is_some()) || self.rows.is_empty() {
+            return;
+        }
+        let index = self
+            .selected
+            .and_then(|id| self.rows.iter().position(|r| r.id == id))
+            .unwrap_or(0);
+        let row = self.rows[index];
+        let (up, down, left, right, enter) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::ArrowDown),
+                i.key_pressed(egui::Key::ArrowLeft),
+                i.key_pressed(egui::Key::ArrowRight),
+                i.key_pressed(egui::Key::Enter),
+            )
+        });
+        let mut target = None;
+        if up {
+            target = Some(index.saturating_sub(1));
+        } else if down {
+            target = Some((index + 1).min(self.rows.len() - 1));
+        } else if left {
+            if row.expanded {
+                self.toggle(row.id);
+            } else if let Some(parent) = tree.get(row.id).parent() {
+                target = self.rows.iter().position(|r| r.id == parent);
+            }
+        } else if row.has_children && ((right && !row.expanded) || enter) {
+            self.toggle(row.id);
+        }
+        if let Some(t) = target {
+            self.selected = Some(self.rows[t].id);
+            self.scroll_to = Some(t);
+        }
+    }
+}
+
+/// Menu contextuel d'un élément, partagé par l'arborescence (`in_tree`) et l'onglet
+/// des types de fichiers.
+pub(crate) fn context_menu(
+    ui: &mut egui::Ui,
+    id: NodeId,
+    is_dir: bool,
+    in_tree: bool,
+    busy: bool,
+    actions: &mut Vec<ViewAction>,
+) {
+    if !in_tree && ui.button(text::GUI_MENU_SHOW_IN_TREE).clicked() {
+        actions.push(ViewAction::ShowInTree(id));
+        ui.close();
+    }
+    if in_tree
+        && is_dir
+        && ui
+            .add_enabled(!busy, egui::Button::new(text::GUI_MENU_TYPES_OF))
+            .clicked()
+    {
+        actions.push(ViewAction::TypesOf(id));
+        ui.close();
+    }
+    if ui.button(text::GUI_MENU_REVEAL).clicked() {
+        actions.push(ViewAction::Reveal(id));
+        ui.close();
+    }
+    if ui.button(text::GUI_MENU_COPY).clicked() {
+        actions.push(ViewAction::CopyPath(id));
+        ui.close();
+    }
+    if is_dir
+        && ui
+            .add_enabled(!busy, egui::Button::new(text::GUI_MENU_RESCAN))
+            .clicked()
+    {
+        actions.push(ViewAction::Rescan(id));
+        ui.close();
+    }
+    ui.separator();
+    let can_trash = !busy && id != NodeId::ROOT;
+    if ui
+        .add_enabled(can_trash, egui::Button::new(text::GUI_MENU_TRASH))
+        .clicked()
+    {
+        actions.push(ViewAction::Trash(id));
+        ui.close();
+    }
+}
+
+/// Largeurs des colonnes : fixes pour les valeurs, le reste pour le nom.
+fn column_widths(available: f32) -> [f32; 7] {
+    let fixed: f32 = COLUMNS.iter().map(|(_, _, w)| w).sum();
+    let mut widths = [0.0; 7];
+    for (i, (_, _, w)) in COLUMNS.iter().enumerate() {
+        widths[i] = *w;
+    }
+    widths[0] = (available - fixed).max(NAME_MIN_WIDTH);
+    widths
+}
+
+pub(crate) fn triangle(center: Pos2, expanded: bool, color: Color32) -> Shape {
+    let s = 4.0;
+    let points = if expanded {
+        vec![
+            Pos2::new(center.x - s, center.y - s / 2.0),
+            Pos2::new(center.x + s, center.y - s / 2.0),
+            Pos2::new(center.x, center.y + s),
+        ]
+    } else {
+        vec![
+            Pos2::new(center.x - s / 2.0, center.y - s),
+            Pos2::new(center.x + s, center.y),
+            Pos2::new(center.x - s / 2.0, center.y + s),
+        ]
+    };
+    Shape::convex_polygon(points, color, Stroke::NONE)
+}
+
+/// Petit triangle de tri : pointe vers le bas pour un ordre décroissant.
+fn sort_arrow(center: Pos2, descending: bool, color: Color32) -> Shape {
+    let (w, h) = (4.0, 3.0);
+    let points = if descending {
+        vec![
+            Pos2::new(center.x - w, center.y - h),
+            Pos2::new(center.x + w, center.y - h),
+            Pos2::new(center.x, center.y + h),
+        ]
+    } else {
+        vec![
+            Pos2::new(center.x - w, center.y + h),
+            Pos2::new(center.x, center.y - h),
+            Pos2::new(center.x + w, center.y + h),
+        ]
+    };
+    Shape::convex_polygon(points, color, Stroke::NONE)
+}
+
+pub(crate) fn percent_bar(
+    painter: &egui::Painter,
+    cell: Rect,
+    part: u64,
+    whole: u64,
+    visuals: &egui::Visuals,
+    fill: Color32,
+) {
+    // Barre fine à gauche, texte du pourcentage à droite (voir `PERCENT_TEXT_WIDTH`) :
+    // le texte ne se superpose jamais à la barre.
+    let bar = Rect::from_min_max(
+        Pos2::new(cell.left() + 8.0, cell.center().y - 4.0),
+        Pos2::new(cell.right() - PERCENT_TEXT_WIDTH, cell.center().y + 4.0),
+    );
+    painter.rect_filled(bar, 4.0, visuals.extreme_bg_color);
+    let fraction = if whole == 0 {
+        0.0
+    } else {
+        (part as f64 / whole as f64).clamp(0.0, 1.0) as f32
+    };
+    if fraction > 0.0 {
+        let filled = Rect::from_min_size(bar.min, Vec2::new(bar.width() * fraction, bar.height()));
+        painter.rect_filled(filled, 4.0, fill);
+    }
+}
+
+/// Place réservée au texte du pourcentage, à droite de sa barre.
+pub(crate) const PERCENT_TEXT_WIDTH: f32 = 62.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scandisk_core::{CancelToken, Progress, ScanOptions, scan};
+    use std::fs;
+
+    fn sample_tree(tag: &str) -> (Tree, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("scandisk-gui-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Beta/inner")).unwrap();
+        fs::create_dir_all(dir.join("alpha")).unwrap();
+        fs::write(dir.join("Beta/inner/big.bin"), vec![1u8; 5000]).unwrap();
+        fs::write(dir.join("alpha/small.bin"), vec![1u8; 10]).unwrap();
+        fs::write(dir.join("Gamma.txt"), vec![1u8; 100]).unwrap();
+        let out = scan(
+            &dir,
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &Progress::new(),
+        )
+        .unwrap();
+        (out.tree, dir)
+    }
+
+    fn names(tree: &Tree, ids: &[NodeId]) -> Vec<String> {
+        ids.iter()
+            .map(|&id| tree.get(id).name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn sorting_by_size_and_name() {
+        let (tree, dir) = sample_tree("sort");
+        let by_size = sorted_children(&tree, NodeId::ROOT, Column::Size, true, SizeKind::Logical);
+        assert_eq!(names(&tree, &by_size), ["Beta", "Gamma.txt", "alpha"]);
+        let by_name = sorted_children(&tree, NodeId::ROOT, Column::Name, false, SizeKind::Logical);
+        assert_eq!(
+            names(&tree, &by_name),
+            ["alpha", "Beta", "Gamma.txt"],
+            "casse ignorée"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_expanded_folders_produce_rows() {
+        let (tree, dir) = sample_tree("rows");
+        let mut view = TreeView::default();
+        view.build(&tree, SizeKind::Logical);
+        assert_eq!(view.rows().len(), 4, "racine + 3 enfants");
+        let beta = view.rows()[1].id;
+        assert!(view.rows()[1].has_children && !view.rows()[1].expanded);
+        view.toggle(beta);
+        view.build(&tree, SizeKind::Logical);
+        assert_eq!(view.rows().len(), 5);
+        assert_eq!(view.rows()[2].depth, 2);
+        view.toggle(NodeId::ROOT);
+        view.build(&tree, SizeKind::Logical);
+        assert_eq!(view.rows().len(), 1, "racine repliée");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

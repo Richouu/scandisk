@@ -41,7 +41,8 @@ pub fn largest_files(tree: &Tree, n: usize, kind: SizeKind) -> Vec<NodeId> {
         return Vec::new();
     }
     let mut heap = BinaryHeap::with_capacity(n + 1);
-    for (id, node) in tree.iter() {
+    for id in tree.descendants(NodeId::ROOT) {
+        let node = tree.get(id);
         if node.is_dir() || !node.counts_toward_totals() {
             continue;
         }
@@ -57,8 +58,7 @@ pub fn largest_files(tree: &Tree, n: usize, kind: SizeKind) -> Vec<NodeId> {
 
 /// Nœuds marqués en erreur d'accès.
 pub fn error_nodes(tree: &Tree) -> Vec<NodeId> {
-    tree.iter()
-        .filter(|(_, n)| n.flags.contains(NodeFlags::ERROR))
-        .map(|(id, _)| id)
+    tree.descendants(NodeId::ROOT)
+        .filter(|&id| tree.get(id).flags.contains(NodeFlags::ERROR))
         .collect()
 }

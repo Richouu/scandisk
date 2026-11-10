@@ -214,7 +214,31 @@ $lock.Close()
 Check 'Fichier verrouillé lu sans erreur' (($scan.tree.logical -eq 50000) -and ($scan.errors -eq 0)) "total $($scan.tree.logical), erreurs $($scan.errors)"
 Log ''
 
-# --- 3. Benchmarks --------------------------------------------------------------------
+# --- 3. Interface graphique ---------------------------------------------------------
+# Lance scandisk.exe sur C:\Windows, attend, capture l'écran (results\gui.png) et vérifie
+# que le processus tourne toujours (échec typique : aucun moteur de rendu disponible).
+Log '--- Interface graphique ---'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+function Save-Screen([string]$Name) {
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+    $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+    $bmp.Save((Join-Path $Results $Name), [System.Drawing.Imaging.ImageFormat]::Png)
+    $graphics.Dispose(); $bmp.Dispose()
+}
+foreach ($case in @(@('gui.png', @('C:\Windows')), @('gui-types.png', @('--types', 'C:\Windows')))) {
+    $gui = Start-Process -FilePath "$Work\bin\scandisk.exe" -ArgumentList $case[1] -PassThru
+    Start-Sleep -Seconds 20
+    $alive = -not $gui.HasExited
+    Save-Screen $case[0]
+    $detail = if ($alive) { "processus actif après 20 s, capture dans $($case[0])" } else { "arrêté, code de sortie $($gui.ExitCode)" }
+    Check "Interface graphique démarrée ($($case[1] -join ' '))" $alive $detail
+    if ($alive) { Stop-Process -Id $gui.Id -Force; Start-Sleep -Seconds 2 }
+}
+Log ''
+
+# --- 4. Benchmarks --------------------------------------------------------------------
 Log '--- Benchmark C:\Windows (le premier passage suit le démarrage : cache plutôt froid) ---'
 for ($i = 1; $i -le 3; $i++) {
     $t = Measure-Command { & $Cli 'C:\Windows' --depth 0 --top 0 -q | Out-Null }
@@ -233,7 +257,7 @@ $sxs = (Invoke-Scan 'C:\Windows\WinSxS').tree
 Log ("WinSxS : ScanDisk {0:N0} o (liens durs une fois) / somme naïve Get-ChildItem {1:N0} o" -f $sxs.logical, $naive)
 Log ''
 
-# --- 4. Cohérence de la taille allouée sur un vrai arbre système ---------------------
+# --- 5. Cohérence de la taille allouée sur un vrai arbre système ---------------------
 # Taille allouée de chaque fichier de System32 et des cas de test comparée à
 # GetCompressedFileSizeW. Ignorés : liens, erreurs, fichiers où l'API de référence
 # échoue, et fichiers modifiés depuis le début du test (journaux vivants).

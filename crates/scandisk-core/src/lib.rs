@@ -4,6 +4,7 @@
 //! Aucune dépendance graphique : utilisable par l'interface egui comme par le CLI.
 
 pub mod analysis;
+pub mod categories;
 pub mod export;
 pub mod handle;
 pub mod model;

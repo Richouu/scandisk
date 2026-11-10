@@ -82,6 +82,96 @@ Format : date — décision — raison — alternatives écartées.
 
 ---
 
+## 2026-11-10 — Phase 2 : interface graphique de base
+
+### Pile graphique : `eframe` 0.37 avec son moteur de rendu par défaut (wgpu)
+- **Raison** : wgpu bascule sur un rendu logiciel quand il n'y a pas de carte graphique. Vérifié dans la VM Windows Server 2025, qui n'a qu'un adaptateur d'affichage de base : l'interface démarre et s'affiche (capture `results/gui.png`).
+- **Écarté** : le moteur `glow` (OpenGL). Son binaire est plus petit, mais il échoue sur les machines où OpenGL se limite au pilote logiciel 1.1 de Windows (VM, serveurs, vieux postes), soit exactement le terrain d'un technicien.
+- Binaire Linux en release : environ 19 Mio. Il fonctionne sous Wayland et sous X11 (vérifiés tous les deux sur KDE Plasma).
+
+### Pas de nouvelle dépendance hors liste
+- **Tableau dessiné à la main** (`view.rs`) plutôt qu'`egui_extras`, qui n'est pas dans la liste. On garde le contrôle complet du rendu (barres de pourcentage, triangles, alternance des lignes) et seules les lignes visibles sont dessinées (`ScrollArea::show_rows`).
+- **« Afficher dans le gestionnaire de fichiers » sans la feature `reveal` d'`opener`**, qui tirerait `zbus` :
+  - Windows : `explorer.exe /select,"chemin"`.
+  - Linux : l'interface D-Bus standard `org.freedesktop.FileManager1.ShowItems` via `gdbus` (Dolphin, Nautilus, Nemo…), avec repli sur l'ouverture du dossier.
+  - Le tout est lancé dans un thread, pour ne jamais figer l'interface.
+- **`rfd` avec le portail XDG uniquement** : pas de dépendance GTK, et le sélecteur natif du bureau est utilisé (KDE, GNOME).
+- **`rustix`**, déjà autorisé, sert à `statvfs` pour l'espace des volumes.
+- **Icône dessinée par le code** (`icon.rs`, sans fichier image) :
+  - elle sert d'icône de fenêtre ;
+  - `build.rs` en tire un `.ico` en BMP 32 bits, compilé avec le manifeste par `windres` (MinGW) ou `rc.exe` (MSVC), sans crate de ressources ;
+  - le manifeste déclare `asInvoker`, la prise en charge DPI PerMonitorV2, `longPathAware`, la page de code UTF-8 et les contrôles communs v6.
+
+### Vue arborescente paresseuse
+- Seuls les dossiers dépliés produisent des lignes ; leurs enfants sont triés au moment de la construction. Pendant un scan, les lignes sont reconstruites toutes les 400 ms, car les tailles bougent ; sinon, uniquement après un changement (dépliage, tri, réanalyse, corbeille).
+- Le tri par nom ignore la casse (exigence Windows). Par défaut, les tailles et les nombres sont triés en ordre décroissant, et le nom de A à Z.
+- Navigation au clavier : ↑ et ↓ pour changer de ligne, ← pour replier ou remonter au parent, → et Entrée pour déplier.
+- La flèche de tri est **dessinée** et non écrite avec un glyphe : `⏷` s'affichait en carré vide sous Windows, faute de police qui le contienne.
+
+### Réanalyser un dossier et envoyer à la corbeille : modification de l'arbre
+- `Tree::graft(id, sous_arbre)` remplace le contenu d'un dossier par un nouveau scan de ce dossier, puis corrige les totaux de tous ses ancêtres. `Tree::detach(id)` retire un élément mis à la corbeille et soustrait sa contribution.
+- **Choix** : les nœuds remplacés ou retirés **restent dans l'arène**, détachés. Les `NodeId` déjà distribués (sélection, dossiers dépliés) restent donc valides, et rien n'est copié. Contrepartie : une réanalyse répétée laisse de la mémoire morte, et les parcours globaux passent par `Tree::descendants` au lieu de `Tree::iter`.
+- **Écarté** : compacter l'arène après chaque modification. Cela invaliderait tous les identifiants et coûterait un parcours complet ; c'est à reconsidérer si la mémoire morte devient gênante (mesurer d'abord).
+- **Limite connue** : un fichier qui a un lien dur à l'intérieur du dossier réanalysé **et** un autre à l'extérieur peut être compté deux fois après la réanalyse, car la déduplication ne voit que le nouveau scan. Une réanalyse complète corrige le total.
+- La corbeille passe par la crate `trash` : jamais de suppression définitive, une boîte de confirmation est toujours affichée, et c'est interdit pendant un scan et sur la racine.
+
+### Volumes
+- Linux : `mountinfo`, en ne gardant que les systèmes de fichiers réels ou réseau, hors pseudo-systèmes (`/run` est masqué, sauf `/run/media`).
+  - Le type « amovible » vient de sysfs : drapeau `removable` du disque, ou bus USB ou MMC.
+  - La première version supposait « sous `/mnt`, donc amovible », ce qui classait à tort un NVMe interne monté sur `/mnt/nvme`.
+- Windows : `GetLogicalDriveStringsW`, `GetDriveTypeW`, `GetDiskFreeSpaceExW` et `GetVolumeInformationW`. Les lecteurs optiques vides sont masqués.
+- La liste est construite dans un thread, car un montage réseau injoignable peut bloquer `statvfs` ou `GetDiskFreeSpaceExW`.
+
+### Tests de l'interface sans fenêtre
+- egui est exécuté sans écran (`Context::run_ui`) avec des clics et des touches simulés : déplier par le triangle, trier par l'en-tête, naviguer au clavier, ouvrir le menu contextuel, réanalyser un dossier modifié sur le disque, envoyer à la corbeille. Les fichiers de test mis à la corbeille sont ensuite purgés.
+- Sous Windows (VM), la suite comprend en plus le lancement réel de `scandisk.exe C:\Windows` et une capture d'écran.
+
+### Linux : intégration au bureau (facultative)
+- `packaging/linux/install-user.sh` installe, sans droits root, le binaire dans `~/.local/bin`, plus un lanceur `.desktop` et une icône SVG. Sous Wayland, c'est le seul moyen d'afficher l'icône de ScanDisk (le compositeur l'associe par l'`app_id` `scandisk`). Sans installation, le binaire seul fonctionne.
+
+## 2026-11-10 — Répartition par type de fichiers (avancée de la phase 4, à ta demande)
+
+Demandée explicitement avant la validation de la phase 2. Elle reprend le point « Stats par extension, catégories regroupées » de la phase 4, dans des modules séparés (`categories.rs`, `types_view.rs`) pour rester facile à relire. La treemap (phase 3) n'est pas commencée.
+
+### Classement
+- Extension en minuscules (`Path::extension`). Ainsi `Boîte.PST` donne `pst`, et `archive.tar.gz` donne `gz` (archive). Sont classés « sans extension » les fichiers cachés du type `.bashrc` et les extensions de plus de 12 caractères.
+- Douze catégories, chaque extension n'appartenant qu'à une seule (vérifié par un test) :
+  - Vidéos ; Images et photos ; Musique et audio ;
+  - Archives et fichiers compressés ;
+  - **Messagerie** (`pst`, `ost`, `msg`, `eml`, `mbox`, `nsf`, `olm`…) ;
+  - Documents ;
+  - Images disque et machines virtuelles (`iso`, `vhdx`, `vmdk`, `qcow2`, `wim`…) ;
+  - Programmes et installateurs ; Bases de données ; Sauvegardes ;
+  - Temporaires, caches et journaux ;
+  - Autres.
+- Mêmes règles que les totaux des dossiers : les dossiers et les doublons de liens durs sont exclus. Le total par type est donc égal à la taille du dossier analysé (vérifié par un test).
+- **Écarté** : détecter le type par le contenu (nombres magiques). Ce serait beaucoup plus lent (une ouverture et une lecture par fichier) pour un gain faible sur les cas visés (Outlook, archives, vidéos).
+
+### Interface
+- Onglet « Types de fichiers » :
+  - à gauche, les catégories triées par taille (selon la taille de référence des options), dépliables en extensions ;
+  - à droite, les **200 plus gros fichiers** de la catégorie ou de l'extension sélectionnée, avec le même menu contextuel que l'arborescence, plus « Afficher dans l'arborescence ». Un double-clic y mène aussi : l'arbre se déplie jusqu'au fichier et le sélectionne.
+- Dans l'arborescence, clic droit sur un dossier → « Types de fichiers de ce dossier » limite la répartition à ce dossier.
+- Les statistiques sont calculées à la fin de l'analyse, puis mises en cache. Elles sont recalculées après une réanalyse, une mise à la corbeille ou un changement de taille de référence. Pendant un scan, l'onglet affiche simplement un message d'attente. Mesuré sur `/home/raphael` (1,25 million de fichiers) : calcul instantané à l'œil.
+- `scandisk --types <dossier>` ouvre directement cet onglet ; `scandisk-cli --types` affiche la même répartition dans le terminal.
+- **Bug trouvé à l'écran et corrigé** : le tableau des types était vide. Sa zone héritait de la disposition horizontale du conteneur, si bien que la liste se plaçait à côté de l'en-tête, avec une largeur nulle. Le test sans fenêtre ne l'avait pas vu, car il vérifiait seulement que les lignes existaient. Les tests vérifient maintenant que les lignes ont une largeur réelle.
+
+## 2026-11-10 — Lisibilité de l'interface
+
+- **Thème** (`style.rs`) : couleur d'accent turquoise reprise de l'icône (sélection, barres), textes agrandis (corps 14,5 pt), espacements et coins arrondis plus généreux, fonds légèrement contrastés en clair comme en sombre. Le choix Système / Clair / Sombre est dans Options (pas encore mémorisé : préférences prévues en phase 6).
+- **Bandeau de résumé** en haut d'une analyse : chemin, puis des cartes Taille, Allouée, Fichiers, Dossiers et Erreurs. Au survol, la carte des erreurs liste les 25 premiers éléments inaccessibles. La barre d'état se limite désormais à la progression, puis à la durée, sans répéter ces chiffres.
+- **Couleur et icône par catégorie de fichiers**, partout :
+  - pastille colorée et barres dans l'onglet Types, plus une barre de répartition empilée cliquable en haut de l'onglet ;
+  - icône selon le type dans l'arborescence (vidéo, archive, messagerie…).
+- **Contraste du texte** : le gris par défaut d'egui manquait de contraste sur fond sombre (retour utilisateur). Les couleurs sont maintenant fixées : texte quasi blanc et texte secondaire gris clair en thème sombre, texte quasi noir et secondaire gris foncé en thème clair.
+- **Loupe** dans la barre d'outils (`🔍−`, pourcentage cliquable qui ramène à 100 %, `🔍+`), plus **Ctrl + molette** (et le pincement du pavé tactile). Le zoom est borné de 70 % à 250 % ; Ctrl +, Ctrl − et Ctrl 0 sont gérés par eframe. Comme tout le reste est en points, le zoom agrandit l'interface entière, y compris les tableaux dessinés à la main. Il n'est pas encore mémorisé entre deux lancements (phase 6).
+- **Pourcentages** : une barre fine, et le texte à droite. Le texte posé sur la barre devenait illisible quand celle-ci passait sous les chiffres.
+- **Arborescence** : lignes plus hautes (24 px), valeurs nulles atténuées, chemin complet en bulle d'aide au survol.
+- **Accueil** :
+  - titre, pourcentage d'occupation, barre qui passe à l'orange au-delà de 75 % et au rouge au-delà de 90 % ;
+  - deux colonnes quand la fenêtre est large ;
+  - **une carte par disque** : les points de montage d'un même périphérique (sous-volumes btrfs `/`, `/home`, `/var/log`…) deviennent des pastilles cliquables dans la carte, avec une pastille « +N » s'ils ne tiennent pas tous. Le regroupement ne se fait que sur les périphériques `/dev/…` de même espace, jamais sur les noms de volumes Windows, qui peuvent se répéter (vérifié par un test).
+
 ## Benchmarks
 
 Machine : processeur x86-64 à 8 cœurs (16 threads), NVMe, btrfs avec compression.

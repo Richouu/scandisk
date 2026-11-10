@@ -1,0 +1,1089 @@
+//! Application : accueil, session d'analyse (scan complet ou réanalyse d'un dossier),
+//! barre d'outils, barre d'état, menu contextuel et confirmation de mise à la corbeille.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use crossbeam_channel::Receiver;
+use eframe::egui;
+use scandisk_core::analysis::{SizeKind, error_nodes};
+use scandisk_core::platform::{self, Volume};
+use scandisk_core::{
+    NodeId, ProgressSnapshot, ScanEvent, ScanHandle, ScanOptions, ScanSummary, Tree, UnitSystem,
+    format_size, spawn_scan, text,
+};
+
+use crate::actions;
+use crate::format;
+use crate::home::{self, HomeAction};
+use crate::style;
+use crate::types_view::TypesView;
+use crate::view::{DisplayOptions, TreeView, ViewAction};
+
+/// Fréquence des messages de progression et des rafraîchissements pendant un scan.
+const TICK: Duration = Duration::from_millis(120);
+
+/// Analyse en cours d'exécution.
+struct Job {
+    /// `None` : scan complet ; `Some(id)` : réanalyse du dossier `id`.
+    rescan: Option<NodeId>,
+    handle: ScanHandle,
+    progress: ProgressSnapshot,
+}
+
+/// Un arbre affiché et son état.
+/// Onglet affiché pour une session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Tree,
+    Types,
+}
+
+struct Session {
+    tree: Arc<Mutex<Tree>>,
+    tab: Tab,
+    view: TreeView,
+    types: TypesView,
+    job: Option<Job>,
+    /// Bilan du dernier scan complet.
+    summary: Option<ScanSummary>,
+    /// Chemins des éléments inaccessibles (calculés à la demande, `None` = à recalculer).
+    error_paths: Option<Vec<PathBuf>>,
+}
+
+impl Session {
+    fn lock(&self) -> MutexGuard<'_, Tree> {
+        self.tree.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// L'arbre a changé : vues et listes dérivées à recalculer.
+    fn tree_changed(&mut self) {
+        self.view.invalidate();
+        self.types.invalidate();
+        self.error_paths = None;
+    }
+}
+
+/// Nombre maximal de chemins inaccessibles listés dans la bulle d'aide.
+const ERRORS_LISTED: usize = 25;
+
+/// Bandeau d'information ou d'erreur.
+struct Message {
+    text: String,
+    error: bool,
+}
+
+pub struct ScanDiskApp {
+    volumes: Option<Vec<Volume>>,
+    volumes_rx: Option<Receiver<Vec<Volume>>>,
+    session: Option<Session>,
+    options: ScanOptions,
+    display: DisplayOptions,
+    trash_request: Option<NodeId>,
+    message: Option<Message>,
+    title: String,
+    theme: egui::ThemePreference,
+}
+
+impl ScanDiskApp {
+    /// `initial` : dossier à analyser dès le démarrage ; `types_first` : ouvrir l'onglet
+    /// « Types de fichiers » plutôt que l'arborescence.
+    pub fn new(initial: Option<PathBuf>, types_first: bool) -> ScanDiskApp {
+        let mut app = ScanDiskApp {
+            volumes: None,
+            volumes_rx: None,
+            session: None,
+            options: ScanOptions::default(),
+            display: DisplayOptions {
+                units: UnitSystem::Binary,
+                basis: SizeKind::Logical,
+            },
+            trash_request: None,
+            message: None,
+            title: String::new(),
+            theme: egui::ThemePreference::System,
+        };
+        app.refresh_volumes();
+        if let Some(path) = initial {
+            app.start_scan(&path);
+            if let (true, Some(session)) = (types_first, app.session.as_mut()) {
+                session.tab = Tab::Types;
+            }
+        }
+        app
+    }
+
+    /// Liste des volumes dans un thread : un montage réseau lent ne fige pas l'interface.
+    fn refresh_volumes(&mut self) {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        std::thread::spawn(move || {
+            let _ = tx.send(platform::list_volumes());
+        });
+        self.volumes = None;
+        self.volumes_rx = Some(rx);
+    }
+
+    fn busy(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.job.is_some())
+    }
+
+    fn info(&mut self, text: String) {
+        self.message = Some(Message { text, error: false });
+    }
+
+    fn error(&mut self, text: String) {
+        self.message = Some(Message { text, error: true });
+    }
+
+    fn start_scan(&mut self, path: &Path) {
+        if self.busy() {
+            return;
+        }
+        match spawn_scan(path, self.options.clone(), TICK) {
+            Ok(handle) => {
+                self.session = Some(Session {
+                    tree: Arc::clone(handle.tree()),
+                    tab: Tab::Tree,
+                    error_paths: None,
+                    view: TreeView::default(),
+                    types: TypesView::default(),
+                    job: Some(Job {
+                        rescan: None,
+                        handle,
+                        progress: ProgressSnapshot::default(),
+                    }),
+                    summary: None,
+                });
+                self.message = None;
+            }
+            Err(err) => self.error(format!("{} : {err}", text::GUI_SCAN_FAILED)),
+        }
+    }
+
+    fn start_rescan(&mut self, id: NodeId) {
+        if self.busy() {
+            return;
+        }
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let path = session.lock().path(id);
+        match spawn_scan(&path, self.options.clone(), TICK) {
+            Ok(handle) => {
+                session.job = Some(Job {
+                    rescan: Some(id),
+                    handle,
+                    progress: ProgressSnapshot::default(),
+                });
+            }
+            Err(err) => self.error(format!("{} : {err}", text::GUI_SCAN_FAILED)),
+        }
+    }
+
+    fn pick_folder(&mut self) {
+        let picked = rfd::FileDialog::new()
+            .set_title(text::GUI_PICK_TITLE)
+            .pick_folder();
+        if let Some(path) = picked {
+            self.start_scan(&path);
+        }
+    }
+
+    /// Traite les messages des threads (volumes, progression, fin de scan).
+    fn poll(&mut self) {
+        if let Some(rx) = &self.volumes_rx {
+            if let Ok(list) = rx.try_recv() {
+                self.volumes = Some(list);
+                self.volumes_rx = None;
+            }
+        }
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let Some(job) = session.job.as_mut() else {
+            return;
+        };
+        let mut finished = None;
+        for event in job.handle.events().try_iter() {
+            match event {
+                ScanEvent::Progress(p) => job.progress = p,
+                ScanEvent::Finished(s) => finished = Some(s),
+            }
+        }
+        let Some(summary) = finished else { return };
+        let Some(job) = session.job.take() else {
+            return;
+        };
+        session.tree_changed();
+        match job.rescan {
+            None => session.summary = Some(summary),
+            Some(_) if summary.cancelled => {}
+            Some(id) => {
+                let sub = job.handle.join();
+                let mut tree = session.lock();
+                let path = tree.path(id);
+                let grafted = tree.graft(id, sub);
+                drop(tree);
+                if grafted {
+                    self.info(format!("{} {}", text::GUI_RESCAN_DONE, path.display()));
+                } else {
+                    self.error(text::GUI_RESCAN_FAILED.to_string());
+                }
+            }
+        }
+    }
+
+    fn handle_action(&mut self, ctx: &egui::Context, action: ViewAction) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        match action {
+            ViewAction::Reveal(id) => actions::reveal(&session.lock().path(id)),
+            ViewAction::CopyPath(id) => {
+                let path = session.lock().path(id).to_string_lossy().into_owned();
+                ctx.copy_text(path.clone());
+                self.info(format!("{} {path}", text::GUI_COPIED));
+            }
+            ViewAction::Rescan(id) => self.start_rescan(id),
+            ViewAction::Trash(id) => self.trash_request = Some(id),
+            ViewAction::ShowInTree(id) => {
+                if let Some(session) = self.session.as_mut() {
+                    let tree = Arc::clone(&session.tree);
+                    let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
+                    session.view.focus(&tree, id);
+                    session.tab = Tab::Tree;
+                }
+            }
+            ViewAction::TypesOf(id) => {
+                if let Some(session) = self.session.as_mut() {
+                    session.types.set_scope(id);
+                    session.tab = Tab::Types;
+                }
+            }
+        }
+    }
+
+    fn confirm_trash(&mut self, id: NodeId) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let path = session.lock().path(id);
+        match actions::trash(&path) {
+            Ok(()) => {
+                session.lock().detach(id);
+                session.view.forget(id);
+                session.tree_changed();
+                if session.types.selected_file == Some(id) {
+                    session.types.selected_file = None;
+                }
+                self.info(format!("{} {}", text::GUI_TRASH_DONE, path.display()));
+            }
+            Err(err) => self.error(format!(
+                "{} {} : {err}",
+                text::GUI_TRASH_FAILED,
+                path.display()
+            )),
+        }
+    }
+
+    fn update_title(&mut self, ctx: &egui::Context) {
+        let title = match &self.session {
+            Some(s) => format!(
+                "{} — {}",
+                text::GUI_APP_TITLE,
+                s.lock().root_path().display()
+            ),
+            None => text::GUI_APP_TITLE.to_string(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        let busy = self.busy();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!busy, egui::Button::new(text::GUI_PICK_FOLDER))
+                .clicked()
+            {
+                self.pick_folder();
+            }
+            if ui
+                .add_enabled(!busy, egui::Button::new(text::GUI_DRIVES))
+                .clicked()
+            {
+                self.session = None;
+                self.refresh_volumes();
+            }
+            let root = self
+                .session
+                .as_ref()
+                .map(|s| s.lock().root_path().to_path_buf());
+            if let Some(root) = root {
+                if ui
+                    .add_enabled(!busy, egui::Button::new(text::GUI_RESCAN_ALL))
+                    .clicked()
+                {
+                    self.start_scan(&root);
+                }
+            }
+            if busy && ui.button(text::GUI_CANCEL).clicked() {
+                if let Some(job) = self.session.as_ref().and_then(|s| s.job.as_ref()) {
+                    job.handle.cancel();
+                }
+            }
+            ui.menu_button(text::GUI_MENU_OPTIONS, |ui| self.options_menu(ui));
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center),
+                zoom_controls,
+            );
+        });
+    }
+
+    fn options_menu(&mut self, ui: &mut egui::Ui) {
+        let mut theme_changed = false;
+        for (pref, label) in [
+            (egui::ThemePreference::System, text::GUI_OPT_THEME_SYSTEM),
+            (egui::ThemePreference::Light, text::GUI_OPT_THEME_LIGHT),
+            (egui::ThemePreference::Dark, text::GUI_OPT_THEME_DARK),
+        ] {
+            theme_changed |= ui.radio_value(&mut self.theme, pref, label).changed();
+        }
+        if theme_changed {
+            ui.ctx().set_theme(self.theme);
+        }
+        ui.separator();
+        let mut changed = false;
+        changed |= ui
+            .radio_value(
+                &mut self.display.units,
+                UnitSystem::Binary,
+                text::GUI_OPT_BINARY,
+            )
+            .changed();
+        changed |= ui
+            .radio_value(
+                &mut self.display.units,
+                UnitSystem::Decimal,
+                text::GUI_OPT_DECIMAL,
+            )
+            .changed();
+        ui.separator();
+        changed |= ui
+            .radio_value(
+                &mut self.display.basis,
+                SizeKind::Logical,
+                text::GUI_OPT_BASIS_LOGICAL,
+            )
+            .changed();
+        changed |= ui
+            .radio_value(
+                &mut self.display.basis,
+                SizeKind::Allocated,
+                text::GUI_OPT_BASIS_ALLOCATED,
+            )
+            .changed();
+        ui.separator();
+        ui.checkbox(&mut self.options.follow_links, text::GUI_OPT_FOLLOW);
+        ui.checkbox(&mut self.options.cross_mounts, text::GUI_OPT_CROSS);
+        ui.label(egui::RichText::new(text::GUI_OPT_SCAN_NOTE).weak().small());
+        if changed {
+            if let Some(s) = self.session.as_mut() {
+                s.view.invalidate();
+                s.types.invalidate();
+            }
+        }
+    }
+
+    fn message_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(message) = &self.message else { return };
+        let color = if message.error {
+            ui.visuals().error_fg_color
+        } else {
+            ui.visuals().text_color()
+        };
+        let mut close = false;
+        ui.horizontal(|ui| {
+            ui.colored_label(color, &message.text);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = ui.small_button(text::GUI_DISMISS).clicked();
+            });
+        });
+        if close {
+            self.message = None;
+        }
+    }
+
+    fn status_bar(&self, ui: &mut egui::Ui) {
+        let Some(session) = &self.session else { return };
+        ui.horizontal(|ui| {
+            if let Some(job) = &session.job {
+                ui.spinner();
+                let p = &job.progress;
+                let what = match job.rescan {
+                    None => text::GUI_STATUS_SCANNING.to_string(),
+                    Some(id) => format!(
+                        "{} {}",
+                        text::GUI_STATUS_RESCANNING,
+                        session.lock().path(id).display()
+                    ),
+                };
+                ui.label(format!(
+                    "{what} · {} {} · {} · {} {} · {} {}",
+                    format::count(p.files + p.dirs),
+                    text::GUI_STATUS_ITEMS,
+                    format_size(p.bytes, self.display.units),
+                    format::count(p.items_per_sec() as u64),
+                    text::GUI_STATUS_PER_SEC,
+                    format::count(p.errors),
+                    text::GUI_STATUS_ERRORS,
+                ));
+                ui.add(
+                    egui::Label::new(egui::RichText::new(p.current_path.to_string_lossy()).weak())
+                        .truncate(),
+                );
+            } else if let Some(summary) = &session.summary {
+                // Les chiffres clés sont dans le bandeau de résumé : ici, la durée seule.
+                let head = if summary.cancelled {
+                    text::GUI_STATUS_CANCELLED
+                } else {
+                    text::GUI_STATUS_DONE
+                };
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{head} {}",
+                        format::duration(summary.progress.elapsed)
+                    ))
+                    .weak(),
+                );
+            }
+        });
+    }
+
+    fn trash_dialog(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.trash_request else { return };
+        let Some(session) = &self.session else {
+            self.trash_request = None;
+            return;
+        };
+        let (path, size, is_dir) = {
+            let tree = session.lock();
+            let node = tree.get(id);
+            (tree.path(id), node.logical, node.is_dir())
+        };
+        let mut decision = None;
+        egui::Modal::new(egui::Id::unique("trash-confirm")).show(ctx, |ui| {
+            ui.set_max_width(520.0);
+            ui.heading(text::GUI_TRASH_TITLE);
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(path.to_string_lossy()).strong());
+            ui.label(format_size(size, self.display.units));
+            ui.add_space(6.0);
+            ui.label(if is_dir {
+                text::GUI_TRASH_DIR_NOTE
+            } else {
+                text::GUI_TRASH_FILE_NOTE
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button(text::GUI_TRASH_CONFIRM).clicked() {
+                    decision = Some(true);
+                }
+                if ui.button(text::GUI_TRASH_CANCEL).clicked()
+                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
+                    decision = Some(false);
+                }
+            });
+        });
+        match decision {
+            Some(true) => {
+                self.trash_request = None;
+                self.confirm_trash(id);
+            }
+            Some(false) => self.trash_request = None,
+            None => {}
+        }
+    }
+}
+
+impl eframe::App for ScanDiskApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame_ui(ui);
+    }
+}
+
+impl ScanDiskApp {
+    /// Une image complète de l'interface (séparée d'eframe pour les tests sans fenêtre).
+    fn frame_ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        // Ctrl + molette (ou pincement sur pavé tactile) : zoom de toute l'interface.
+        // Ctrl +, Ctrl − et Ctrl 0 sont gérés directement par eframe.
+        let zoom_delta = ctx.input(|i| i.zoom_delta());
+        if zoom_delta != 1.0 {
+            style::set_zoom(&ctx, ctx.zoom_factor() * zoom_delta);
+        }
+        self.poll();
+        if self.busy() || self.volumes_rx.is_some() {
+            ctx.request_repaint_after(TICK);
+        }
+        self.update_title(&ctx);
+
+        egui::Panel::top("toolbar").show(ui, |ui| {
+            ui.add_space(4.0);
+            self.toolbar(ui);
+            ui.add_space(2.0);
+        });
+        if self.message.is_some() {
+            egui::Panel::top("message").show(ui, |ui| self.message_bar(ui));
+        }
+        if self.session.is_some() {
+            egui::Panel::bottom("status").show(ui, |ui| {
+                ui.add_space(2.0);
+                self.status_bar(ui);
+                ui.add_space(2.0);
+            });
+        }
+
+        let mut view_actions = Vec::new();
+        let mut home_action = None;
+        egui::CentralPanel::default().show(ui, |ui| match self.session.as_mut() {
+            Some(session) => {
+                let busy = session.job.is_some();
+                summary_bar(ui, session, self.display);
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut session.tab, Tab::Tree, text::GUI_TAB_TREE);
+                    ui.selectable_value(&mut session.tab, Tab::Types, text::GUI_TAB_TYPES);
+                });
+                ui.add_space(4.0);
+                let tree = Arc::clone(&session.tree);
+                let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
+                match session.tab {
+                    Tab::Tree => {
+                        session.view.refresh(&tree, busy, self.display.basis);
+                        session
+                            .view
+                            .show(ui, &tree, self.display, busy, &mut view_actions);
+                    }
+                    Tab::Types => {
+                        session
+                            .types
+                            .show(ui, &tree, self.display, busy, &mut view_actions);
+                    }
+                }
+            }
+            None => {
+                home_action = home::show(ui, self.volumes.as_deref(), self.display.units);
+            }
+        });
+
+        for action in view_actions {
+            self.handle_action(&ctx, action);
+        }
+        match home_action {
+            Some(HomeAction::Scan(path)) => self.start_scan(&path),
+            Some(HomeAction::Refresh) => self.refresh_volumes(),
+            None => {}
+        }
+        self.trash_dialog(&ctx);
+    }
+}
+
+/// Loupe de la barre d'outils : réduire, pourcentage (clic = taille normale), agrandir.
+/// Disposition de droite à gauche : « + » est ajouté en premier.
+fn zoom_controls(ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let zoom = ctx.zoom_factor();
+    if ui
+        .add_enabled(zoom < style::ZOOM_MAX, egui::Button::new("🔍+"))
+        .on_hover_text(text::GUI_ZOOM_IN)
+        .clicked()
+    {
+        style::set_zoom(&ctx, zoom + style::ZOOM_STEP);
+    }
+    if ui
+        .add(egui::Button::new(format!("{:.0} %", zoom * 100.0)).frame(false))
+        .on_hover_text(text::GUI_ZOOM_RESET)
+        .clicked()
+    {
+        style::set_zoom(&ctx, 1.0);
+    }
+    if ui
+        .add_enabled(zoom > style::ZOOM_MIN, egui::Button::new("🔍−"))
+        .on_hover_text(text::GUI_ZOOM_OUT)
+        .clicked()
+    {
+        style::set_zoom(&ctx, zoom - style::ZOOM_STEP);
+    }
+}
+
+/// Bandeau de résumé d'une analyse : chemin, puis cartes Taille / Allouée / Fichiers /
+/// Dossiers / Erreurs (la carte des erreurs liste les éléments inaccessibles au survol).
+fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions) {
+    let busy = session.job.is_some();
+    let (root_path, logical, allocated, files, dirs) = {
+        let tree = session.lock();
+        let root = tree.root();
+        (
+            tree.root_path().to_string_lossy().into_owned(),
+            root.logical,
+            root.allocated,
+            u64::from(root.files),
+            u64::from(root.dirs),
+        )
+    };
+    let errors = match (&session.job, &session.summary) {
+        (Some(job), _) => job.progress.errors,
+        (None, Some(summary)) => summary.progress.errors,
+        (None, None) => 0,
+    };
+    if !busy && errors > 0 && session.error_paths.is_none() {
+        let tree = session.lock();
+        let paths = error_nodes(&tree)
+            .into_iter()
+            .map(|id| tree.path(id))
+            .collect();
+        drop(tree);
+        session.error_paths = Some(paths);
+    }
+
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(&root_path).size(17.0).strong());
+        if busy {
+            ui.spinner();
+            ui.label(egui::RichText::new(text::GUI_SUM_SCANNING).weak());
+        }
+    });
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        stat_card(
+            ui,
+            &format_size(logical, display.units),
+            text::GUI_SUM_SIZE,
+            None,
+        );
+        stat_card(
+            ui,
+            &format_size(allocated, display.units),
+            text::GUI_SUM_ALLOCATED,
+            None,
+        );
+        stat_card(ui, &format::count(files), text::GUI_SUM_FILES, None);
+        stat_card(ui, &format::count(dirs), text::GUI_SUM_DIRS, None);
+        let error_color = (errors > 0).then(|| ui.visuals().error_fg_color);
+        let card = stat_card(
+            ui,
+            &format::count(errors),
+            text::GUI_SUM_ERRORS,
+            error_color,
+        );
+        if let Some(paths) = session.error_paths.as_ref().filter(|p| !p.is_empty()) {
+            card.on_hover_ui(|ui| {
+                ui.label(egui::RichText::new(text::GUI_ERRORS_TOOLTIP).strong());
+                for path in paths.iter().take(ERRORS_LISTED) {
+                    ui.label(path.to_string_lossy());
+                }
+                if paths.len() > ERRORS_LISTED {
+                    ui.label(format!(
+                        "… {} {}",
+                        paths.len() - ERRORS_LISTED,
+                        text::GUI_ERRORS_MORE
+                    ));
+                }
+            });
+        }
+    });
+}
+
+/// Une carte de chiffre clé : grande valeur, libellé discret en dessous.
+fn stat_card(
+    ui: &mut egui::Ui,
+    value: &str,
+    label: &str,
+    color: Option<egui::Color32>,
+) -> egui::Response {
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(14, 8))
+        .show(ui, |ui| {
+            ui.set_min_width(118.0);
+            ui.vertical(|ui| {
+                let mut text = egui::RichText::new(value).size(20.0).strong();
+                if let Some(color) = color {
+                    text = text.color(color);
+                }
+                ui.label(text);
+                ui.label(egui::RichText::new(label).small().weak());
+            });
+        })
+        .response
+        .interact(egui::Sense::hover())
+}
+
+/// Tests de l'interface sans fenêtre : egui exécuté avec des entrées simulées.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::Column;
+    use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+    use std::fs;
+
+    struct Harness {
+        ctx: egui::Context,
+        app: ScanDiskApp,
+        time: f64,
+    }
+
+    impl Harness {
+        fn new(dir: &Path) -> Harness {
+            let mut h = Harness {
+                ctx: egui::Context::default(),
+                app: ScanDiskApp::new(Some(dir.to_path_buf()), false),
+                time: 0.0,
+            };
+            h.wait_idle();
+            h
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 0.05;
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let mut output = self.ctx.run_ui(raw, |ui| app.frame_ui(ui));
+            // Pas de moteur de rendu : les textures produites sont jetées volontairement.
+            output.textures_delta.clear();
+        }
+
+        fn click(&mut self, pos: Pos2, button: PointerButton) {
+            let press = |pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(pos)]);
+            self.frame(vec![press(true)]);
+            self.frame(vec![press(false)]);
+            // Laisse passer le délai du double-clic avant toute autre action.
+            self.time += 1.0;
+            self.frame(vec![]);
+        }
+
+        fn double_click(&mut self, pos: Pos2) {
+            let press = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(pos)]);
+            self.frame(vec![press(true), press(false)]);
+            self.frame(vec![press(true), press(false)]);
+            self.time += 1.0;
+            self.frame(vec![]);
+        }
+
+        fn key(&mut self, key: Key) {
+            self.frame(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            self.frame(vec![]);
+        }
+
+        fn wait_idle(&mut self) {
+            for _ in 0..1000 {
+                self.frame(vec![]);
+                if !self.app.busy() {
+                    self.frame(vec![]);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("le scan ne se termine pas");
+        }
+
+        fn session(&self) -> &Session {
+            self.app.session.as_ref().expect("pas de session")
+        }
+
+        fn id_of(&self, name: &str) -> NodeId {
+            let tree = self.session().lock();
+            tree.descendants(NodeId::ROOT)
+                .find(|&id| tree.get(id).name() == name)
+                .expect("nœud introuvable")
+        }
+
+        fn row_rect(&self, name: &str) -> Rect {
+            let id = self.id_of(name);
+            self.session()
+                .view
+                .row_rects
+                .iter()
+                .find(|(r, _)| *r == id)
+                .map(|(_, rect)| *rect)
+                .expect("ligne non affichée")
+        }
+
+        fn visible_names(&self) -> Vec<String> {
+            let tree = self.session().lock();
+            self.session()
+                .view
+                .row_rects
+                .iter()
+                .skip(1)
+                .map(|(id, _)| tree.get(*id).name().to_string_lossy().into_owned())
+                .collect()
+        }
+
+        fn total(&self, name: Option<&str>) -> u64 {
+            let id = name.map_or(NodeId::ROOT, |n| self.id_of(n));
+            self.session().lock().get(id).logical
+        }
+    }
+
+    fn sample_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("scandisk-ui-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Beta/inner")).expect("création");
+        fs::create_dir_all(dir.join("alpha")).expect("création");
+        fs::write(dir.join("Beta/inner/big.bin"), vec![1u8; 5000]).expect("écriture");
+        fs::write(dir.join("alpha/small.bin"), vec![1u8; 10]).expect("écriture");
+        fs::write(dir.join("Gamma.txt"), vec![1u8; 100]).expect("écriture");
+        dir
+    }
+
+    #[test]
+    fn tree_interactions() {
+        let dir = sample_dir("tree");
+        let mut h = Harness::new(&dir);
+        assert_eq!(h.total(None), 5110);
+        assert_eq!(
+            h.visible_names(),
+            ["Beta", "Gamma.txt", "alpha"],
+            "tri par taille"
+        );
+
+        // Clic sur le triangle de « Beta » : déplié.
+        let beta = h.row_rect("Beta");
+        h.click(
+            Pos2::new(beta.left() + 6.0 + 16.0 + 5.0, beta.center().y),
+            PointerButton::Primary,
+        );
+        assert_eq!(h.visible_names(), ["Beta", "inner", "Gamma.txt", "alpha"]);
+
+        // Clic sur l'en-tête « Nom » : tri alphabétique, casse ignorée.
+        let name_header = h
+            .session()
+            .view
+            .header_rects
+            .iter()
+            .find(|(c, _)| *c == Column::Name)
+            .map(|(_, r)| *r)
+            .expect("en-tête");
+        h.click(name_header.center(), PointerButton::Primary);
+        assert_eq!(h.visible_names(), ["alpha", "Beta", "inner", "Gamma.txt"]);
+
+        // Clavier : « Beta » (cliqué plus haut) est sélectionné ; ↓ passe à « inner »,
+        // ← remonte au parent puis ← replie « Beta ».
+        assert_eq!(h.session().view.selected, Some(h.id_of("Beta")));
+        h.key(Key::ArrowDown);
+        assert_eq!(h.session().view.selected, Some(h.id_of("inner")));
+        h.key(Key::ArrowLeft);
+        assert_eq!(h.session().view.selected, Some(h.id_of("Beta")));
+        h.key(Key::ArrowLeft);
+        assert_eq!(h.visible_names(), ["alpha", "Beta", "Gamma.txt"]);
+
+        // Clic droit : sélectionne la ligne et ouvre le menu sans planter.
+        let gamma = h.row_rect("Gamma.txt");
+        h.click(gamma.center(), PointerButton::Secondary);
+        assert_eq!(h.session().view.selected, Some(h.id_of("Gamma.txt")));
+
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn ctrl_wheel_zooms_within_bounds() {
+        let dir = sample_dir("zoom");
+        let mut h = Harness::new(&dir);
+        assert_eq!(h.ctx.zoom_factor(), 1.0);
+        // Événement de zoom tel que le produit Ctrl + molette (ou un pincement).
+        h.frame(vec![Event::Zoom(1.25)]);
+        h.frame(vec![]);
+        assert!(
+            (h.ctx.zoom_factor() - 1.25).abs() < 0.01,
+            "{}",
+            h.ctx.zoom_factor()
+        );
+        for _ in 0..20 {
+            h.frame(vec![Event::Zoom(2.0)]);
+        }
+        h.frame(vec![]);
+        assert_eq!(h.ctx.zoom_factor(), style::ZOOM_MAX);
+        style::set_zoom(&h.ctx, 1.0);
+        h.frame(vec![]);
+        assert_eq!(h.ctx.zoom_factor(), 1.0);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn rescan_and_trash() {
+        let dir = sample_dir("actions");
+        let mut h = Harness::new(&dir);
+        let ctx = h.ctx.clone();
+
+        // Réanalyse d'un dossier modifié sur le disque.
+        fs::write(dir.join("Beta/new.bin"), vec![1u8; 7000]).expect("écriture");
+        let beta = h.id_of("Beta");
+        h.app.handle_action(&ctx, ViewAction::Rescan(beta));
+        h.wait_idle();
+        assert_eq!(h.total(Some("Beta")), 12000);
+        assert_eq!(h.total(None), 12110);
+
+        // Mise à la corbeille, avec la boîte de confirmation affichée une fois.
+        let gamma = h.id_of("Gamma.txt");
+        h.app.handle_action(&ctx, ViewAction::Trash(gamma));
+        h.frame(vec![]);
+        assert_eq!(h.app.trash_request, Some(gamma));
+        h.app.trash_request = None;
+        h.app.confirm_trash(gamma);
+        let trashed = !dir.join("Gamma.txt").exists();
+        let message = h
+            .app
+            .message
+            .as_ref()
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
+        // Sans corbeille utilisable (environnement restreint), l'erreur doit être signalée.
+        if trashed {
+            assert_eq!(h.total(None), 12010);
+            assert!(message.starts_with(text::GUI_TRASH_DONE), "{message}");
+            purge_from_trash(&dir);
+        } else {
+            assert!(message.starts_with(text::GUI_TRASH_FAILED), "{message}");
+            assert_eq!(h.total(None), 12110);
+        }
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn types_tab_opened_during_scan_fills_in() {
+        let dir = sample_dir("types-first");
+        let mut h = Harness {
+            ctx: egui::Context::default(),
+            app: ScanDiskApp::new(Some(dir.clone()), true),
+            time: 0.0,
+        };
+        // Pas d'image supplémentaire après la fin du scan : seule celle qui constate la
+        // fin est dessinée (comme dans l'application, qui ne redessine que sur demande).
+        for _ in 0..1000 {
+            h.frame(vec![]);
+            if !h.app.busy() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(h.session().tab, Tab::Types);
+        let rects = &h.session().types.type_rects;
+        assert!(!rects.is_empty(), "tableau des types vide");
+        // Les lignes doivent être réellement visibles : largeur non nulle, sous l'en-tête.
+        assert!(rects.iter().all(|(_, r)| r.width() > 300.0), "{rects:?}");
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn file_types_tab() {
+        use scandisk_core::categories::{Category, TypeFilter};
+        let dir = sample_dir("types");
+        fs::create_dir_all(dir.join("mail")).expect("création");
+        fs::write(dir.join("mail/Boite.PST"), vec![1u8; 60_000]).expect("écriture");
+        fs::write(dir.join("mail/cache.ost"), vec![1u8; 20_000]).expect("écriture");
+        let mut h = Harness::new(&dir);
+
+        h.app.session.as_mut().expect("session").tab = Tab::Types;
+        h.frame(vec![]);
+        let first = h
+            .session()
+            .types
+            .type_rects
+            .first()
+            .cloned()
+            .expect("lignes");
+        assert_eq!(
+            first.0,
+            TypeFilter::Category(Category::Mail),
+            "la messagerie domine"
+        );
+
+        // Sélection de la catégorie : les plus gros fichiers apparaissent.
+        h.click(first.1.center(), PointerButton::Primary);
+        let files: Vec<NodeId> = h
+            .session()
+            .types
+            .file_rects
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(files, [h.id_of("Boite.PST"), h.id_of("cache.ost")]);
+
+        // Double-clic sur un fichier : retour à l'arborescence, dépliée jusqu'à lui.
+        let pst_rect = h.session().types.file_rects[0].1;
+        assert!(
+            pst_rect.width() > 300.0,
+            "ligne de fichier de largeur {}",
+            pst_rect.width()
+        );
+        h.double_click(pst_rect.center());
+        assert_eq!(h.session().tab, Tab::Tree);
+        assert_eq!(h.session().view.selected, Some(h.id_of("Boite.PST")));
+        assert!(h.visible_names().contains(&"Boite.PST".to_string()));
+
+        // « Types de fichiers de ce dossier » : portée limitée au dossier.
+        let ctx = h.ctx.clone();
+        let beta = h.id_of("Beta");
+        h.app.handle_action(&ctx, ViewAction::TypesOf(beta));
+        h.frame(vec![]);
+        assert_eq!(h.session().types.scope, beta);
+        let only: Vec<_> = h
+            .session()
+            .types
+            .type_rects
+            .iter()
+            .map(|(f, _)| f.clone())
+            .collect();
+        assert_eq!(
+            only,
+            [TypeFilter::Category(Category::Other)],
+            "Beta ne contient qu'un .bin"
+        );
+
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Vide de la corbeille ce que le test y a mis (fichiers de test uniquement).
+    fn purge_from_trash(dir: &Path) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Ok(items) = trash::os_limited::list() {
+            let ours: Vec<_> = items
+                .into_iter()
+                .filter(|i| i.original_parent.starts_with(dir))
+                .collect();
+            let _ = trash::os_limited::purge_all(ours);
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let _ = dir;
+    }
+}

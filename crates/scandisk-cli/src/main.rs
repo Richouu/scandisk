@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use clap::Parser;
 use scandisk_core::analysis::{error_nodes, largest_files, sorted_children};
+use scandisk_core::categories::type_stats;
 use scandisk_core::export::{self, ExportMeta, flag_labels};
 use scandisk_core::units::format_percent;
 use scandisk_core::{
@@ -48,6 +49,8 @@ struct Args {
     threads: usize,
     #[arg(long, help = text::CLI_ARG_ERRORS)]
     show_errors: bool,
+    #[arg(long, help = text::CLI_ARG_TYPES)]
+    types: bool,
     #[arg(long, short, help = text::CLI_ARG_QUIET)]
     quiet: bool,
 }
@@ -232,6 +235,9 @@ fn print_report(
 
     writeln!(out)?;
     print_tree(&mut out, tree, args.depth.unwrap_or(1), view)?;
+    if args.types {
+        print_types(&mut out, tree, view)?;
+    }
     if args.top > 0 {
         print_top(&mut out, tree, args.top, view)?;
     }
@@ -305,6 +311,42 @@ fn print_tree_row(
         name,
         suffix
     )
+}
+
+/// Nombre d'extensions détaillées sous chaque catégorie.
+const TYPES_EXTENSIONS_SHOWN: usize = 4;
+
+fn print_types(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> {
+    let stats = type_stats(tree, NodeId::ROOT, view.sort);
+    let whole = stats.total.size(view.sort);
+    writeln!(out, "\n{}", text::CLI_TYPES_TITLE)?;
+    for cat in &stats.categories {
+        writeln!(
+            out,
+            "{:>11} {:>11} {:>8} {:>10}  {}",
+            view.size(cat.total.logical),
+            view.size(cat.total.allocated),
+            format_percent(cat.total.size(view.sort), whole),
+            cat.total.files,
+            cat.category.label()
+        )?;
+        for ext in cat.extensions.iter().take(TYPES_EXTENSIONS_SHOWN) {
+            let name = ext
+                .extension
+                .as_deref()
+                .map_or_else(|| text::NO_EXTENSION.to_string(), |e| format!(".{e}"));
+            writeln!(
+                out,
+                "{:>11} {:>11} {:>8} {:>10}      {}",
+                view.size(ext.total.logical),
+                view.size(ext.total.allocated),
+                format_percent(ext.total.size(view.sort), whole),
+                ext.total.files,
+                name
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn print_top(out: &mut impl Write, tree: &Tree, n: usize, view: &View) -> io::Result<()> {

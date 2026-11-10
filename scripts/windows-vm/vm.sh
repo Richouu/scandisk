@@ -66,7 +66,7 @@ to_crlf() { sed 's/\r$//; s/$/\r/' "$1" > "$2"; }
 build() {
     echo ">> Compilation Windows ($TARGET)"
     (cd "$PROJECT" &&
-        cargo build --release --target "$TARGET" -p scandisk-cli --quiet &&
+        cargo build --release --target "$TARGET" -p scandisk-cli -p scandisk-gui --quiet &&
         cargo test --target "$TARGET" --workspace --no-run --message-format=json 2>/dev/null) |
         python3 -I -c '
 import json, sys
@@ -79,7 +79,7 @@ for line in sys.stdin:
 # Remplit le dossier de préparation puis le copie sur la clé USB (VM éteinte).
 stage_usb() {
     rm -rf "$STAGE" && mkdir -p "$STAGE/bin/tests"
-    cp "$PROJECT/target/$TARGET/release/scandisk-cli.exe" "$STAGE/bin/"
+    cp "$PROJECT/target/$TARGET/release/scandisk-cli.exe" "$PROJECT/target/$TARGET/release/scandisk.exe" "$STAGE/bin/"
     while read -r exe; do cp "$exe" "$STAGE/bin/tests/"; done < "$VM_DIR/testbins.txt"
     to_crlf "$SCRIPT_DIR/logon.cmd" "$STAGE/logon.cmd"
     { printf '\xef\xbb\xbf'; sed 's/\r$//; s/$/\r/' "$SCRIPT_DIR/run-tests.ps1"; } > "$STAGE/run-tests.ps1"

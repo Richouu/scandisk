@@ -7,7 +7,8 @@
 //! - `device_id` : identifiant du système de fichiers d'un élément ;
 //! - `mount_table` : points de montage connus et montages réseau ;
 //! - `default_excluded` : dossiers ignorés par défaut ;
-//! - `modified_secs` : date de modification en secondes Unix.
+//! - `modified_secs` : date de modification en secondes Unix ;
+//! - `list_volumes` : volumes montés / lecteurs, avec leur espace total et libre.
 
 #[cfg(unix)]
 mod unix;
@@ -53,6 +54,36 @@ pub struct MountTable {
     pub mount_points: Option<HashSet<PathBuf>>,
     /// Points de montage de systèmes de fichiers réseau (jamais traversés par défaut).
     pub network: HashSet<PathBuf>,
+}
+
+/// Nature d'un volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumeKind {
+    Fixed,
+    Removable,
+    Network,
+    Optical,
+    Other,
+}
+
+/// Espace d'un volume, en octets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    pub total: u64,
+    /// Espace disponible pour l'utilisateur courant.
+    pub free: u64,
+}
+
+/// Volume monté (Linux) ou lecteur (Windows) proposé à l'analyse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Volume {
+    pub mount_point: PathBuf,
+    /// Nom du volume (Windows) ou périphérique source (Linux).
+    pub label: String,
+    pub fs_type: String,
+    pub kind: VolumeKind,
+    /// `None` si l'espace n'a pas pu être lu (ou volume réseau non interrogé).
+    pub space: Option<Space>,
 }
 
 /// Arrondit `size` au multiple supérieur de `unit` (unit = 0 : inchangé).

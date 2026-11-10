@@ -390,3 +390,57 @@ fn exports_are_well_formed() {
     assert!(lines[1].contains(";2058;"));
     assert!(lines[2].ends_with(";Dossier;1;2048;") || lines[2].contains(";Dossier;1;2048;"));
 }
+
+#[test]
+fn type_statistics_match_folder_totals() {
+    use scandisk_core::SizeKind;
+    use scandisk_core::categories::{Category, TypeFilter, largest_files_of_type, type_stats};
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("mail/Archive.PST"), 50_000);
+    write_file(&tmp.path().join("mail/cache.ost"), 30_000);
+    write_file(&tmp.path().join("dl/setup.zip"), 20_000);
+    write_file(&tmp.path().join("dl/data.7z"), 5_000);
+    write_file(&tmp.path().join("LISEZMOI"), 100);
+    fs::hard_link(
+        tmp.path().join("dl/setup.zip"),
+        tmp.path().join("copie.zip"),
+    )
+    .unwrap();
+
+    let out = run_default(tmp.path());
+    let stats = type_stats(&out.tree, NodeId::ROOT, SizeKind::Logical);
+    assert_eq!(
+        stats.total.logical,
+        out.tree.root().logical,
+        "liens durs comptés une fois"
+    );
+    let cats: Vec<_> = stats.categories.iter().map(|c| c.category).collect();
+    assert_eq!(cats, [Category::Mail, Category::Archive, Category::Other]);
+    assert_eq!(stats.categories[0].total.logical, 80_000);
+    assert_eq!(
+        stats.categories[0].extensions[0].extension.as_deref(),
+        Some("pst")
+    );
+    assert_eq!(stats.categories[1].total.files, 2);
+
+    let mail = largest_files_of_type(
+        &out.tree,
+        NodeId::ROOT,
+        &TypeFilter::Category(Category::Mail),
+        10,
+        SizeKind::Logical,
+    );
+    let names: Vec<_> = mail
+        .iter()
+        .map(|&id| out.tree.get(id).name().to_owned())
+        .collect();
+    assert_eq!(names, ["Archive.PST", "cache.ost"]);
+    let zips = largest_files_of_type(
+        &out.tree,
+        NodeId::ROOT,
+        &TypeFilter::Extension(Some("zip".into())),
+        10,
+        SizeKind::Logical,
+    );
+    assert_eq!(zips.len(), 1, "le doublon de lien dur n'est pas listé");
+}

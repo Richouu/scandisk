@@ -1,0 +1,24 @@
+[package]
+name = "scandisk-gui"
+description = "ScanDisk : analyse graphique de l'occupation disque"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "scandisk"
+path = "src/main.rs"
+
+[dependencies]
+scandisk-core = { path = "../scandisk-core" }
+chrono.workspace = true
+crossbeam-channel.workspace = true
+eframe = "0.37"
+opener = "0.9"
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
+trash = "5"

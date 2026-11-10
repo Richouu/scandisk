@@ -5,7 +5,7 @@ use std::fs::{DirEntry, Metadata};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use super::{FileId, FileInfo, MountTable};
+use super::{FileId, FileInfo, MountTable, Space, Volume, VolumeKind};
 
 /// Taille d'un bloc pour `st_blocks` (toujours 512 octets, quelle que soit la taille de
 /// bloc du système de fichiers).
@@ -146,6 +146,131 @@ fn unescape_mount_path(raw: &[u8]) -> PathBuf {
     PathBuf::from(std::ffi::OsString::from_vec(out))
 }
 
+/// Systèmes de fichiers « réels » proposés dans la liste des volumes.
+const LOCAL_FS: &[&str] = &[
+    "ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "vfat", "exfat", "ntfs", "ntfs3", "fuseblk",
+    "zfs", "bcachefs", "jfs", "reiserfs", "hfsplus", "nilfs2", "udf", "iso9660",
+];
+
+/// Une ligne utile de `mountinfo`.
+struct MountEntry {
+    mount_point: PathBuf,
+    fs_type: String,
+    source: String,
+}
+
+fn parse_mount_entries(content: &[u8]) -> Vec<MountEntry> {
+    let mut entries = Vec::new();
+    for line in content.split(|&b| b == b'\n') {
+        let fields: Vec<&[u8]> = line.split(|&b| b == b' ').collect();
+        let (Some(mount_point), Some(sep)) =
+            (fields.get(4), fields.iter().position(|f| *f == b"-"))
+        else {
+            continue;
+        };
+        let text = |i: usize| {
+            String::from_utf8_lossy(fields.get(i).copied().unwrap_or_default()).into_owned()
+        };
+        entries.push(MountEntry {
+            mount_point: unescape_mount_path(mount_point),
+            fs_type: text(sep + 1),
+            source: unescape_mount_path(fields.get(sep + 2).copied().unwrap_or_default())
+                .to_string_lossy()
+                .into_owned(),
+        });
+    }
+    entries
+}
+
+/// Sélectionne les volumes intéressants : systèmes de fichiers réels ou réseau, hors
+/// pseudo-systèmes (`/proc`, `/sys`, `/dev`, `/run` sauf `/run/media`), un par point
+/// de montage, triés par chemin.
+fn select_volumes(entries: Vec<MountEntry>) -> Vec<Volume> {
+    let mut volumes: Vec<Volume> = Vec::new();
+    for entry in entries {
+        let network = NETWORK_FS.contains(&entry.fs_type.as_str());
+        if !network && !LOCAL_FS.contains(&entry.fs_type.as_str()) {
+            continue;
+        }
+        let mp = &entry.mount_point;
+        let hidden = ["/proc", "/sys", "/dev", "/run"]
+            .iter()
+            .any(|p| mp.starts_with(p))
+            && !mp.starts_with("/run/media");
+        if hidden || volumes.iter().any(|v| &v.mount_point == mp) {
+            continue;
+        }
+        let kind = if network {
+            VolumeKind::Network
+        } else if matches!(entry.fs_type.as_str(), "iso9660" | "udf") {
+            VolumeKind::Optical
+        } else if is_removable_device(&entry.source) {
+            VolumeKind::Removable
+        } else {
+            VolumeKind::Fixed
+        };
+        volumes.push(Volume {
+            mount_point: entry.mount_point,
+            label: entry.source,
+            fs_type: entry.fs_type,
+            kind,
+            space: None,
+        });
+    }
+    volumes.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
+    volumes
+}
+
+/// Périphérique amovible (clé USB, carte SD, disque USB) d'après sysfs : drapeau
+/// `removable` du disque, ou disque relié par un bus USB / MMC. Faux si inconnu.
+fn is_removable_device(source: &str) -> bool {
+    let Some(name) = Path::new(source).file_name() else {
+        return false;
+    };
+    let Ok(dev) = std::fs::canonicalize(Path::new("/sys/class/block").join(name)) else {
+        return false;
+    };
+    let bus = dev.to_string_lossy();
+    if bus.contains("/usb") || bus.contains("/mmc") {
+        return true;
+    }
+    // Pour une partition, le drapeau est porté par le disque parent.
+    let disk = if dev.join("partition").exists() {
+        dev.parent().map(Path::to_path_buf).unwrap_or(dev)
+    } else {
+        dev
+    };
+    std::fs::read_to_string(disk.join("removable")).is_ok_and(|v| v.trim() == "1")
+}
+
+fn space_of(path: &Path) -> Option<Space> {
+    let st = rustix::fs::statvfs(path).ok()?;
+    let unit = st.f_frsize;
+    Some(Space {
+        total: st.f_blocks.saturating_mul(unit),
+        free: st.f_bavail.saturating_mul(unit),
+    })
+}
+
+/// Volumes montés, avec leur espace. Les montages réseau sont interrogés aussi :
+/// appeler cette fonction hors du thread de l'interface (un serveur absent peut bloquer).
+pub fn list_volumes() -> Vec<Volume> {
+    let Ok(content) = std::fs::read("/proc/self/mountinfo") else {
+        return vec![Volume {
+            mount_point: PathBuf::from("/"),
+            label: String::new(),
+            fs_type: String::new(),
+            kind: VolumeKind::Fixed,
+            space: space_of(Path::new("/")),
+        }];
+    };
+    let mut volumes = select_volumes(parse_mount_entries(&content));
+    for volume in &mut volumes {
+        volume.space = space_of(&volume.mount_point);
+    }
+    volumes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +280,35 @@ mod tests {
 40 22 0:40 / /mnt/nas rw - nfs4 nas:/export rw\n\
 41 22 0:41 / /mnt/mon\\040disque rw - ext4 /dev/sdb1 rw\n\
 42 22 0:42 / /home/x/remote rw,nosuid shared:5 - fuse.sshfs user@h: rw\n";
+
+    #[test]
+    fn volume_selection() {
+        let volumes = select_volumes(parse_mount_entries(SAMPLE));
+        let points: Vec<_> = volumes.iter().map(|v| v.mount_point.clone()).collect();
+        assert_eq!(
+            points,
+            [
+                PathBuf::from("/"),
+                PathBuf::from("/home/x/remote"),
+                PathBuf::from("/mnt/mon disque"),
+                PathBuf::from("/mnt/nas"),
+            ]
+        );
+        assert_eq!(volumes[0].label, "/dev/nvme0n1p2");
+        assert_eq!(volumes[0].kind, VolumeKind::Fixed);
+        assert_eq!(volumes[1].kind, VolumeKind::Network);
+        // Le type de /dev/sdb1 (fixe ou amovible) dépend de la machine : non vérifié ici.
+    }
+
+    #[test]
+    fn root_volume_has_space() {
+        let volumes = list_volumes();
+        let root = volumes.iter().find(|v| v.mount_point == Path::new("/"));
+        if let Some(root) = root {
+            let space = root.space.unwrap();
+            assert!(space.total > 0 && space.free <= space.total);
+        }
+    }
 
     #[test]
     fn mountinfo_parsing() {
