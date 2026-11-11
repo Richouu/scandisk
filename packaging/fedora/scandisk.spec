@@ -1,0 +1,107 @@
+# Construction : `packaging/source-tarball.sh --vendor`, copier les deux archives de dist/ dans
+# ~/rpmbuild/SOURCES, puis `rpmbuild -ba packaging/fedora/scandisk.spec`.
+# Les crates sont embarquées (archive vendor) : la construction se fait hors ligne.
+# À construire sur la version de Fedora visée (glibc de la cible), par exemple en conteneur.
+
+Name:           scandisk
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Disk usage analyzer: size tree, size map, file types, duplicates
+Summary(fr):    Analyse de l'occupation disque : arborescence, carte, types, doublons
+
+# ScanDisk est sous GPL-3.0-or-later. Licences des crates embarquées (détail par crate dans
+# LICENSE.dependencies) : quand une crate offre un choix « A OR B », MIT ou Apache-2.0 sont
+# retenus. Polices d'egui embarquées : Ubuntu Font Licence, OFL-1.1 (emoji), MIT (Hack).
+# rpmlint signale Ubuntu-font-1.0 (identifiant SPDX exact) comme absent de la liste Fedora :
+# gardé, puisque la police est bien embarquée.
+License:        GPL-3.0-or-later AND Apache-2.0 AND MIT AND Unicode-3.0 AND BSD-3-Clause AND BSD-2-Clause AND Zlib AND ISC AND BSL-1.0 AND MPL-2.0 AND OFL-1.1 AND Ubuntu-font-1.0 AND CC0-1.0
+Source0:        %{name}-%{version}.tar.gz
+Source1:        %{name}-%{version}-vendor.tar.gz
+
+ExclusiveArch:  x86_64
+
+BuildRequires:  cargo >= 1.85
+BuildRequires:  rust >= 1.85
+BuildRequires:  gcc
+BuildRequires:  desktop-file-utils
+BuildRequires:  libappstream-glib
+
+# Chargées à l'exécution (dlopen) par winit et wgpu : RPM ne les voit pas seul.
+# Déclarées par soname, comme le veut Fedora pour une bibliothèque.
+Requires:       libwayland-client.so.0()(64bit)
+Requires:       libwayland-egl.so.1()(64bit)
+Requires:       libxkbcommon.so.0()(64bit)
+Requires:       libX11.so.6()(64bit)
+Requires:       libXcursor.so.1()(64bit)
+Requires:       libXi.so.6()(64bit)
+Requires:       libXrandr.so.2()(64bit)
+Requires:       libEGL.so.1()(64bit)
+Requires:       libvulkan.so.1()(64bit)
+Requires:       hicolor-icon-theme
+Requires:       shared-mime-info
+
+Recommends:     xdg-desktop-portal
+Recommends:     glib2
+Recommends:     xdg-utils
+
+%description
+ScanDisk shows what fills a disk: a tree sorted by size with logical and
+allocated sizes, a size map colored by file type, the largest and oldest
+files, duplicates, and how a folder grew between two scans. Reports export
+to HTML, CSV or JSON.
+
+%description -l fr
+ScanDisk montre ce qui remplit un disque : arborescence triée par taille
+(tailles logique et allouée), carte colorée par type de fichier, plus gros
+et plus anciens fichiers, doublons, et évolution d'un dossier entre deux
+analyses. Les rapports s'exportent en HTML, CSV ou JSON.
+
+%prep
+%autosetup -n %{name}-%{version} -a 1
+mkdir -p .cargo
+cat > .cargo/config.toml << 'TOML'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+TOML
+
+%build
+# Options Rust de Fedora si les macros sont là ; sinon de quoi produire les infos de débogage.
+export RUSTFLAGS="%{?build_rustflags}%{!?build_rustflags:-Copt-level=3 -Cdebuginfo=2}"
+cargo build --release --frozen --workspace
+
+%install
+install -Dpm 0755 target/release/scandisk %{buildroot}%{_bindir}/scandisk
+install -Dpm 0755 target/release/scandisk-cli %{buildroot}%{_bindir}/scandisk-cli
+desktop-file-install --dir=%{buildroot}%{_datadir}/applications \
+    packaging/linux/org.scandisk.ScanDisk.desktop
+install -Dpm 0644 packaging/linux/org.scandisk.ScanDisk.svg \
+    %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.scandisk.ScanDisk.svg
+install -Dpm 0644 packaging/linux/org.scandisk.ScanDisk.xml \
+    %{buildroot}%{_datadir}/mime/packages/org.scandisk.ScanDisk.xml
+install -Dpm 0644 packaging/linux/org.scandisk.ScanDisk.metainfo.xml \
+    %{buildroot}%{_metainfodir}/org.scandisk.ScanDisk.metainfo.xml
+install -Dpm 0644 vendor/LICENSE.dependencies LICENSE.dependencies
+
+%check
+export RUSTFLAGS="%{?build_rustflags}%{!?build_rustflags:-Copt-level=3 -Cdebuginfo=2}"
+cargo test --release --frozen --workspace
+desktop-file-validate %{buildroot}%{_datadir}/applications/org.scandisk.ScanDisk.desktop
+appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.ScanDisk.metainfo.xml
+
+%files
+%license LICENSE LICENSE.dependencies
+%doc docs/DECISIONS.md
+%{_bindir}/scandisk
+%{_bindir}/scandisk-cli
+%{_datadir}/applications/org.scandisk.ScanDisk.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.scandisk.ScanDisk.svg
+%{_datadir}/mime/packages/org.scandisk.ScanDisk.xml
+%{_metainfodir}/org.scandisk.ScanDisk.metainfo.xml
+
+%changelog
+* Wed Nov 11 2026 ScanDisk <scandisk@localhost> - 0.1.0-1
+- Première version : moteur de scan, interface, carte des tailles, types et âge des
+  fichiers, recherche, doublons, exports, analyses enregistrées, lecture MFT sous Windows

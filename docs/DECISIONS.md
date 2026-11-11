@@ -350,6 +350,34 @@ Sur `/home/raphael` (1,27 million de fichiers), avec une taille minimale de 1 Mi
 
 Un premier passage dans la VM a révélé que la MFT ignorait les **dossiers exclus** du scan (test d'intégration en échec, car les tests tournent eux aussi en administrateur). Corrigé et couvert par un test.
 
+## 2026-11-11 — Empaquetage Arch, Fedora et Windows
+
+Fichiers dans `packaging/`, calqués sur ceux de NetScout (même dépôt). Tout ce qui est produit va dans `dist/` (ignoré par Git).
+
+| Cible | Construction | Résultat |
+|---|---|---|
+| Sources | `packaging/source-tarball.sh [--vendor]` | `scandisk-<v>.tar.gz` (fichiers suivis par Git) et, avec `--vendor`, `scandisk-<v>-vendor.tar.gz` (crates embarquées + `LICENSE.dependencies`) |
+| Arch / CachyOS | `packaging/arch/PKGBUILD` (`makepkg`) | `scandisk-<v>-1-x86_64.pkg.tar.zst` |
+| Fedora | `rpmbuild -ba packaging/fedora/scandisk.spec` avec les deux archives | `scandisk-<v>-1.fc44.x86_64.rpm`, construit hors ligne grâce à l'archive vendor |
+| Windows | `packaging/windows/build-windows.sh [--installer]` | `scandisk-<v>-windows-x64.zip` (portable) et `…-setup.exe` (Inno Setup 6 sous Wine) |
+
+Décisions :
+
+- **Identifiant d'application `org.scandisk.ScanDisk`** pour le `.desktop`, l'icône, la fiche AppStream et l'`app_id` Wayland (`with_app_id`) : sous Wayland, le gestionnaire de fenêtres relie la fenêtre à son icône par ce nom.
+- **Type de fichier `application/x-scandisk`** (`org.scandisk.ScanDisk.xml`) reconnu par l'extension `.scandisk` **et** par la signature `SCANDISK` en tête de fichier. Le `.desktop` s'y déclare (`MimeType=`, `Exec=scandisk %f`) : un double-clic sur une analyse enregistrée l'ouvre. Sous Windows, même association par le registre (`ScanDisk.Analyse`), retirée à la désinstallation.
+- **Bibliothèques chargées à l'exécution** : winit et wgpu ouvrent Wayland, X11, xkbcommon, EGL et Vulkan par `dlopen`, que ni RPM ni pacman ne détectent. Elles sont déclarées à la main : par soname côté Fedora (`libwayland-client.so.0()(64bit)`…), par paquet côté Arch (namcap les dit « peut-être inutiles » parce qu'il ne voit pas ces chargements).
+- **Construire en conteneur** : un binaire compilé sur CachyOS demande la glibc 2.44 (absente de Fedora 44) et le `makepkg.conf` de CachyOS ajoute `-C target-cpu=native` (le binaire planterait sur un processeur plus ancien). Le RPM se construit donc dans un conteneur `fedora:44`, le paquet Arch dans un conteneur `archlinux` (réglages génériques `x86-64`).
+- **Installateur Windows sans droits administrateur** par défaut (`PrivilegesRequired=lowest`), avec choix « pour tous les utilisateurs » (`/ALLUSERS` en silencieux). L'application reste lançable « en tant qu'administrateur » pour la lecture de la MFT. `AppId` fixe : il relie mises à jour et désinstallation. Préférences gardées à la désinstallation.
+- **Licence Fedora** : l'expression liste aussi `Ubuntu-font-1.0` (police d'egui embarquée). rpmlint la signale comme absente de la liste Fedora ; gardée parce qu'exacte. Autres remarques rpmlint et namcap restantes : pas d'URL de projet ni de page de manuel (comme NetScout).
+
+### Vérifications
+
+- **Fedora 44 (conteneur)** : construction hors ligne, `cargo test` dans `%check`, `desktop-file-validate`, `appstream-util validate-relax` ; installation par `dnf` (les dépendances déclarées tirent bien Wayland, EGL, Vulkan, X11) ; `ldd` sans bibliothèque manquante ; CLI installé fonctionnel ; `gio` reconnaît `application/x-scandisk` par l'extension et par la signature, application par défaut `org.scandisk.ScanDisk.desktop`.
+- **Arch (conteneur `archlinux`)** : `makepkg` avec `check()`, `namcap`, installation par `pacman -U`, mêmes contrôles qu'en Fedora.
+- **Windows Server 2025 (VM, `scripts/windows-vm/vm.sh package`, script `test-package.ps1`)** : 0 échec. Installation silencieuse pour l'utilisateur puis pour tous : fichiers, raccourci du menu Démarrer, association `.scandisk`, entrée « Programmes et fonctionnalités », CLI installé ; ouverture d'un `.scandisk` par l'association (comme un double-clic, l'interface s'ouvre sur l'analyse) ; désinstallation complète (fichiers, raccourci, registre). Archive portable : contenu, LISEZMOI en CRLF, CLI et interface lancés depuis le dossier extrait.
+
+Non couvert : l'interface graphique n'a pas été affichée depuis les paquets Linux (conteneurs sans écran) ; c'est le même binaire que celui testé sous KDE, seules les dépendances changent, et elles sont vérifiées par `ldd` et la présence des bibliothèques ouvertes à l'exécution.
+
 ## Benchmarks
 
 Machine : processeur x86-64 à 8 cœurs (16 threads), NVMe, btrfs avec compression.

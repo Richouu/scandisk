@@ -5,6 +5,8 @@
 #                                lance une première série de tests (30 à 60 min)
 #   vm.sh test                   recompile, met à jour la clé USB, démarre la VM sans
 #                                écran, exécute les tests et affiche le résultat
+#   vm.sh package                teste l'installateur et l'archive portable de dist/
+#                                (construits par packaging/windows/build-windows.sh)
 #   vm.sh run                    démarre la VM avec écran, pour l'utiliser à la main
 #   vm.sh results                réaffiche les derniers résultats
 #
@@ -85,7 +87,25 @@ stage_usb() {
     { printf '\xef\xbb\xbf'; sed 's/\r$//; s/$/\r/' "$SCRIPT_DIR/run-tests.ps1"; } > "$STAGE/run-tests.ps1"
     [[ -f $VM_DIR/autounattend.xml ]] && cp "$VM_DIR/autounattend.xml" "$STAGE/autounattend.xml"
     : > "$STAGE/autorun.flag"
-    mdeltree -i "$USB" ::/bin ::/results 2>/dev/null || true
+    mdeltree -i "$USB" ::/bin ::/results ::/package 2>/dev/null || true
+    mdel -i "$USB" ::/autorun.flag 2>/dev/null || true
+    mcopy -i "$USB" -s -o "$STAGE"/* ::/
+}
+
+# Clé USB pour le test des paquets : installateur et archive de dist/, sans les binaires.
+stage_package() {
+    local setup zip
+    setup=$(ls -t "$PROJECT"/dist/scandisk-*-windows-x64-setup.exe 2>/dev/null | head -n 1)
+    zip=$(ls -t "$PROJECT"/dist/scandisk-*-windows-x64.zip 2>/dev/null | head -n 1)
+    [[ -n $setup && -n $zip ]] || die "lance d'abord packaging/windows/build-windows.sh --installer"
+    rm -rf "$STAGE" && mkdir -p "$STAGE/package"
+    cp "$setup" "$zip" "$STAGE/package/"
+    to_crlf "$SCRIPT_DIR/logon.cmd" "$STAGE/logon.cmd"
+    for script in run-tests.ps1 test-package.ps1; do
+        { printf '\xef\xbb\xbf'; sed 's/\r$//; s/$/\r/' "$SCRIPT_DIR/$script"; } > "$STAGE/$script"
+    done
+    : > "$STAGE/autorun.flag"
+    mdeltree -i "$USB" ::/bin ::/results ::/package 2>/dev/null || true
     mdel -i "$USB" ::/autorun.flag 2>/dev/null || true
     mcopy -i "$USB" -s -o "$STAGE"/* ::/
 }
@@ -163,6 +183,18 @@ cmd_test() {
     fetch_results
 }
 
+cmd_package() {
+    [[ -e $DISK ]] || die "VM absente : lance d'abord « vm.sh install <iso> »"
+    ensure_off
+    stage_package
+    echo ">> Démarrage de la VM sans écran (délai max ${TEST_TIMEOUT}s)"
+    qemu_base
+    # shellcheck disable=SC2046
+    timeout "$TEST_TIMEOUT" "${QEMU[@]}" $(display_args headless) ||
+        die "la VM ne s'est pas éteinte à temps (délai ou plantage)"
+    fetch_results
+}
+
 cmd_run() {
     [[ -e $DISK ]] || die "VM absente : lance d'abord « vm.sh install <iso> »"
     ensure_off
@@ -175,7 +207,8 @@ cmd_run() {
 case ${1:-} in
     install) cmd_install "${2:-}" ;;
     test) cmd_test "${2:-headless}" ;;
+    package) cmd_package ;;
     run) cmd_run ;;
     results) show_results ;;
-    *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

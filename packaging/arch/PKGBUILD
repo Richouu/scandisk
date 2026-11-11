@@ -1,0 +1,60 @@
+# Paquet Arch Linux / CachyOS de ScanDisk.
+# Construction : `../source-tarball.sh`, copier dist/scandisk-<version>.tar.gz ici, puis
+# `makepkg -s` (ou `makepkg -si` pour installer). Pour un paquet diffusable, construire dans
+# un conteneur Arch : un makepkg.conf réglé sur `-C target-cpu=native` (CachyOS) produirait
+# un binaire qui peut planter sur un autre processeur.
+pkgname=scandisk
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Analyse de l'occupation disque : arborescence, carte, types, doublons (équivalent de TreeSize)"
+arch=('x86_64')
+license=('GPL-3.0-or-later')
+# Bibliothèques chargées à l'exécution (dlopen) par winit et wgpu : Wayland ou X11, clavier,
+# Vulkan ou OpenGL (EGL). namcap ne voit pas ces chargements et les dit « inutiles ».
+depends=('gcc-libs' 'glibc' 'hicolor-icon-theme' 'shared-mime-info' 'libxkbcommon' 'wayland' 'libglvnd'
+         'vulkan-icd-loader' 'libx11' 'libxcursor' 'libxi' 'libxrandr')
+makedepends=('cargo')
+optdepends=(
+    'xdg-desktop-portal: sélecteur de dossier et boîtes d’enregistrement'
+    'glib2: « Afficher dans le gestionnaire de fichiers » avec sélection de l’élément'
+    'xdg-utils: ouvrir le dossier si le gestionnaire de fichiers ne répond pas'
+)
+# Binaires déjà allégés par le profil release : pas de paquet -debug vide.
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/usr/src/debug/$pkgname"
+    cargo build --frozen --release --workspace
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    # Mêmes options qu'en build(), sinon tout est recompilé.
+    export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/usr/src/debug/$pkgname"
+    cargo test --frozen --release --workspace
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    local id=org.scandisk.ScanDisk
+    install -Dm755 target/release/scandisk "$pkgdir/usr/bin/scandisk"
+    install -Dm755 target/release/scandisk-cli "$pkgdir/usr/bin/scandisk-cli"
+    install -Dm644 packaging/linux/$id.desktop "$pkgdir/usr/share/applications/$id.desktop"
+    install -Dm644 packaging/linux/$id.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+    install -Dm644 packaging/linux/$id.xml "$pkgdir/usr/share/mime/packages/$id.xml"
+    install -Dm644 packaging/linux/$id.metainfo.xml "$pkgdir/usr/share/metainfo/$id.metainfo.xml"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

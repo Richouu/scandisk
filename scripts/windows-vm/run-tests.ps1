@@ -4,7 +4,14 @@
 # Contenu attendu sur la clé USB :
 #   bin\scandisk-cli.exe   CLI compilé en release
 #   bin\tests\*.exe        binaires de test cargo (unitaires + intégration)
+#   package\              (vm.sh package) paquets à tester : voir test-package.ps1
 param([Parameter(Mandatory = $true)][string]$Usb)
+
+# Clé préparée par « vm.sh package » : seulement le test des paquets.
+if (Test-Path (Join-Path $Usb 'package')) {
+    & (Join-Path $Usb 'test-package.ps1') -Usb $Usb
+    exit 0
+}
 
 $ErrorActionPreference = 'Continue'
 # Le CLI écrit en UTF-8 quand sa sortie est redirigée : PowerShell doit la lire ainsi.

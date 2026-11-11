@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ScanDisk
+GenericName=Analyseur d'espace disque
+Comment=Voir ce qui occupe le disque : arborescence triée par taille, carte, doublons
+Exec=scandisk %f
+Icon=org.scandisk.ScanDisk
+Terminal=false
+Categories=System;Filesystem;
+Keywords=disque;espace;taille;dossier;doublons;treesize;
+MimeType=application/x-scandisk;
+StartupWMClass=org.scandisk.ScanDisk

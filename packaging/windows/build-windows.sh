@@ -1,0 +1,61 @@
+#!/bin/sh
+# Construit ScanDisk pour Windows (64 bits) depuis Linux : exécutables allégés et archive
+# portable dist/scandisk-<version>-windows-x64.zip (à copier sur une clé USB). Avec
+# --installer, compile aussi l'installateur Inno Setup (ISCC.exe sous Wine : chemin dans
+# $ISCC, sinon l'emplacement par défaut ; un préfixe Wine à part se donne par $WINEPREFIX).
+#
+# Prérequis : rustup avec la cible x86_64-pc-windows-gnu, mingw-w64-gcc, python3.
+set -eu
+root=$(cd "$(dirname "$0")/../.." && pwd)
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n 1)
+target=x86_64-pc-windows-gnu
+name="scandisk-$version-windows-x64"
+stage="$root/dist/$name"
+
+(cd "$root" && CARGO_PROFILE_RELEASE_STRIP=symbols \
+    cargo build --release --locked -p scandisk-gui -p scandisk-cli --target "$target")
+
+rm -rf "$stage"
+mkdir -p "$stage"
+cp "$root/target/$target/release/scandisk.exe" "$root/target/$target/release/scandisk-cli.exe" "$stage/"
+
+# Icône générée par build.rs (la plus récente si plusieurs compilations coexistent).
+icon=$(ls -t "$root"/target/$target/release/build/scandisk-gui-*/out/scandisk.ico | head -n 1)
+cp "$icon" "$root/dist/scandisk.ico"
+
+# Fichiers texte en CRLF, pour le Bloc-notes et les anciens éditeurs Windows.
+crlf() { sed 's/\r*$/\r/' "$1" > "$2"; }
+crlf "$root/packaging/windows/LISEZMOI.txt" "$stage/LISEZMOI.txt"
+crlf "$root/LICENSE" "$stage/LICENSE.txt"
+(cd "$root" && cargo metadata --locked --format-version 1 --filter-platform "$target") | python3 -I -c '
+import json, sys
+metadata = json.load(sys.stdin)
+used = {node["id"] for node in metadata["resolve"]["nodes"]}
+for package in sorted(metadata["packages"], key=lambda p: p["name"]):
+    if package["source"] and package["id"] in used:
+        print(package["name"], package["version"] + ":", package["license"], end="\r\n")
+' > "$stage/LICENSE.dependencies.txt"
+
+python3 -I - "$root/dist" "$name" << 'PY'
+import os, sys, zipfile
+dist, name = sys.argv[1], sys.argv[2]
+archive = os.path.join(dist, name + ".zip")
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zip_file:
+    for file in sorted(os.listdir(os.path.join(dist, name))):
+        zip_file.write(os.path.join(dist, name, file), f"{name}/{file}")
+print(archive)
+PY
+
+if [ "${1:-}" = "--installer" ]; then
+    iscc=${ISCC:-"${WINEPREFIX:-$HOME/.wine}/drive_c/Program Files (x86)/Inno Setup 6/ISCC.exe"}
+    if [ ! -f "$iscc" ]; then
+        echo "ISCC.exe introuvable : installez Inno Setup sous Wine ou indiquez son chemin dans ISCC." >&2
+        exit 1
+    fi
+    # winemenubuilder désactivé : Wine ne doit rien ajouter au bureau ni au menu de l'hôte.
+    WINEDEBUG=-all WINEDLLOVERRIDES=winemenubuilder.exe=d wine "$iscc" /Q \
+        "/DAppVersion=$version" "/DStageDir=$(winepath -w "$stage")" \
+        "/DIconFile=$(winepath -w "$root/dist/scandisk.ico")" \
+        "/O$(winepath -w "$root/dist")" "$(winepath -w "$root/packaging/windows/scandisk.iss")"
+    echo "$root/dist/scandisk-$version-windows-x64-setup.exe"
+fi

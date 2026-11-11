@@ -1,0 +1,73 @@
+﻿; Installateur Windows de ScanDisk (Inno Setup 6). En UTF-8 avec BOM : ISCC lit alors les accents.
+; Compilé par build-windows.sh --installer, qui passe AppVersion, StageDir (dossier des
+; fichiers) et IconFile (icône générée par build.rs).
+
+#ifndef AppVersion
+  #define AppVersion "0.1.0"
+#endif
+#ifndef StageDir
+  #error StageDir doit désigner le dossier préparé par build-windows.sh
+#endif
+#ifndef IconFile
+  #error IconFile doit désigner l'icône scandisk.ico
+#endif
+
+[Setup]
+; Identifiant fixe : il relie les mises à jour et la désinstallation. Ne jamais le changer.
+AppId={{6C2B5E7A-3F1D-4C8B-9E2A-7D41B0C9F3E5}
+AppName=ScanDisk
+AppVersion={#AppVersion}
+AppVerName=ScanDisk {#AppVersion}
+AppPublisher=ScanDisk
+AppComments=Analyse de l'occupation disque
+DefaultDirName={autopf}\ScanDisk
+DefaultGroupName=ScanDisk
+DisableProgramGroupPage=yes
+; Sans droits administrateur par défaut (installation pour l'utilisateur) ; l'application
+; peut ensuite être lancée en administrateur pour la lecture directe de la MFT.
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+OutputBaseFilename=scandisk-{#AppVersion}-windows-x64-setup
+SetupIconFile={#IconFile}
+UninstallDisplayIcon={app}\scandisk.exe
+UninstallDisplayName=ScanDisk
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+; Association des fichiers .scandisk : prévenir l'Explorateur du changement.
+ChangesAssociations=yes
+
+[Languages]
+Name: "french"; MessagesFile: "compiler:Languages\French.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+Source: "{#StageDir}\scandisk.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\scandisk-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\LISEZMOI.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
+Source: "{#StageDir}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\LICENSE.dependencies.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\ScanDisk"; Filename: "{app}\scandisk.exe"; Comment: "Analyse de l'occupation disque"
+Name: "{autodesktop}\ScanDisk"; Filename: "{app}\scandisk.exe"; Tasks: desktopicon
+
+[Registry]
+; Double-clic sur une analyse enregistrée (.scandisk) : ouverture dans ScanDisk.
+Root: HKA; Subkey: "Software\Classes\.scandisk"; ValueType: string; ValueName: ""; ValueData: "ScanDisk.Analyse"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\ScanDisk.Analyse"; ValueType: string; ValueName: ""; ValueData: "Analyse ScanDisk"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\ScanDisk.Analyse\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\scandisk.exe,0"
+Root: HKA; Subkey: "Software\Classes\ScanDisk.Analyse\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\scandisk.exe"" ""%1"""
+
+[Run]
+Filename: "{app}\scandisk.exe"; Description: "{cm:LaunchProgram,ScanDisk}"; Flags: nowait postinstall skipifsilent
+
+; Les préférences (%APPDATA%\ScanDisk) sont gardées à la désinstallation, comme le veut
+; l'usage : une réinstallation les retrouve.

@@ -1,0 +1,36 @@
+ScanDisk — analyse de l'occupation disque
+=========================================
+
+Version portable : aucune installation nécessaire. Copiez le dossier sur une clé USB
+et lancez scandisk.exe.
+
+Contenu
+-------
+  scandisk.exe       l'application (interface graphique)
+  scandisk-cli.exe   la version en ligne de commande (scripts, accès à distance)
+  LICENSE.txt        licence de ScanDisk (GPL version 3 ou ultérieure)
+  LICENSE.dependencies.txt   licences des composants intégrés
+
+Conseils
+--------
+- Lancé « en tant qu'administrateur », ScanDisk lit directement la table des fichiers
+  NTFS (MFT) : l'analyse d'un disque entier prend quelques secondes au lieu de plusieurs
+  minutes, et les dossiers protégés sont comptés. Sans droits administrateur, il fait un
+  parcours classique et signale simplement les dossiers inaccessibles.
+- Rien n'est jamais supprimé définitivement : « Envoyer à la corbeille » demande toujours
+  une confirmation.
+- Les fichiers OneDrive « en ligne uniquement » ne sont jamais téléchargés.
+- Menu « Exporter » : rapport HTML à remettre au client (un seul fichier, lisible dans
+  n'importe quel navigateur), tableau CSV pour Excel, données JSON, ou enregistrement de
+  l'analyse (.scandisk) pour la comparer plus tard et voir ce qui a grossi.
+
+Ligne de commande (exemples)
+----------------------------
+  scandisk-cli C:\ --depth 1 --top 20
+  scandisk-cli C:\Users --types --ages
+  scandisk-cli D:\ --duplicates --html rapport.html
+  scandisk-cli C:\ --save avant.scandisk
+  scandisk-cli C:\ --compare avant.scandisk
+  scandisk-cli --help
+
+Préférences : %APPDATA%\ScanDisk\preferences.json (gardées à la désinstallation).

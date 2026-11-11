@@ -51,7 +51,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(text::GUI_APP_TITLE)
-            .with_app_id("scandisk")
+            .with_app_id("org.scandisk.ScanDisk")
             .with_inner_size([1100.0, 700.0])
             .with_min_inner_size([760.0, 420.0])
             .with_icon(icon),
