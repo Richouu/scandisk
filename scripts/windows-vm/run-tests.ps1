@@ -212,6 +212,19 @@ $lock = [IO.File]::Open("$d\verrou.bin", 'Open', 'ReadWrite', 'None')
 $scan = Invoke-Scan $d
 $lock.Close()
 Check 'Fichier verrouillé lu sans erreur' (($scan.tree.logical -eq 50000) -and ($scan.errors -eq 0)) "total $($scan.tree.logical), erreurs $($scan.errors)"
+# Doublons : deux copies identiques et un faux doublon de même taille (dernier octet
+# différent) ; le CLI doit trouver exactement un groupe.
+$d = New-Item -ItemType Directory "$Cases\dups"
+New-RandomFile "$d\original.bin" 300000
+Copy-Item "$d\original.bin" "$d\copie.bin"
+$bytes = [IO.File]::ReadAllBytes("$d\original.bin"); $bytes[$bytes.Length - 1] = $bytes[$bytes.Length - 1] -bxor 0xFF
+[IO.File]::WriteAllBytes("$d\faux.bin", $bytes)
+$out = & $Cli $d --depth 0 --top 0 -q --duplicates --min-size 1 | Out-String
+# Seule la section des doublons compte (la liste des plus gros fichiers cite tout).
+$start = $out.IndexOf('Fichiers en double')
+$dups = if ($start -ge 0) { $out.Substring($start) } else { '' }
+$groups = if ($dups -match 'Fichiers en double : (\d+) groupes') { [int]$Matches[1] } else { -1 }
+Check 'Doublons : copie trouvée, faux doublon écarté' (($groups -eq 1) -and ($dups -match 'copie.bin') -and ($dups -notmatch 'faux.bin')) "$groups groupe(s)"
 Log ''
 
 # --- 3. Interface graphique ---------------------------------------------------------
@@ -227,7 +240,7 @@ function Save-Screen([string]$Name) {
     $bmp.Save((Join-Path $Results $Name), [System.Drawing.Imaging.ImageFormat]::Png)
     $graphics.Dispose(); $bmp.Dispose()
 }
-foreach ($case in @(@('gui.png', @('C:\Windows')), @('gui-types.png', @('--types', 'C:\Windows')), @('gui-search.png', @('--search', 'C:\Windows')))) {
+foreach ($case in @(@('gui.png', @('C:\Windows')), @('gui-types.png', @('--types', 'C:\Windows')), @('gui-search.png', @('--search', 'C:\Windows')), @('gui-duplicates.png', @('--duplicates', 'C:\Windows')))) {
     $gui = Start-Process -FilePath "$Work\bin\scandisk.exe" -ArgumentList $case[1] -PassThru
     Start-Sleep -Seconds 20
     $alive = -not $gui.HasExited

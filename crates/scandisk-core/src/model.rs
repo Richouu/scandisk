@@ -413,6 +413,16 @@ impl Tree {
         true
     }
 
+    /// Vrai si le nœud est encore atteignable depuis la racine (pas détaché par
+    /// [`Tree::detach`] ou remplacé par [`Tree::graft`], lui ou un de ses ancêtres).
+    pub fn is_attached(&self, id: NodeId) -> bool {
+        let mut current = id;
+        while let Some(parent) = self.get(current).parent() {
+            current = parent;
+        }
+        current == NodeId::ROOT
+    }
+
     /// Parcours en profondeur de `id` et de tous ses descendants atteignables
     /// (ignore les nœuds détachés, contrairement à [`Tree::iter`]).
     pub fn descendants(&self, id: NodeId) -> Descendants<'_> {
@@ -535,6 +545,8 @@ mod tests {
         assert_eq!((tree.root().files, tree.root().dirs), (1, 0));
         assert_eq!(tree.descendants(NodeId::ROOT).count(), 2);
         assert!(!tree.detach(NodeId::ROOT));
+        assert!(tree.is_attached(NodeId::ROOT));
+        assert!(!tree.is_attached(x), "fichier détaché");
         assert!(!tree.detach(d), "déjà détaché");
     }
 

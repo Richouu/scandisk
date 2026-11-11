@@ -16,6 +16,7 @@ use scandisk_core::{
 
 use crate::actions;
 use crate::age_view::AgeView;
+use crate::duplicates_view::DuplicatesView;
 use crate::format;
 use crate::home::{self, HomeAction};
 use crate::search_view::SearchView;
@@ -44,6 +45,7 @@ pub enum Tab {
     Types,
     Ages,
     Search,
+    Duplicates,
 }
 
 struct Session {
@@ -53,6 +55,7 @@ struct Session {
     types: TypesView,
     ages: AgeView,
     search: SearchView,
+    duplicates: DuplicatesView,
     treemap: TreemapView,
     /// Carte des tailles affichée sous l'arborescence.
     show_treemap: bool,
@@ -100,6 +103,8 @@ pub struct ScanDiskApp {
     message: Option<Message>,
     title: String,
     theme: egui::ThemePreference,
+    /// Lancer la recherche de doublons dès la fin de l'analyse (`--duplicates`).
+    auto_duplicates: bool,
 }
 
 impl ScanDiskApp {
@@ -118,6 +123,7 @@ impl ScanDiskApp {
             message: None,
             title: String::new(),
             theme: egui::ThemePreference::System,
+            auto_duplicates: start_tab == Tab::Duplicates,
         };
         app.refresh_volumes();
         if let Some(path) = initial {
@@ -165,6 +171,7 @@ impl ScanDiskApp {
                     types: TypesView::default(),
                     ages: AgeView::default(),
                     search: SearchView::default(),
+                    duplicates: DuplicatesView::default(),
                     treemap: TreemapView::default(),
                     show_treemap: true,
                     treemap_ratio: 0.5,
@@ -254,6 +261,19 @@ impl ScanDiskApp {
         }
     }
 
+    /// `--duplicates` : démarre la recherche dès que l'analyse est terminée.
+    fn auto_start_duplicates(&mut self, ctx: &egui::Context) {
+        if !self.auto_duplicates || self.busy() {
+            return;
+        }
+        if let Some(session) = self.session.as_mut() {
+            self.auto_duplicates = false;
+            let tree = Arc::clone(&session.tree);
+            let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
+            session.duplicates.start(&tree, ctx);
+        }
+    }
+
     fn handle_action(&mut self, ctx: &egui::Context, action: ViewAction) {
         let Some(session) = self.session.as_ref() else {
             return;
@@ -297,6 +317,7 @@ impl ScanDiskApp {
                 session.types.list.forget(id);
                 session.ages.list.forget(id);
                 session.search.list.forget(id);
+                session.duplicates.forget(id);
                 self.info(format!("{} {}", text::GUI_TRASH_DONE, path.display()));
             }
             Err(err) => self.error(format!(
@@ -549,7 +570,13 @@ impl ScanDiskApp {
             style::set_zoom(&ctx, ctx.zoom_factor() * zoom_delta);
         }
         self.poll();
-        if self.busy() || self.volumes_rx.is_some() {
+        self.auto_start_duplicates(&ctx);
+        // Rafraîchit la progression d'un scan ou d'une recherche de doublons.
+        let duplicates_running = self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.duplicates.is_running());
+        if self.busy() || self.volumes_rx.is_some() || duplicates_running {
             ctx.request_repaint_after(TICK);
         }
         self.update_title(&ctx);
@@ -582,6 +609,11 @@ impl ScanDiskApp {
                     ui.selectable_value(&mut session.tab, Tab::Types, text::GUI_TAB_TYPES);
                     ui.selectable_value(&mut session.tab, Tab::Ages, text::GUI_TAB_AGES);
                     ui.selectable_value(&mut session.tab, Tab::Search, text::GUI_TAB_SEARCH);
+                    ui.selectable_value(
+                        &mut session.tab,
+                        Tab::Duplicates,
+                        text::GUI_TAB_DUPLICATES,
+                    );
                     if session.tab == Tab::Tree {
                         ui.add_space(16.0);
                         ui.toggle_value(&mut session.show_treemap, text::GUI_TREEMAP_TOGGLE);
@@ -643,6 +675,11 @@ impl ScanDiskApp {
                     Tab::Ages => {
                         session
                             .ages
+                            .show(ui, &tree, self.display, busy, &mut view_actions);
+                    }
+                    Tab::Duplicates => {
+                        session
+                            .duplicates
                             .show(ui, &tree, self.display, busy, &mut view_actions);
                     }
                     Tab::Search => {
@@ -1122,6 +1159,76 @@ mod tests {
             ["big.bin"],
             "résultat conservé"
         );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn duplicates_tab() {
+        use crate::duplicates_view::DupRow;
+        let dir = sample_dir("duplicates");
+        fs::write(dir.join("alpha/gamma_copie.txt"), vec![1u8; 100]).expect("écriture");
+        let mut h = Harness::new(&dir);
+        let ctx = h.ctx.clone();
+        {
+            let session = h.app.session.as_mut().expect("session");
+            session.tab = Tab::Duplicates;
+            session.duplicates.min_size = "1".into();
+            let tree = Arc::clone(&session.tree);
+            let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
+            session.duplicates.start(&tree, &ctx);
+        }
+        for _ in 0..500 {
+            h.frame(vec![]);
+            if h.session().duplicates.report().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        h.frame(vec![]);
+        let report = h
+            .session()
+            .duplicates
+            .report()
+            .expect("recherche terminée")
+            .clone();
+        assert_eq!(report.groups.len(), 1, "Gamma.txt et sa copie");
+        assert_eq!(report.wasted(), 100);
+
+        // Clic sur le groupe : il se déplie et montre les deux fichiers.
+        let group = h.session().duplicates.row_rects[0];
+        assert!(matches!(group.0, DupRow::Group(0, 2)));
+        h.click(group.1.center(), PointerButton::Primary);
+        let files: Vec<NodeId> = h
+            .session()
+            .duplicates
+            .row_rects
+            .iter()
+            .filter_map(|(row, _)| match row {
+                DupRow::File(id) => Some(*id),
+                DupRow::Group(..) => None,
+            })
+            .collect();
+        assert_eq!(files.len(), 2);
+
+        // Double-clic sur un fichier : affiché dans l'arborescence.
+        let file_rect = h.session().duplicates.row_rects[1].1;
+        h.double_click(file_rect.center());
+        assert_eq!(h.session().tab, Tab::Tree);
+        assert_eq!(h.session().view.selected, Some(files[0]));
+
+        // Un exemplaire à la corbeille : le groupe n'a plus lieu d'être.
+        let copy = h.id_of("gamma_copie.txt");
+        h.app.confirm_trash(copy);
+        let trashed = !dir.join("alpha/gamma_copie.txt").exists();
+        h.app.session.as_mut().expect("session").tab = Tab::Duplicates;
+        h.frame(vec![]);
+        if trashed {
+            assert!(
+                h.session().duplicates.row_rects.is_empty(),
+                "groupe encore affiché"
+            );
+            purge_from_trash(&dir);
+        }
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

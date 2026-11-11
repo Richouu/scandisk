@@ -1,0 +1,315 @@
+//! Recherche de fichiers en double, en entonnoir :
+//! 1. regroupement par taille exacte (aucune lecture disque) ;
+//! 2. empreinte `blake3` des 64 premiers Kio des fichiers de même taille ;
+//! 3. empreinte complète seulement pour ceux qui coïncident encore.
+//!
+//! La lecture des fichiers se fait **hors du verrou de l'arbre** : on relève d'abord la
+//! liste des candidats (`collect_candidates`, rapide), puis on lit les fichiers
+//! (`find_duplicates`), éventuellement dans un autre thread. Lecture seule : aucun
+//! fichier n'est jamais modifié.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+
+use rayon::prelude::*;
+
+use crate::analysis::counted_file;
+use crate::model::{NodeFlags, NodeId, Tree};
+use crate::progress::CancelToken;
+use crate::text;
+
+/// Taille lue pour l'empreinte partielle.
+pub const PARTIAL_BYTES: usize = 64 * 1024;
+/// Taille des lectures pour l'empreinte complète.
+const READ_BUFFER: usize = 1024 * 1024;
+/// Nombre de fichiers lus en parallèle : assez pour un SSD, sans écrouler un disque
+/// dur à plateaux par des accès dispersés.
+const READ_THREADS: usize = 4;
+
+/// Options de la recherche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DuplicateOptions {
+    /// Taille minimale des fichiers comparés (au moins 1 octet : les fichiers vides
+    /// sont tous « identiques » et sans intérêt).
+    pub min_size: u64,
+}
+
+impl Default for DuplicateOptions {
+    fn default() -> DuplicateOptions {
+        DuplicateOptions { min_size: 1 }
+    }
+}
+
+/// Fichier candidat, relevé dans l'arbre.
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    pub id: NodeId,
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+/// Relève les fichiers à comparer sous `root` : fichiers comptés (les liens durs
+/// supplémentaires sont déjà écartés), hors liens symboliques, erreurs d'accès et
+/// fichiers « en ligne uniquement » (les lire déclencherait leur téléchargement),
+/// d'au moins `min_size` octets, et dont au moins un autre a exactement la même taille.
+pub fn collect_candidates(tree: &Tree, root: NodeId, options: DuplicateOptions) -> Vec<Candidate> {
+    let min = options.min_size.max(1);
+    let excluded = [NodeFlags::LINK, NodeFlags::CLOUD, NodeFlags::ERROR];
+    let mut by_size: HashMap<u64, Vec<NodeId>> = HashMap::new();
+    for id in tree.descendants(root) {
+        let node = tree.get(id);
+        if !counted_file(node)
+            || node.logical < min
+            || excluded.iter().any(|f| node.flags.contains(*f))
+        {
+            continue;
+        }
+        by_size.entry(node.logical).or_default().push(id);
+    }
+    let mut candidates: Vec<Candidate> = by_size
+        .into_iter()
+        .filter(|(_, ids)| ids.len() > 1)
+        .flat_map(|(size, ids)| ids.into_iter().map(move |id| (size, id)))
+        .map(|(size, id)| Candidate {
+            id,
+            path: tree.path(id),
+            size,
+        })
+        .collect();
+    // Ordre stable : par taille décroissante (les gros doublons sortent en premier).
+    candidates.sort_by(|a, b| b.size.cmp(&a.size).then(a.id.cmp(&b.id)));
+    candidates
+}
+
+/// Étape en cours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Partial,
+    Full,
+    Done,
+}
+
+impl Stage {
+    pub fn label(self) -> &'static str {
+        match self {
+            Stage::Partial => text::DUP_STAGE_PARTIAL,
+            Stage::Full => text::DUP_STAGE_FULL,
+            Stage::Done => text::DUP_STAGE_DONE,
+        }
+    }
+}
+
+/// Progression partagée avec l'appelant (lisible depuis un autre thread).
+#[derive(Debug, Default)]
+pub struct DuplicateProgress {
+    stage: AtomicU8,
+    total: AtomicU64,
+    done: AtomicU64,
+    bytes: AtomicU64,
+    errors: AtomicU64,
+}
+
+/// Photographie de la progression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DuplicateSnapshot {
+    pub stage: Stage,
+    /// Fichiers à lire à l'étape en cours, et déjà lus.
+    pub total: u64,
+    pub done: u64,
+    /// Octets lus depuis le début.
+    pub bytes: u64,
+    /// Fichiers illisibles ou modifiés depuis le scan (ignorés).
+    pub errors: u64,
+}
+
+impl DuplicateProgress {
+    pub fn snapshot(&self) -> DuplicateSnapshot {
+        DuplicateSnapshot {
+            stage: match self.stage.load(Ordering::Relaxed) {
+                0 => Stage::Partial,
+                1 => Stage::Full,
+                _ => Stage::Done,
+            },
+            total: self.total.load(Ordering::Relaxed),
+            done: self.done.load(Ordering::Relaxed),
+            bytes: self.bytes.load(Ordering::Relaxed),
+            errors: self.errors.load(Ordering::Relaxed),
+        }
+    }
+
+    fn start(&self, stage: Stage, total: usize) {
+        self.stage.store(stage as u8, Ordering::Relaxed);
+        self.total.store(total as u64, Ordering::Relaxed);
+        self.done.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Groupe de fichiers au contenu identique.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateGroup {
+    /// Taille de chaque exemplaire.
+    pub size: u64,
+    pub files: Vec<NodeId>,
+}
+
+impl DuplicateGroup {
+    /// Espace libéré en ne gardant qu'un exemplaire (taille logique).
+    pub fn wasted(&self) -> u64 {
+        self.size * (self.files.len() as u64).saturating_sub(1)
+    }
+}
+
+/// Résultat d'une recherche.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DuplicateReport {
+    /// Groupes triés par espace récupérable décroissant.
+    pub groups: Vec<DuplicateGroup>,
+    /// Vrai si la recherche a été interrompue (résultat partiel ou vide).
+    pub cancelled: bool,
+    /// Fichiers ignorés (illisibles, verrouillés, modifiés ou supprimés depuis le scan).
+    pub errors: u64,
+    /// Nombre de fichiers lus à chaque étape (partielle, complète).
+    pub read_partial: u64,
+    pub read_full: u64,
+}
+
+impl DuplicateReport {
+    /// Espace récupérable total.
+    pub fn wasted(&self) -> u64 {
+        self.groups.iter().map(DuplicateGroup::wasted).sum()
+    }
+}
+
+/// Empreinte d'un fichier : les `limit` premiers octets (ou tout le fichier).
+/// Échoue si la taille a changé depuis le scan (fichier modifié entre-temps).
+fn hash_file(
+    path: &PathBuf,
+    expected: u64,
+    limit: Option<usize>,
+    progress: &DuplicateProgress,
+) -> io::Result<[u8; 32]> {
+    let mut file = File::open(path)?;
+    if file.metadata()?.len() != expected {
+        return Err(io::Error::other("taille modifiée depuis le scan"));
+    }
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0u8; limit.unwrap_or(READ_BUFFER).min(READ_BUFFER)];
+    let mut remaining = limit.map_or(u64::MAX, |l| l as u64);
+    while remaining > 0 {
+        let want = buffer
+            .len()
+            .min(usize::try_from(remaining).unwrap_or(usize::MAX));
+        let read = file.read(&mut buffer[..want])?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        progress.bytes.fetch_add(read as u64, Ordering::Relaxed);
+        remaining -= read as u64;
+    }
+    Ok(*hasher.finalize().as_bytes())
+}
+
+/// Calcule les empreintes d'un lot de candidats en parallèle. Les fichiers illisibles
+/// sont comptés en erreur et écartés ; renvoie `None` si la recherche est annulée.
+fn hash_all(
+    candidates: Vec<Candidate>,
+    limit: Option<usize>,
+    cancel: &CancelToken,
+    progress: &DuplicateProgress,
+) -> Option<Vec<(Candidate, [u8; 32])>> {
+    let job = || {
+        candidates
+            .into_par_iter()
+            .filter_map(|c| {
+                if cancel.is_cancelled() {
+                    return None;
+                }
+                let result = hash_file(&c.path, c.size, limit, progress);
+                progress.done.fetch_add(1, Ordering::Relaxed);
+                match result {
+                    Ok(hash) => Some((c, hash)),
+                    Err(_) => {
+                        progress.errors.fetch_add(1, Ordering::Relaxed);
+                        None
+                    }
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let hashed = match rayon::ThreadPoolBuilder::new()
+        .num_threads(READ_THREADS)
+        .build()
+    {
+        Ok(pool) => pool.install(job),
+        Err(_) => job(),
+    };
+    (!cancel.is_cancelled()).then_some(hashed)
+}
+
+/// Garde les candidats dont (taille, empreinte) apparaît au moins deux fois.
+fn keep_collisions(hashed: Vec<(Candidate, [u8; 32])>) -> HashMap<(u64, [u8; 32]), Vec<Candidate>> {
+    let mut groups: HashMap<(u64, [u8; 32]), Vec<Candidate>> = HashMap::new();
+    for (c, hash) in hashed {
+        groups.entry((c.size, hash)).or_default().push(c);
+    }
+    groups.retain(|_, v| v.len() > 1);
+    groups
+}
+
+/// Exécute l'entonnoir sur des candidats relevés par [`collect_candidates`].
+pub fn find_duplicates(
+    candidates: Vec<Candidate>,
+    cancel: &CancelToken,
+    progress: &DuplicateProgress,
+) -> DuplicateReport {
+    let mut report = DuplicateReport::default();
+    // Étape 2 : début des fichiers.
+    progress.start(Stage::Partial, candidates.len());
+    report.read_partial = candidates.len() as u64;
+    let Some(partial) = hash_all(candidates, Some(PARTIAL_BYTES), cancel, progress) else {
+        report.cancelled = true;
+        report.errors = progress.snapshot().errors;
+        return report;
+    };
+
+    // Les fichiers de 64 Kio au plus sont entièrement lus : leurs groupes sont finaux.
+    let mut finals: Vec<Vec<Candidate>> = Vec::new();
+    let mut to_full: Vec<Candidate> = Vec::new();
+    for ((size, _), group) in keep_collisions(partial) {
+        if size <= PARTIAL_BYTES as u64 {
+            finals.push(group);
+        } else {
+            to_full.extend(group);
+        }
+    }
+
+    // Étape 3 : contenu complet des gros fichiers encore candidats.
+    progress.start(Stage::Full, to_full.len());
+    report.read_full = to_full.len() as u64;
+    let Some(full) = hash_all(to_full, None, cancel, progress) else {
+        report.cancelled = true;
+        report.errors = progress.snapshot().errors;
+        return report;
+    };
+    finals.extend(keep_collisions(full).into_values());
+
+    report.groups = finals
+        .into_iter()
+        .map(|group| {
+            let size = group.first().map_or(0, |c| c.size);
+            let mut files: Vec<NodeId> = group.into_iter().map(|c| c.id).collect();
+            files.sort();
+            DuplicateGroup { size, files }
+        })
+        .collect();
+    report
+        .groups
+        .sort_by(|a, b| b.wasted().cmp(&a.wasted()).then(a.files.cmp(&b.files)));
+    report.errors = progress.snapshot().errors;
+    progress.start(Stage::Done, 0);
+    report
+}

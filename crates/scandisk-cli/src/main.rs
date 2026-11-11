@@ -10,12 +10,15 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use scandisk_core::analysis::{error_nodes, sorted_children};
 use scandisk_core::categories::type_stats;
+use scandisk_core::duplicates::{
+    DuplicateOptions, DuplicateProgress, collect_candidates, find_duplicates,
+};
 use scandisk_core::export::{self, ExportMeta, flag_labels};
 use scandisk_core::filter::{DateFilter, FileFilter, NamePattern, age_stats, now_secs, search};
 use scandisk_core::units::{format_percent, parse_size};
 use scandisk_core::{
-    NodeId, ProgressSnapshot, ScanEvent, ScanOptions, SizeKind, Tree, UnitSystem, format_size,
-    spawn_scan, text,
+    CancelToken, NodeId, ProgressSnapshot, ScanEvent, ScanOptions, SizeKind, Tree, UnitSystem,
+    format_size, spawn_scan, text,
 };
 
 /// Intervalle de rafraîchissement de la ligne de progression.
@@ -54,6 +57,8 @@ struct Args {
     types: bool,
     #[arg(long, help = text::CLI_ARG_AGES)]
     ages: bool,
+    #[arg(long, help = text::CLI_ARG_DUPLICATES)]
+    duplicates: bool,
     #[arg(long, value_name = "MOTIF", help = text::CLI_ARG_PATTERN)]
     pattern: Option<String>,
     #[arg(long, value_name = "TAILLE", value_parser = parse_size_arg, help = text::CLI_ARG_MIN_SIZE)]
@@ -255,6 +260,10 @@ fn print_report(
     if args.top > 0 {
         print_top(&mut out, tree, args.top, &file_filter(args), view)?;
     }
+    if args.duplicates {
+        out.flush()?;
+        print_duplicates(&mut out, tree, args, view)?;
+    }
     if args.show_errors && progress.errors > 0 {
         writeln!(out, "\n{}", text::CLI_ERRORS_TITLE)?;
         for id in error_nodes(tree) {
@@ -359,6 +368,79 @@ fn print_types(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()>
                 name
             )?;
         }
+    }
+    Ok(())
+}
+
+/// Taille minimale par défaut des doublons : évite de lire des milliers de petits fichiers.
+const DUP_DEFAULT_MIN: u64 = 1 << 20;
+
+/// Recherche et affiche les doublons (progression sur la sortie d'erreur si terminal).
+fn print_duplicates(out: &mut impl Write, tree: &Tree, args: &Args, view: &View) -> io::Result<()> {
+    let options = DuplicateOptions {
+        min_size: args.min_size.unwrap_or(DUP_DEFAULT_MIN),
+    };
+    let candidates = collect_candidates(tree, NodeId::ROOT, options);
+    let progress = DuplicateProgress::default();
+    let show = !args.quiet && io::stderr().is_terminal();
+    let start = std::time::Instant::now();
+    let report = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| find_duplicates(candidates, &CancelToken::new(), &progress));
+        while show && !worker.is_finished() {
+            let p = progress.snapshot();
+            eprint!(
+                "\r\x1b[2K{} : {}/{} · {}",
+                p.stage.label(),
+                p.done,
+                p.total,
+                view.size(p.bytes)
+            );
+            let _ = io::stderr().flush();
+            std::thread::sleep(PROGRESS_INTERVAL);
+        }
+        worker.join().unwrap_or_default()
+    });
+    if show {
+        eprint!("\r\x1b[2K");
+    }
+    writeln!(
+        out,
+        "\n{} : {} {}, {} {} ({} {}, {} {} ; {} s)",
+        text::CLI_DUP_TITLE,
+        report.groups.len(),
+        text::CLI_DUP_GROUPS,
+        view.size(report.wasted()),
+        text::CLI_DUP_RECOVERABLE,
+        report.read_partial,
+        text::CLI_DUP_READ,
+        report.read_full,
+        text::CLI_DUP_READ_FULL,
+        format!("{:.1}", start.elapsed().as_secs_f64()).replace('.', ",")
+    )?;
+    if report.errors > 0 {
+        writeln!(out, "  {} {}", report.errors, text::CLI_DUP_SKIPPED)?;
+    }
+    let shown = args.top.max(1);
+    for group in report.groups.iter().take(shown) {
+        writeln!(
+            out,
+            "\n{:>11}  {} {} {}",
+            view.size(group.wasted()),
+            group.files.len(),
+            text::CLI_DUP_COPIES,
+            view.size(group.size)
+        )?;
+        for &id in &group.files {
+            writeln!(out, "             {}", tree.path(id).display())?;
+        }
+    }
+    if report.groups.len() > shown {
+        writeln!(
+            out,
+            "\n… {} {}",
+            report.groups.len() - shown,
+            text::CLI_DUP_MORE
+        )?;
     }
     Ok(())
 }

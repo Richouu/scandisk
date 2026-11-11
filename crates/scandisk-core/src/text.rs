@@ -257,3 +257,36 @@ pub const GUI_DATE_NEWER_6M: &str = "Il y a moins de 6 mois";
 pub const GUI_DATE_OLDER_6M: &str = "Il y a plus de 6 mois";
 pub const GUI_DATE_OLDER_1Y: &str = "Il y a plus d'un an";
 pub const GUI_DATE_OLDER_3Y: &str = "Il y a plus de 3 ans";
+
+// --- Doublons --------------------------------------------------------------------------
+
+pub const DUP_STAGE_PARTIAL: &str = "Lecture du début des fichiers de même taille";
+pub const DUP_STAGE_FULL: &str = "Comparaison complète des candidats";
+pub const DUP_STAGE_DONE: &str = "Terminé";
+pub const CLI_ARG_DUPLICATES: &str =
+    "Chercher les fichiers en double (taille minimale : --min-size, 1 Mio par défaut)";
+pub const CLI_DUP_TITLE: &str = "Fichiers en double";
+pub const CLI_DUP_GROUPS: &str = "groupes";
+pub const CLI_DUP_RECOVERABLE: &str = "récupérables";
+pub const CLI_DUP_READ: &str = "fichiers lus au début";
+pub const CLI_DUP_READ_FULL: &str = "en entier";
+pub const CLI_DUP_SKIPPED: &str = "ignorés (illisibles ou modifiés depuis le scan)";
+pub const CLI_DUP_COPIES: &str = "exemplaires de";
+pub const CLI_DUP_MORE: &str = "autres groupes (augmenter --top pour les voir)";
+pub const GUI_TAB_DUPLICATES: &str = "⧉ Doublons";
+pub const GUI_DUP_INTRO: &str = "Les fichiers de même taille sont comparés sur leurs 64 premiers Kio, puis en entier s'ils coïncident encore (empreinte BLAKE3). Lecture seule : rien n'est modifié.";
+pub const GUI_DUP_NOTE: &str = "Ignorés : fichiers vides, liens durs (déjà un seul fichier), liens symboliques et fichiers « en ligne uniquement » (OneDrive…), pour ne pas les télécharger.";
+pub const GUI_DUP_MIN: &str = "Taille minimale :";
+pub const GUI_DUP_START: &str = "🔍 Chercher les doublons";
+pub const GUI_DUP_RESTART: &str = "🔄 Relancer la recherche";
+pub const GUI_DUP_STOP: &str = "⏹ Arrêter";
+pub const GUI_DUP_WAIT: &str = "La recherche de doublons sera disponible à la fin de l'analyse.";
+pub const GUI_DUP_GROUPS: &str = "groupes de doublons";
+pub const GUI_DUP_RECOVERABLE: &str = "récupérables";
+pub const GUI_DUP_NONE: &str = "Aucun doublon trouvé.";
+pub const GUI_DUP_CANCELLED: &str = "Recherche interrompue : résultats incomplets.";
+pub const GUI_DUP_COPIES: &str = "exemplaires de";
+pub const GUI_DUP_READ: &str = "fichiers lus au début";
+pub const GUI_DUP_READ_FULL: &str = "en entier";
+pub const GUI_DUP_SKIPPED: &str = "ignorés (illisibles ou modifiés depuis l'analyse)";
+pub const GUI_DUP_HINT: &str = "Clic sur un groupe : déplier · Double-clic sur un fichier : l'afficher dans l'arborescence · Clic droit : actions";

@@ -499,3 +499,86 @@ fn ages_and_filtered_search() {
         .collect();
     assert_eq!(names, ["tres_vieux.log", "vieux.log"]);
 }
+
+#[test]
+fn duplicate_funnel() {
+    use scandisk_core::duplicates::{
+        DuplicateOptions, DuplicateProgress, collect_candidates, find_duplicates,
+    };
+    let tmp = TempDir::new();
+    let p = |name: &str| tmp.path().join(name);
+    // Contenu de 200 Kio : au-delà de l'empreinte partielle (64 Kio).
+    let big: Vec<u8> = (0..200 * 1024).map(|i| (i * 7 % 251) as u8).collect();
+    fs::create_dir_all(p("copies")).unwrap();
+    fs::write(p("a.bin"), &big).unwrap();
+    fs::write(p("copies/a2.bin"), &big).unwrap();
+    let mut last_differs = big.clone();
+    *last_differs.last_mut().unwrap() ^= 0xff;
+    fs::write(p("b.bin"), &last_differs).unwrap();
+    let mut first_differs = big.clone();
+    first_differs[0] ^= 0xff;
+    fs::write(p("c.bin"), &first_differs).unwrap();
+    fs::write(p("petit1.txt"), b"bonjour").unwrap();
+    fs::write(p("copies/petit2.txt"), b"bonjour").unwrap();
+    fs::write(p("vide1"), b"").unwrap();
+    fs::write(p("vide2"), b"").unwrap();
+    fs::hard_link(p("a.bin"), p("lien_dur.bin")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(p("a.bin"), p("lien_symbolique.bin")).unwrap();
+
+    let out = run_default(tmp.path());
+    let tree = &out.tree;
+    let name = |id| tree.get(id).name().to_string_lossy().into_owned();
+
+    let candidates = collect_candidates(tree, NodeId::ROOT, DuplicateOptions::default());
+    // a (ou son lien dur, une seule fois), a2, b, c, petit1, petit2.
+    assert_eq!(
+        candidates.len(),
+        6,
+        "{:?}",
+        candidates.iter().map(|c| &c.path).collect::<Vec<_>>()
+    );
+    let progress = DuplicateProgress::default();
+    let report = find_duplicates(candidates, &CancelToken::new(), &progress);
+    assert!(!report.cancelled);
+    assert_eq!(report.errors, 0);
+    assert_eq!(report.read_partial, 6);
+    assert_eq!(
+        report.read_full, 3,
+        "a, a2 et b passent l'étape partielle ; c est éliminé"
+    );
+    assert_eq!(report.groups.len(), 2);
+    let first: Vec<String> = report.groups[0].files.iter().map(|&id| name(id)).collect();
+    assert!(
+        first.contains(&"a2.bin".to_string()) && first.len() == 2,
+        "{first:?}"
+    );
+    assert_eq!(report.groups[0].wasted(), 200 * 1024);
+    let second: Vec<String> = report.groups[1].files.iter().map(|&id| name(id)).collect();
+    assert_eq!(second.len(), 2);
+    assert!(second.iter().all(|n| n.starts_with("petit")));
+    assert_eq!(report.wasted(), 200 * 1024 + 7);
+
+    // Taille minimale : les petits fichiers ne sont plus candidats.
+    let options = DuplicateOptions { min_size: 1024 };
+    assert_eq!(collect_candidates(tree, NodeId::ROOT, options).len(), 4);
+
+    // Fichier modifié après le scan : écarté et compté, le groupe disparaît.
+    fs::write(p("copies/a2.bin"), b"autre contenu").unwrap();
+    let candidates = collect_candidates(tree, NodeId::ROOT, options);
+    let report = find_duplicates(
+        candidates,
+        &CancelToken::new(),
+        &DuplicateProgress::default(),
+    );
+    assert_eq!(report.errors, 1);
+    assert!(report.groups.is_empty());
+
+    // Annulation.
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let candidates = collect_candidates(tree, NodeId::ROOT, DuplicateOptions::default());
+    let report = find_duplicates(candidates, &cancel, &DuplicateProgress::default());
+    assert!(report.cancelled);
+    assert!(report.groups.is_empty());
+}

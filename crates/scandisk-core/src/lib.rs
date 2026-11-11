@@ -5,6 +5,7 @@
 
 pub mod analysis;
 pub mod categories;
+pub mod duplicates;
 pub mod export;
 pub mod filter;
 pub mod handle;

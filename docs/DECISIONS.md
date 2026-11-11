@@ -224,6 +224,38 @@ La répartition par type avait été avancée le 2026-11-10 (section plus haut).
 - Lancement direct sur un onglet : `scandisk --types | --ages | --search <dossier>`.
 - **À savoir** : le nombre de fichiers de la recherche (1 213 938 sur `/home/raphael`) est inférieur à celui du résumé (1 268 570). La recherche ne compte pas les doublons de liens durs ni les liens symboliques, comme les totaux de taille. Les tailles, elles, concordent (100 %).
 
+## 2026-11-11 — Phase 5 : doublons
+
+### Entonnoir (`scandisk-core/src/duplicates.rs`)
+1. **Taille exacte** : regroupement sans aucune lecture disque ; seuls les fichiers dont au moins un autre a exactement la même taille deviennent candidats.
+2. **Empreinte des 64 premiers Kio** (`blake3`, dépendance de la liste autorisée). Les fichiers de 64 Kio au plus sont alors entièrement lus : leurs groupes sont définitifs.
+3. **Empreinte complète**, seulement pour les gros fichiers dont le début coïncide encore. Lecture par blocs de 1 Mio.
+- **Écartés** :
+  - fichiers vides ;
+  - liens durs supplémentaires : c'est le même fichier, déjà exclu des totaux ;
+  - liens symboliques ;
+  - éléments en erreur d'accès ;
+  - **fichiers « en ligne uniquement »** (OneDrive…) : lire leur contenu déclencherait leur téléchargement.
+- **Fichiers modifiés depuis le scan** : la taille est revérifiée à l'ouverture. Un fichier modifié, supprimé, verrouillé ou illisible est écarté et compté, sans interrompre la recherche.
+- **Lecture seule** : aucun fichier n'est jamais modifié.
+- **Parallélisme** : 4 lectures simultanées dans un pool dédié. C'est assez pour un SSD, sans écrouler un disque dur à plateaux par des accès dispersés. À mesurer sur un vrai disque dur avant d'affiner.
+- **Hors du verrou de l'arbre** : `collect_candidates` relève les candidats (identifiants, chemins, tailles) en un instant, sous le verrou ; `find_duplicates` lit ensuite les fichiers sans toucher à l'arbre, dans un autre thread pour l'interface. Les résultats peuvent donc viser des éléments retirés entre-temps (corbeille, réanalyse) : l'affichage ne garde que les fichiers encore présents (`Tree::is_attached`) et masque les groupes devenus inutiles.
+- **Espace récupérable** d'un groupe = taille × (nombre d'exemplaires − 1).
+- **Testé** sur un cas piège : deux copies identiques, un faux doublon qui ne diffère qu'au **dernier** octet (éliminé seulement à l'étape complète), un autre qui diffère dès le premier octet (éliminé à l'étape partielle), petits fichiers identiques, fichiers vides, lien dur, lien symbolique, fichier modifié après le scan, annulation.
+
+### Mesure réelle
+Sur `/home/raphael` (1,27 million de fichiers), avec une taille minimale de 1 Mio : **1 503 groupes, 23,3 Gio récupérables**, en 9 à 11 s. Seuls 22 097 fichiers ont été lus sur 64 Kio, et 5 548 en entier. Par exemple : `Valheim-SteamRIP.com.rar` en double dans Downloads (5,9 Gio), et une DLL d'AMD copiée dans 12 préfixes Proton (689 Mio).
+
+### Interface et CLI
+- Onglet **« Doublons »** :
+  - taille minimale (1 Mio par défaut, pour ne pas lire des milliers de petits fichiers) ;
+  - progression par étape, avec le nombre de fichiers lus et le volume ;
+  - groupes triés par espace récupérable, dépliables, avec l'icône du type de fichier ;
+  - sur chaque fichier : double-clic vers l'arborescence, clic droit pour les actions (corbeille, afficher, copier).
+- `scandisk --duplicates <dossier>` lance la recherche dès la fin de l'analyse.
+- `scandisk-cli --duplicates` (taille minimale avec `--min-size`, 1 Mio par défaut ; `--top` règle le nombre de groupes affichés).
+- **Pas de sélection automatique de l'exemplaire à garder** : c'est un choix à faire au cas par cas (quel dossier est le « bon » ?). La suppression reste une mise à la corbeille, fichier par fichier, avec confirmation.
+
 ## Benchmarks
 
 Machine : processeur x86-64 à 8 cœurs (16 threads), NVMe, btrfs avec compression.

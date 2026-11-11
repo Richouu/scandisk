@@ -1,6 +1,6 @@
 //! ScanDisk : analyse graphique de l'occupation disque (Linux et Windows).
 //!
-//! Usage : `scandisk [--types|--ages|--search] [dossier]` — sans dossier, affiche la liste
+//! Usage : `scandisk [--types|--ages|--search|--duplicates] [dossier]` — sans dossier, affiche la liste
 //! des lecteurs ; les options ouvrent directement l'onglet correspondant.
 
 // Sous Windows, pas de console qui s'ouvre avec la fenêtre.
@@ -9,6 +9,7 @@
 mod actions;
 mod age_view;
 mod app;
+mod duplicates_view;
 mod file_list;
 mod format;
 mod home;
@@ -32,6 +33,7 @@ fn main() -> eframe::Result {
             Some("--types") => start_tab = app::Tab::Types,
             Some("--ages") => start_tab = app::Tab::Ages,
             Some("--search") => start_tab = app::Tab::Search,
+            Some("--duplicates") => start_tab = app::Tab::Duplicates,
             _ => initial = Some(std::path::PathBuf::from(arg)),
         }
     }
