@@ -69,6 +69,11 @@ impl NodeFlags {
     pub const fn bits(self) -> u8 {
         self.0
     }
+
+    /// Reconstruit des indicateurs lus dans un fichier (les bits inconnus sont ignorés).
+    pub const fn from_bits(bits: u8) -> NodeFlags {
+        NodeFlags(bits & 0x7f)
+    }
 }
 
 impl std::ops::BitOr for NodeFlags {
@@ -167,6 +172,18 @@ impl Tree {
             root_path,
             nodes: vec![root],
         }
+    }
+
+    /// Copie les données (tailles, compteurs, date, indicateurs) d'un nœud sur la racine
+    /// (rechargement d'une analyse enregistrée).
+    pub(crate) fn set_root_data(&mut self, data: &Node) {
+        let root = &mut self.nodes[0];
+        root.logical = data.logical;
+        root.allocated = data.allocated;
+        root.modified = data.modified;
+        root.files = data.files;
+        root.dirs = data.dirs;
+        root.flags = data.flags;
     }
 
     pub fn root_path(&self) -> &Path {

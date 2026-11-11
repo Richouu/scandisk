@@ -3114,6 +3114,8 @@ dependencies = [
  "opener",
  "rfd",
  "scandisk-core",
+ "serde",
+ "serde_json",
  "trash",
 ]
 

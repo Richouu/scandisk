@@ -63,13 +63,20 @@ impl Default for DuplicatesView {
 }
 
 impl DuplicatesView {
+    /// Onglet vide avec une taille minimale donnée (préférences).
+    pub fn with_min_size(min_size: String) -> DuplicatesView {
+        DuplicatesView {
+            min_size,
+            ..DuplicatesView::default()
+        }
+    }
+
     pub fn is_running(&self) -> bool {
         self.job.is_some()
     }
 
-    /// Résultat courant (tests).
-    #[cfg(test)]
-    pub(crate) fn report(&self) -> Option<&DuplicateReport> {
+    /// Résultat de la dernière recherche terminée.
+    pub fn current_report(&self) -> Option<&DuplicateReport> {
         self.report.as_ref()
     }
 

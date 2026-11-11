@@ -1,0 +1,446 @@
+//! Rapport HTML autonome : un seul fichier, styles intégrés, sans JavaScript ni
+//! ressource externe, lisible dans n'importe quel navigateur et imprimable. Destiné à
+//! être remis à un client après une intervention.
+
+use std::io::{self, Write};
+
+use crate::analysis::{SizeKind, error_nodes, largest_files, sorted_children};
+use crate::categories::type_stats;
+use crate::duplicates::DuplicateReport;
+use crate::filter::{AgeBucket, age_stats, now_secs};
+use crate::model::{NodeId, Tree};
+use crate::platform::Space;
+use crate::text;
+use crate::units::{UnitSystem, format_count, format_percent, format_size};
+
+/// Nombre de lignes de chaque section.
+const TOP_FOLDERS: usize = 25;
+const SUBFOLDERS: usize = 5;
+const TOP_FILES: usize = 30;
+const TOP_DUPLICATES: usize = 20;
+const MAX_ERRORS: usize = 50;
+
+/// Données du rapport.
+pub struct ReportInput<'a> {
+    pub tree: &'a Tree,
+    /// Date de l'analyse, secondes Unix.
+    pub scanned_at: i64,
+    pub errors: u64,
+    pub units: UnitSystem,
+    pub kind: SizeKind,
+    /// Occupation du volume analysé, si connue.
+    pub volume: Option<Space>,
+    /// Résultat d'une recherche de doublons, si elle a été faite.
+    pub duplicates: Option<&'a DuplicateReport>,
+}
+
+/// Échappe un texte pour l'insérer dans du HTML.
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn local_date(secs: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, 0)
+        .map(|utc| {
+            utc.with_timezone(&chrono::Local)
+                .format("%d/%m/%Y à %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+const STYLE: &str = r#"
+:root { --accent: #2ab7a9; --ink: #1c2127; --weak: #5a6570; --line: #e3e7ec; --bg: #f6f7f9; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.45 "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 32px 24px 48px; }
+header { border-bottom: 3px solid var(--accent); padding-bottom: 14px; margin-bottom: 24px; }
+h1 { font-size: 26px; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 32px 0 10px; }
+.path { font-size: 17px; font-weight: 600; word-break: break-all; }
+.weak { color: var(--weak); }
+.cards { display: flex; flex-wrap: wrap; gap: 10px; }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; min-width: 150px; }
+.card b { display: block; font-size: 22px; }
+.card span { color: var(--weak); font-size: 13px; }
+.card.alert b { color: #c0392b; }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+th, td { padding: 6px 10px; text-align: left; vertical-align: middle; }
+th { background: #eef1f4; font-size: 13px; color: var(--weak); font-weight: 600; }
+tr + tr td { border-top: 1px solid var(--line); }
+td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+td.name { word-break: break-all; }
+td.sub { padding-left: 30px; color: var(--weak); }
+.bar { width: 140px; }
+.bar div { height: 8px; border-radius: 4px; background: #e3e7ec; }
+.bar div i { display: block; height: 8px; border-radius: 4px; background: var(--accent); }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
+.volume { height: 14px; border-radius: 7px; background: #e3e7ec; overflow: hidden; max-width: 520px; margin: 6px 0; }
+.volume i { display: block; height: 14px; }
+ul.paths { margin: 4px 0 0; padding-left: 20px; font-size: 13px; word-break: break-all; }
+footer { margin-top: 40px; color: var(--weak); font-size: 12px; }
+@media print { body { background: #fff; } main { padding: 0; } table, .card { break-inside: avoid; } }
+"#;
+
+/// Couleur d'une tranche d'âge (même nuancier que l'interface).
+fn age_rgb(bucket: AgeBucket) -> &'static str {
+    match bucket {
+        AgeBucket::LessThanMonth => "#2ab7a9",
+        AgeBucket::OneToSixMonths => "#2f86e0",
+        AgeBucket::SixToTwelveMonths => "#8a6ce8",
+        AgeBucket::OneToThreeYears => "#f09a2a",
+        AgeBucket::MoreThanThreeYears => "#e04b3c",
+        AgeBucket::Unknown => "#9aa3ad",
+    }
+}
+
+fn bar(part: u64, whole: u64, color: &str) -> String {
+    let pct = if whole == 0 {
+        0.0
+    } else {
+        (part as f64 * 100.0 / whole as f64).clamp(0.0, 100.0)
+    };
+    format!(r#"<td class="bar"><div><i style="width:{pct:.1}%;background:{color}"></i></div></td>"#)
+}
+
+/// Écrit le rapport HTML complet.
+pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> {
+    let tree = input.tree;
+    let root = tree.root();
+    let size = |bytes: u64| escape(&format_size(bytes, input.units));
+    let path = escape(&tree.root_path().to_string_lossy());
+
+    writeln!(
+        w,
+        "<!doctype html>\n<html lang=\"fr\">\n<head>\n<meta charset=\"utf-8\">"
+    )?;
+    writeln!(
+        w,
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+    )?;
+    writeln!(w, "<title>{} — {path}</title>", text::REPORT_TITLE)?;
+    writeln!(w, "<style>{STYLE}</style>\n</head>\n<body>\n<main>")?;
+
+    // En-tête et résumé.
+    writeln!(w, "<header><h1>{}</h1>", text::REPORT_TITLE)?;
+    writeln!(w, "<div class=\"path\">{path}</div>")?;
+    writeln!(
+        w,
+        "<div class=\"weak\">{} {}</div></header>",
+        text::REPORT_SCANNED_ON,
+        escape(&local_date(input.scanned_at))
+    )?;
+    writeln!(w, "<div class=\"cards\">")?;
+    let card = |w: &mut dyn Write, value: String, label: &str, alert: bool| -> io::Result<()> {
+        let class = if alert { "card alert" } else { "card" };
+        writeln!(
+            w,
+            "<div class=\"{class}\"><b>{value}</b><span>{label}</span></div>"
+        )
+    };
+    card(&mut w, size(root.logical), text::GUI_SUM_SIZE, false)?;
+    card(&mut w, size(root.allocated), text::GUI_SUM_ALLOCATED, false)?;
+    card(
+        &mut w,
+        format_count(u64::from(root.files)),
+        text::GUI_SUM_FILES,
+        false,
+    )?;
+    card(
+        &mut w,
+        format_count(u64::from(root.dirs)),
+        text::GUI_SUM_DIRS,
+        false,
+    )?;
+    card(
+        &mut w,
+        input.errors.to_string(),
+        text::GUI_SUM_ERRORS,
+        input.errors > 0,
+    )?;
+    if let Some(dups) = input.duplicates {
+        card(
+            &mut w,
+            size(dups.wasted()),
+            text::REPORT_DUP_RECOVERABLE,
+            false,
+        )?;
+    }
+    writeln!(w, "</div>")?;
+
+    if let Some(space) = input.volume.filter(|s| s.total > 0) {
+        let used = space.total.saturating_sub(space.free);
+        let fraction = used as f64 / space.total as f64;
+        let color = if fraction >= 0.9 {
+            "#e04b3c"
+        } else if fraction >= 0.75 {
+            "#f09a2a"
+        } else {
+            "#2ab7a9"
+        };
+        writeln!(w, "<h2>{}</h2>", text::REPORT_VOLUME)?;
+        writeln!(
+            w,
+            "<div class=\"volume\"><i style=\"width:{:.1}%;background:{color}\"></i></div>",
+            fraction * 100.0
+        )?;
+        writeln!(
+            w,
+            "<div>{} {} {} ({} {})</div>",
+            size(used),
+            text::REPORT_USED_OF,
+            size(space.total),
+            size(space.free),
+            text::REPORT_FREE
+        )?;
+    }
+
+    // Dossiers principaux.
+    let whole = input.kind.of(root);
+    writeln!(w, "<h2>{}</h2>", text::REPORT_FOLDERS)?;
+    writeln!(
+        w,
+        "<table><tr><th>{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th></th><th class=\"num\">%</th><th class=\"num\">{}</th></tr>",
+        text::GUI_COL_NAME,
+        text::GUI_COL_SIZE,
+        text::GUI_COL_ALLOCATED,
+        text::GUI_COL_FILES
+    )?;
+    for (rank, id) in sorted_children(tree, NodeId::ROOT, input.kind)
+        .into_iter()
+        .take(TOP_FOLDERS)
+        .enumerate()
+    {
+        write_folder_row(&mut w, input, id, whole, false)?;
+        if rank < SUBFOLDERS && tree.get(id).is_dir() {
+            for sub in sorted_children(tree, id, input.kind)
+                .into_iter()
+                .take(SUBFOLDERS)
+            {
+                write_folder_row(&mut w, input, sub, whole, true)?;
+            }
+        }
+    }
+    writeln!(w, "</table>")?;
+
+    // Types de fichiers.
+    let stats = type_stats(tree, NodeId::ROOT, input.kind);
+    let total = stats.total.size(input.kind);
+    writeln!(w, "<h2>{}</h2>", text::REPORT_TYPES)?;
+    writeln!(
+        w,
+        "<table><tr><th>{}</th><th class=\"num\">{}</th><th></th><th class=\"num\">%</th><th class=\"num\">{}</th><th>{}</th></tr>",
+        text::GUI_COL_TYPE,
+        text::GUI_COL_SIZE,
+        text::GUI_COL_FILES,
+        text::REPORT_MAIN_EXTENSIONS
+    )?;
+    for cat in &stats.categories {
+        let [r, g, b] = cat.category.rgb();
+        let color = format!("#{r:02x}{g:02x}{b:02x}");
+        let extensions: Vec<String> = cat
+            .extensions
+            .iter()
+            .take(4)
+            .map(|e| {
+                escape(
+                    &e.extension
+                        .as_deref()
+                        .map_or_else(|| text::NO_EXTENSION.to_string(), |x| format!(".{x}")),
+                )
+            })
+            .collect();
+        writeln!(
+            w,
+            "<tr><td><span class=\"dot\" style=\"background:{color}\"></span>{}</td><td class=\"num\">{}</td>{}<td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"weak\">{}</td></tr>",
+            escape(cat.category.label()),
+            size(cat.total.size(input.kind)),
+            bar(cat.total.size(input.kind), total, &color),
+            escape(&format_percent(cat.total.size(input.kind), total)),
+            format_count(cat.total.files),
+            extensions.join(", ")
+        )?;
+    }
+    writeln!(w, "</table>")?;
+
+    // Âge des fichiers.
+    let ages = age_stats(tree, NodeId::ROOT, now_secs());
+    let age_total: u64 = ages.iter().map(|(_, t)| t.size(input.kind)).sum();
+    writeln!(w, "<h2>{}</h2>", text::REPORT_AGES)?;
+    writeln!(
+        w,
+        "<table><tr><th>{}</th><th class=\"num\">{}</th><th></th><th class=\"num\">%</th><th class=\"num\">{}</th></tr>",
+        text::GUI_COL_AGE,
+        text::GUI_COL_SIZE,
+        text::GUI_COL_FILES
+    )?;
+    for (bucket, t) in &ages {
+        let color = age_rgb(*bucket);
+        writeln!(
+            w,
+            "<tr><td><span class=\"dot\" style=\"background:{color}\"></span>{}</td><td class=\"num\">{}</td>{}<td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+            escape(bucket.label()),
+            size(t.size(input.kind)),
+            bar(t.size(input.kind), age_total, color),
+            escape(&format_percent(t.size(input.kind), age_total)),
+            format_count(t.files)
+        )?;
+    }
+    writeln!(w, "</table>")?;
+
+    // Plus gros fichiers.
+    writeln!(w, "<h2>{}</h2>", text::REPORT_LARGEST)?;
+    writeln!(
+        w,
+        "<table><tr><th class=\"num\">{}</th><th class=\"num\">{}</th><th>{}</th></tr>",
+        text::GUI_COL_SIZE,
+        text::GUI_COL_MODIFIED,
+        text::GUI_COL_PATH
+    )?;
+    for id in largest_files(tree, TOP_FILES, input.kind) {
+        let node = tree.get(id);
+        let date = node.modified_secs().map(local_date).unwrap_or_default();
+        writeln!(
+            w,
+            "<tr><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"name\">{}</td></tr>",
+            size(input.kind.of(node)),
+            escape(&date),
+            escape(&tree.path(id).to_string_lossy())
+        )?;
+    }
+    writeln!(w, "</table>")?;
+
+    // Doublons.
+    if let Some(dups) = input.duplicates {
+        writeln!(w, "<h2>{}</h2>", text::REPORT_DUPLICATES)?;
+        writeln!(
+            w,
+            "<p>{} {} · {} {}</p>",
+            format_count(dups.groups.len() as u64),
+            text::GUI_DUP_GROUPS,
+            size(dups.wasted()),
+            text::GUI_DUP_RECOVERABLE
+        )?;
+        if !dups.groups.is_empty() {
+            writeln!(
+                w,
+                "<table><tr><th class=\"num\">{}</th><th>{}</th></tr>",
+                text::REPORT_DUP_RECOVERABLE,
+                text::REPORT_DUP_COPIES
+            )?;
+            for group in dups.groups.iter().take(TOP_DUPLICATES) {
+                let present: Vec<NodeId> = group
+                    .files
+                    .iter()
+                    .copied()
+                    .filter(|&id| tree.is_attached(id))
+                    .collect();
+                if present.len() < 2 {
+                    continue;
+                }
+                write!(
+                    w,
+                    "<tr><td class=\"num\">{}</td><td>{} {} {}<ul class=\"paths\">",
+                    size(group.size * (present.len() as u64 - 1)),
+                    present.len(),
+                    text::GUI_DUP_COPIES,
+                    size(group.size)
+                )?;
+                for id in present {
+                    write!(w, "<li>{}</li>", escape(&tree.path(id).to_string_lossy()))?;
+                }
+                writeln!(w, "</ul></td></tr>")?;
+            }
+            writeln!(w, "</table>")?;
+        }
+    }
+
+    // Éléments inaccessibles.
+    if input.errors > 0 {
+        let errors = error_nodes(tree);
+        writeln!(w, "<h2>{}</h2>", text::REPORT_ERRORS)?;
+        writeln!(
+            w,
+            "<p class=\"weak\">{}</p><ul class=\"paths\">",
+            text::REPORT_ERRORS_NOTE
+        )?;
+        for id in errors.iter().take(MAX_ERRORS) {
+            writeln!(w, "<li>{}</li>", escape(&tree.path(*id).to_string_lossy()))?;
+        }
+        if errors.len() > MAX_ERRORS {
+            writeln!(
+                w,
+                "<li>… {} {}</li>",
+                errors.len() - MAX_ERRORS,
+                text::GUI_ERRORS_MORE
+            )?;
+        }
+        writeln!(w, "</ul>")?;
+    }
+
+    writeln!(
+        w,
+        "<footer>{} {} — {} {}</footer>",
+        text::REPORT_FOOTER,
+        env!("CARGO_PKG_VERSION"),
+        text::REPORT_GENERATED_ON,
+        escape(&local_date(now_secs()))
+    )?;
+    writeln!(w, "</main>\n</body>\n</html>")?;
+    w.flush()
+}
+
+fn write_folder_row(
+    w: &mut impl Write,
+    input: &ReportInput<'_>,
+    id: NodeId,
+    whole: u64,
+    sub: bool,
+) -> io::Result<()> {
+    let node = input.tree.get(id);
+    let mut name = node.name().to_string_lossy().into_owned();
+    if node.is_dir() {
+        name.push(std::path::MAIN_SEPARATOR);
+    }
+    let class = if sub { "name sub" } else { "name" };
+    let files = if node.is_dir() {
+        format_count(u64::from(node.files))
+    } else {
+        String::new()
+    };
+    writeln!(
+        w,
+        "<tr><td class=\"{class}\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td>{}<td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+        escape(&name),
+        escape(&format_size(node.logical, input.units)),
+        escape(&format_size(node.allocated, input.units)),
+        bar(input.kind.of(node), whole, "#2ab7a9"),
+        escape(&format_percent(input.kind.of(node), whole)),
+        files
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape;
+
+    #[test]
+    fn escaping() {
+        assert_eq!(
+            escape(r#"<a href="x">Tom & 'Jerry'</a>"#),
+            "&lt;a href=&quot;x&quot;&gt;Tom &amp; &#39;Jerry&#39;&lt;/a&gt;"
+        );
+    }
+}

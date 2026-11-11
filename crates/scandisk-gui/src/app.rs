@@ -3,27 +3,40 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 use eframe::egui;
 use scandisk_core::analysis::{SizeKind, error_nodes};
+use scandisk_core::compare::{CompareOptions, compare};
+use scandisk_core::duplicates::DuplicateReport;
+use scandisk_core::export::{self, ExportMeta};
+use scandisk_core::filter::now_secs;
 use scandisk_core::platform::{self, Volume};
+use scandisk_core::report::{ReportInput, write_html};
+use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::{
     NodeId, ProgressSnapshot, ScanEvent, ScanHandle, ScanOptions, ScanSummary, Tree, UnitSystem,
     format_size, spawn_scan, text,
 };
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Write};
 
 use crate::actions;
 use crate::age_view::AgeView;
+use crate::changes_view::{ChangesView, Comparison};
 use crate::duplicates_view::DuplicatesView;
 use crate::format;
 use crate::home::{self, HomeAction};
+use crate::prefs::{Prefs, ThemeChoice};
 use crate::search_view::SearchView;
 use crate::style;
 use crate::treemap_view::{TreemapEvent, TreemapView};
 use crate::types_view::TypesView;
 use crate::view::{DisplayOptions, TreeView, ViewAction};
+
+/// Délai avant d'enregistrer des préférences modifiées.
+const PREFS_DELAY: Duration = Duration::from_secs(1);
 
 /// Fréquence des messages de progression et des rafraîchissements pendant un scan.
 const TICK: Duration = Duration::from_millis(120);
@@ -46,6 +59,7 @@ pub enum Tab {
     Ages,
     Search,
     Duplicates,
+    Changes,
 }
 
 struct Session {
@@ -66,9 +80,37 @@ struct Session {
     summary: Option<ScanSummary>,
     /// Chemins des éléments inaccessibles (calculés à la demande, `None` = à recalculer).
     error_paths: Option<Vec<PathBuf>>,
+    /// Comparaison avec une analyse enregistrée (onglet « Évolution »).
+    changes: ChangesView,
+    /// Date de l'analyse (secondes Unix) : fin du scan, ou date enregistrée.
+    scanned_at: i64,
+    /// Fichier d'où l'analyse a été rouverte, le cas échéant.
+    loaded_from: Option<PathBuf>,
 }
 
 impl Session {
+    /// Nouvelle session sur `tree`, avec les réglages d'affichage des préférences.
+    fn new(tree: Arc<Mutex<Tree>>, job: Option<Job>, prefs: &Prefs) -> Session {
+        Session {
+            tree,
+            tab: Tab::Tree,
+            error_paths: None,
+            view: TreeView::default(),
+            types: TypesView::default(),
+            ages: AgeView::default(),
+            search: SearchView::default(),
+            duplicates: DuplicatesView::with_min_size(prefs.duplicates_min_size.clone()),
+            treemap: TreemapView::default(),
+            show_treemap: prefs.show_treemap,
+            treemap_ratio: prefs.treemap_ratio,
+            job,
+            summary: None,
+            changes: ChangesView::default(),
+            scanned_at: now_secs(),
+            loaded_from: None,
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Tree> {
         self.tree.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -105,28 +147,81 @@ pub struct ScanDiskApp {
     theme: egui::ThemePreference,
     /// Lancer la recherche de doublons dès la fin de l'analyse (`--duplicates`).
     auto_duplicates: bool,
+    /// Préférences en vigueur (dernière version enregistrée) et enregistrement actif.
+    prefs: Prefs,
+    persist_prefs: bool,
+    /// Les préférences ont changé depuis cet instant et ne sont pas encore écrites.
+    prefs_dirty_since: Option<Instant>,
+    /// Export en cours dans un autre thread : chemin écrit ou message d'erreur.
+    export_rx: Option<Receiver<Result<PathBuf, String>>>,
+    /// Analyse enregistrée à comparer dès la fin du scan (`--compare`).
+    pub auto_compare: Option<PathBuf>,
 }
 
 impl ScanDiskApp {
     /// `initial` : dossier à analyser dès le démarrage ; `start_tab` : onglet ouvert.
-    pub fn new(initial: Option<PathBuf>, start_tab: Tab) -> ScanDiskApp {
+    /// Les préférences enregistrées sont relues et appliquées.
+    pub fn new(initial: Option<PathBuf>, start_tab: Tab, ctx: &egui::Context) -> ScanDiskApp {
+        ScanDiskApp::with_prefs(initial, start_tab, ctx, Prefs::load(), true)
+    }
+
+    /// Construction avec des préférences données ; `persist` : les enregistrer quand
+    /// elles changent (désactivé dans les tests).
+    pub fn with_prefs(
+        initial: Option<PathBuf>,
+        start_tab: Tab,
+        ctx: &egui::Context,
+        prefs: Prefs,
+        persist: bool,
+    ) -> ScanDiskApp {
+        let theme = match prefs.theme {
+            ThemeChoice::System => egui::ThemePreference::System,
+            ThemeChoice::Light => egui::ThemePreference::Light,
+            ThemeChoice::Dark => egui::ThemePreference::Dark,
+        };
+        ctx.set_theme(theme);
+        style::set_zoom(ctx, prefs.zoom);
         let mut app = ScanDiskApp {
             volumes: None,
             volumes_rx: None,
             session: None,
-            options: ScanOptions::default(),
+            options: ScanOptions {
+                follow_links: prefs.follow_links,
+                cross_mounts: prefs.cross_mounts,
+                ..ScanOptions::default()
+            },
             display: DisplayOptions {
-                units: UnitSystem::Binary,
-                basis: SizeKind::Logical,
+                units: if prefs.decimal_units {
+                    UnitSystem::Decimal
+                } else {
+                    UnitSystem::Binary
+                },
+                basis: if prefs.allocated_basis {
+                    SizeKind::Allocated
+                } else {
+                    SizeKind::Logical
+                },
             },
             trash_request: None,
             message: None,
             title: String::new(),
-            theme: egui::ThemePreference::System,
+            theme,
             auto_duplicates: start_tab == Tab::Duplicates,
+            prefs,
+            persist_prefs: persist,
+            prefs_dirty_since: None,
+            export_rx: None,
+            auto_compare: None,
         };
         app.refresh_volumes();
-        if let Some(path) = initial {
+        let is_snapshot = initial
+            .as_ref()
+            .and_then(|p| p.extension())
+            .is_some_and(|e| e == snapshot::EXTENSION);
+        if let (true, Some(path)) = (is_snapshot, initial.clone()) {
+            // Un fichier .scandisk est rouvert plutôt qu'analysé.
+            app.open_snapshot_file(path);
+        } else if let Some(path) = initial {
             app.start_scan(&path);
             if let Some(session) = app.session.as_mut() {
                 session.tab = start_tab;
@@ -163,25 +258,13 @@ impl ScanDiskApp {
         }
         match spawn_scan(path, self.options.clone(), TICK) {
             Ok(handle) => {
-                self.session = Some(Session {
-                    tree: Arc::clone(handle.tree()),
-                    tab: Tab::Tree,
-                    error_paths: None,
-                    view: TreeView::default(),
-                    types: TypesView::default(),
-                    ages: AgeView::default(),
-                    search: SearchView::default(),
-                    duplicates: DuplicatesView::default(),
-                    treemap: TreemapView::default(),
-                    show_treemap: true,
-                    treemap_ratio: 0.5,
-                    job: Some(Job {
-                        rescan: None,
-                        handle,
-                        progress: ProgressSnapshot::default(),
-                    }),
-                    summary: None,
-                });
+                let tree = Arc::clone(handle.tree());
+                let job = Job {
+                    rescan: None,
+                    handle,
+                    progress: ProgressSnapshot::default(),
+                };
+                self.session = Some(Session::new(tree, Some(job), &self.prefs));
                 self.message = None;
             }
             Err(err) => self.error(format!("{} : {err}", text::GUI_SCAN_FAILED)),
@@ -217,8 +300,17 @@ impl ScanDiskApp {
         }
     }
 
-    /// Traite les messages des threads (volumes, progression, fin de scan).
+    /// Traite les messages des threads (volumes, export, progression, fin de scan).
     fn poll(&mut self) {
+        if let Some(rx) = &self.export_rx {
+            if let Ok(result) = rx.try_recv() {
+                self.export_rx = None;
+                match result {
+                    Ok(path) => self.info(format!("{} {}", text::GUI_EXPORT_DONE, path.display())),
+                    Err(e) => self.error(e),
+                }
+            }
+        }
         if let Some(rx) = &self.volumes_rx {
             if let Ok(list) = rx.try_recv() {
                 self.volumes = Some(list);
@@ -244,7 +336,10 @@ impl ScanDiskApp {
         };
         session.tree_changed();
         match job.rescan {
-            None => session.summary = Some(summary),
+            None => {
+                session.summary = Some(summary);
+                session.scanned_at = now_secs();
+            }
             Some(_) if summary.cancelled => {}
             Some(id) => {
                 let sub = job.handle.join();
@@ -258,6 +353,203 @@ impl ScanDiskApp {
                     self.error(text::GUI_RESCAN_FAILED.to_string());
                 }
             }
+        }
+    }
+
+    /// Préférences correspondant à l'état actuel de l'interface.
+    fn current_prefs(&self, ctx: &egui::Context) -> Prefs {
+        let mut prefs = Prefs {
+            theme: match self.theme {
+                egui::ThemePreference::System => ThemeChoice::System,
+                egui::ThemePreference::Light => ThemeChoice::Light,
+                egui::ThemePreference::Dark => ThemeChoice::Dark,
+            },
+            zoom: ctx.zoom_factor(),
+            decimal_units: self.display.units == UnitSystem::Decimal,
+            allocated_basis: self.display.basis == SizeKind::Allocated,
+            follow_links: self.options.follow_links,
+            cross_mounts: self.options.cross_mounts,
+            ..self.prefs.clone()
+        };
+        if let Some(session) = &self.session {
+            prefs.show_treemap = session.show_treemap;
+            prefs.treemap_ratio = session.treemap_ratio;
+            prefs.duplicates_min_size = session.duplicates.min_size.clone();
+        }
+        prefs
+    }
+
+    /// Enregistre les préférences une seconde après leur dernier changement (le zoom à
+    /// la molette en produit des dizaines), et à la fermeture.
+    fn sync_prefs(&mut self, ctx: &egui::Context, force: bool) {
+        let current = self.current_prefs(ctx);
+        if current != self.prefs {
+            self.prefs = current;
+            self.prefs_dirty_since.get_or_insert_with(Instant::now);
+        }
+        let due = self
+            .prefs_dirty_since
+            .is_some_and(|t| force || t.elapsed() >= PREFS_DELAY);
+        if due {
+            if self.persist_prefs {
+                self.prefs.save();
+            }
+            self.prefs_dirty_since = None;
+        } else if self.prefs_dirty_since.is_some() {
+            ctx.request_repaint_after(PREFS_DELAY);
+        }
+    }
+
+    /// Exporte l'analyse affichée. L'arbre est copié sous le verrou (rapide), puis écrit
+    /// dans un autre thread : un gros export (centaines de Mio) ne fige pas l'interface.
+    fn export(&mut self, kind: ExportKind) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let (label, extension) = kind.filter();
+        let default_name = default_file_name(
+            &session.lock(),
+            kind.prefix(),
+            extension,
+            session.scanned_at,
+        );
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(label, &[extension])
+            .set_file_name(default_name)
+            .save_file()
+        else {
+            return;
+        };
+        self.export_to(kind, path);
+    }
+
+    /// Lance l'export vers `path` (sans boîte de dialogue).
+    fn export_to(&mut self, kind: ExportKind, path: PathBuf) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let tree = session.lock().clone();
+        let duplicates = session.duplicates.current_report().cloned();
+        let (scanned_at, errors) = (session.scanned_at, session_errors(session));
+        let (units, kind_size) = (self.display.units, self.display.basis);
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        std::thread::spawn(move || {
+            let result = write_export(
+                kind,
+                &tree,
+                &path,
+                scanned_at,
+                errors,
+                units,
+                kind_size,
+                duplicates.as_ref(),
+            )
+            .map(|()| path.clone())
+            .map_err(|e| format!("{} {} : {e}", text::GUI_EXPORT_FAILED, path.display()));
+            let _ = tx.send(result);
+        });
+        self.export_rx = Some(rx);
+        self.info(text::GUI_EXPORT_RUNNING.to_string());
+    }
+
+    /// Choisit un fichier `.scandisk`.
+    fn pick_snapshot() -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter(text::GUI_FILTER_SCAN, &[snapshot::EXTENSION])
+            .pick_file()
+    }
+
+    fn read_snapshot(path: &Path) -> Result<(Tree, SnapshotMeta), String> {
+        File::open(path)
+            .map_err(|e| e.to_string())
+            .and_then(|f| snapshot::load(BufReader::new(f)).map_err(|e| e.to_string()))
+    }
+
+    /// Rouvre une analyse enregistrée à la place de l'analyse affichée.
+    fn open_snapshot(&mut self) {
+        if self.busy() {
+            return;
+        }
+        if let Some(path) = ScanDiskApp::pick_snapshot() {
+            self.open_snapshot_file(path);
+        }
+    }
+
+    fn open_snapshot_file(&mut self, path: PathBuf) {
+        match ScanDiskApp::read_snapshot(&path) {
+            Ok((tree, meta)) => {
+                let root = tree.root();
+                let progress = ProgressSnapshot {
+                    files: u64::from(root.files),
+                    dirs: u64::from(root.dirs),
+                    bytes: root.logical,
+                    errors: meta.errors,
+                    ..ProgressSnapshot::default()
+                };
+                let mut session = Session::new(Arc::new(Mutex::new(tree)), None, &self.prefs);
+                session.summary = Some(ScanSummary {
+                    cancelled: false,
+                    progress,
+                });
+                session.scanned_at = meta.scanned_at;
+                session.loaded_from = Some(path);
+                self.session = Some(session);
+                self.message = None;
+            }
+            Err(e) => self.error(format!(
+                "{} {} : {e}",
+                text::GUI_OPEN_FAILED,
+                path.display()
+            )),
+        }
+    }
+
+    /// Compare l'analyse affichée à une analyse enregistrée (onglet « Évolution »).
+    fn compare_snapshot(&mut self) {
+        if self.busy() {
+            return;
+        }
+        if let Some(path) = ScanDiskApp::pick_snapshot() {
+            self.compare_with_file(&path);
+        }
+    }
+
+    fn compare_with_file(&mut self, path: &Path) {
+        let (old, meta) = match ScanDiskApp::read_snapshot(path) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                self.error(format!(
+                    "{} {} : {e}",
+                    text::GUI_OPEN_FAILED,
+                    path.display()
+                ));
+                return;
+            }
+        };
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let diff = compare(
+            &old,
+            &session.lock(),
+            self.display.basis,
+            CompareOptions::default(),
+        );
+        session.changes.set(Comparison {
+            diff,
+            old_date: meta.scanned_at,
+            old_root: old.root_path().to_path_buf(),
+        });
+        session.tab = Tab::Changes;
+    }
+
+    /// `--compare` : compare dès que l'analyse est terminée.
+    fn auto_start_compare(&mut self) {
+        if self.busy() || self.session.is_none() {
+            return;
+        }
+        if let Some(path) = self.auto_compare.take() {
+            self.compare_with_file(&path);
         }
     }
 
@@ -376,6 +668,36 @@ impl ScanDiskApp {
                     job.handle.cancel();
                 }
             }
+            if ui
+                .add_enabled(!busy, egui::Button::new(text::GUI_OPEN_SCAN))
+                .clicked()
+            {
+                self.open_snapshot();
+            }
+            let has_session = self.session.is_some();
+            ui.add_enabled_ui(has_session && !busy, |ui| {
+                ui.menu_button(text::GUI_MENU_EXPORT, |ui| {
+                    for (kind, label) in [
+                        (ExportKind::Html, text::GUI_EXPORT_HTML),
+                        (ExportKind::Csv, text::GUI_EXPORT_CSV),
+                        (ExportKind::Json, text::GUI_EXPORT_JSON),
+                    ] {
+                        if ui.button(label).clicked() {
+                            ui.close();
+                            self.export(kind);
+                        }
+                    }
+                    ui.separator();
+                    if ui.button(text::GUI_SAVE_SCAN).clicked() {
+                        ui.close();
+                        self.export(ExportKind::Snapshot);
+                    }
+                    if ui.button(text::GUI_COMPARE_SCAN).clicked() {
+                        ui.close();
+                        self.compare_snapshot();
+                    }
+                });
+            });
             ui.menu_button(text::GUI_MENU_OPTIONS, |ui| self.options_menu(ui));
             ui.with_layout(
                 egui::Layout::right_to_left(egui::Align::Center),
@@ -488,6 +810,19 @@ impl ScanDiskApp {
                     egui::Label::new(egui::RichText::new(p.current_path.to_string_lossy()).weak())
                         .truncate(),
                 );
+            } else if let Some(path) = &session.loaded_from {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {} · {name}",
+                        text::GUI_LOADED_FROM,
+                        format::date(Some(session.scanned_at))
+                    ))
+                    .weak(),
+                );
             } else if let Some(summary) = &session.summary {
                 // Les chiffres clés sont dans le bandeau de résumé : ici, la durée seule.
                 let head = if summary.cancelled {
@@ -556,6 +891,14 @@ impl ScanDiskApp {
 impl eframe::App for ScanDiskApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame_ui(ui);
+        let ctx = ui.ctx().clone();
+        self.sync_prefs(&ctx, false);
+    }
+
+    fn on_exit(&mut self) {
+        if self.prefs_dirty_since.is_some() && self.persist_prefs {
+            self.prefs.save();
+        }
     }
 }
 
@@ -571,12 +914,14 @@ impl ScanDiskApp {
         }
         self.poll();
         self.auto_start_duplicates(&ctx);
+        self.auto_start_compare();
         // Rafraîchit la progression d'un scan ou d'une recherche de doublons.
         let duplicates_running = self
             .session
             .as_ref()
             .is_some_and(|s| s.duplicates.is_running());
-        if self.busy() || self.volumes_rx.is_some() || duplicates_running {
+        let exporting = self.export_rx.is_some();
+        if self.busy() || self.volumes_rx.is_some() || duplicates_running || exporting {
             ctx.request_repaint_after(TICK);
         }
         self.update_title(&ctx);
@@ -614,6 +959,11 @@ impl ScanDiskApp {
                         Tab::Duplicates,
                         text::GUI_TAB_DUPLICATES,
                     );
+                    if session.changes.comparison.is_some() {
+                        ui.selectable_value(&mut session.tab, Tab::Changes, text::GUI_TAB_CHANGES);
+                    } else if session.tab == Tab::Changes {
+                        session.tab = Tab::Tree;
+                    }
                     if session.tab == Tab::Tree {
                         ui.add_space(16.0);
                         ui.toggle_value(&mut session.show_treemap, text::GUI_TREEMAP_TOGGLE);
@@ -677,6 +1027,11 @@ impl ScanDiskApp {
                             .ages
                             .show(ui, &tree, self.display, busy, &mut view_actions);
                     }
+                    Tab::Changes => {
+                        session
+                            .changes
+                            .show(ui, &tree, self.display, &mut view_actions);
+                    }
                     Tab::Duplicates => {
                         session
                             .duplicates
@@ -709,6 +1064,116 @@ impl ScanDiskApp {
         }
         self.trash_dialog(&ctx);
     }
+}
+
+/// Formats d'export proposés par le menu « Exporter ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportKind {
+    Html,
+    Csv,
+    Json,
+    Snapshot,
+}
+
+impl ExportKind {
+    /// Libellé du filtre de la boîte d'enregistrement et extension.
+    fn filter(self) -> (&'static str, &'static str) {
+        match self {
+            ExportKind::Html => (text::GUI_FILTER_HTML, "html"),
+            ExportKind::Csv => (text::GUI_FILTER_CSV, "csv"),
+            ExportKind::Json => (text::GUI_FILTER_JSON, "json"),
+            ExportKind::Snapshot => (text::GUI_FILTER_SCAN, snapshot::EXTENSION),
+        }
+    }
+
+    /// Début du nom de fichier proposé.
+    fn prefix(self) -> &'static str {
+        match self {
+            ExportKind::Html => "rapport-scandisk",
+            ExportKind::Csv | ExportKind::Json => "scandisk",
+            ExportKind::Snapshot => "analyse",
+        }
+    }
+}
+
+/// Nom proposé : « rapport-scandisk-Documents-2026-11-11.html ».
+fn default_file_name(tree: &Tree, prefix: &str, extension: &str, scanned_at: i64) -> String {
+    let root = tree.root_path();
+    let name: String = root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| root.to_string_lossy().into_owned())
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let name = name.trim_matches('-');
+    let date = chrono::DateTime::from_timestamp(scanned_at, 0)
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        })
+        .unwrap_or_default();
+    if name.is_empty() {
+        format!("{prefix}-{date}.{extension}")
+    } else {
+        format!("{prefix}-{name}-{date}.{extension}")
+    }
+}
+
+/// Erreurs d'accès de la dernière analyse complète.
+fn session_errors(session: &Session) -> u64 {
+    session.summary.as_ref().map_or(0, |s| s.progress.errors)
+}
+
+/// Écrit un export (appelé dans un thread, sur une copie de l'arbre).
+#[allow(clippy::too_many_arguments)]
+fn write_export(
+    kind: ExportKind,
+    tree: &Tree,
+    path: &Path,
+    scanned_at: i64,
+    errors: u64,
+    units: UnitSystem,
+    size_kind: SizeKind,
+    duplicates: Option<&DuplicateReport>,
+) -> std::io::Result<()> {
+    let mut out = BufWriter::new(File::create(path)?);
+    match kind {
+        ExportKind::Html => {
+            let input = ReportInput {
+                tree,
+                scanned_at,
+                errors,
+                units,
+                kind: size_kind,
+                volume: platform::space_of_path(tree.root_path()),
+                duplicates,
+            };
+            write_html(&input, &mut out)?;
+        }
+        ExportKind::Csv => {
+            export::write_csv(tree, None, &mut out).map_err(std::io::Error::other)?
+        }
+        ExportKind::Json => {
+            let meta = ExportMeta {
+                errors,
+                cancelled: false,
+                scanned_at,
+            };
+            export::write_json(tree, meta, None, &mut out).map_err(std::io::Error::other)?;
+        }
+        ExportKind::Snapshot => {
+            snapshot::save(tree, SnapshotMeta { scanned_at, errors }, &mut out)?
+        }
+    }
+    out.flush()
 }
 
 /// Hauteurs minimales de l'arborescence et de la carte quand les deux sont affichées.
@@ -887,7 +1352,13 @@ mod tests {
         fn new(dir: &Path) -> Harness {
             let mut h = Harness {
                 ctx: egui::Context::default(),
-                app: ScanDiskApp::new(Some(dir.to_path_buf()), Tab::Tree),
+                app: ScanDiskApp::with_prefs(
+                    Some(dir.to_path_buf()),
+                    Tab::Tree,
+                    &egui::Context::default(),
+                    Prefs::default(),
+                    false,
+                ),
                 time: 0.0,
             };
             h.wait_idle();
@@ -1179,7 +1650,7 @@ mod tests {
         }
         for _ in 0..500 {
             h.frame(vec![]);
-            if h.session().duplicates.report().is_some() {
+            if h.session().duplicates.current_report().is_some() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -1188,7 +1659,7 @@ mod tests {
         let report = h
             .session()
             .duplicates
-            .report()
+            .current_report()
             .expect("recherche terminée")
             .clone();
         assert_eq!(report.groups.len(), 1, "Gamma.txt et sa copie");
@@ -1230,6 +1701,64 @@ mod tests {
             purge_from_trash(&dir);
         }
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn save_compare_open_and_export() {
+        let dir = sample_dir("phase6");
+        let out = std::env::temp_dir().join(format!("scandisk-ui-exports-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(&out).expect("création");
+        let mut h = Harness::new(&dir);
+        let wait_export = |h: &mut Harness| {
+            for _ in 0..500 {
+                h.frame(vec![]);
+                if h.app.export_rx.is_none() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("export trop long");
+        };
+
+        // Enregistrement de l'analyse, puis modification du dossier et nouvelle analyse.
+        let saved = out.join("avant.scandisk");
+        h.app.export_to(ExportKind::Snapshot, saved.clone());
+        wait_export(&mut h);
+        assert!(
+            saved.exists(),
+            "{:?}",
+            h.app.message.as_ref().map(|m| m.text.clone())
+        );
+        fs::write(dir.join("Beta/inner/big.bin"), vec![1u8; 3 << 20]).expect("écriture");
+        h.app.start_scan(&dir);
+        h.wait_idle();
+
+        // Comparaison : « Beta » a grossi d'environ 3 Mio.
+        h.app.compare_with_file(&saved);
+        assert_eq!(h.session().tab, Tab::Changes);
+        h.frame(vec![]);
+        assert_eq!(h.session().changes.row_names, ["Beta"]);
+
+        // Exports : HTML, CSV, JSON écrits dans un autre thread.
+        for (kind, name) in [
+            (ExportKind::Html, "r.html"),
+            (ExportKind::Csv, "t.csv"),
+            (ExportKind::Json, "d.json"),
+        ] {
+            h.app.export_to(kind, out.join(name));
+            wait_export(&mut h);
+            let written = fs::read_to_string(out.join(name)).expect("export absent");
+            assert!(written.contains("big.bin"), "{name}");
+        }
+
+        // Réouverture de l'analyse enregistrée : ancienne taille de big.bin.
+        h.app.open_snapshot_file(saved);
+        h.frame(vec![]);
+        assert!(h.session().loaded_from.is_some());
+        assert_eq!(h.total(Some("big.bin")), 5000);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+        fs::remove_dir_all(&out).expect("nettoyage");
     }
 
     #[test]
@@ -1301,7 +1830,13 @@ mod tests {
         let dir = sample_dir("types-first");
         let mut h = Harness {
             ctx: egui::Context::default(),
-            app: ScanDiskApp::new(Some(dir.clone()), Tab::Types),
+            app: ScanDiskApp::with_prefs(
+                Some(dir.clone()),
+                Tab::Types,
+                &egui::Context::default(),
+                Prefs::default(),
+                false,
+            ),
             time: 0.0,
         };
         // Pas d'image supplémentaire après la fin du scan : seule celle qui constate la

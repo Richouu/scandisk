@@ -175,6 +175,25 @@ impl Category {
         }
     }
 
+    /// Couleur associée (RGB), partagée par l'interface et le rapport HTML : assez
+    /// saturée pour rester lisible en thème clair comme sombre.
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Category::Video => [0xf0, 0x6a, 0x2a],
+            Category::Image => [0xe0, 0x4f, 0x8a],
+            Category::Audio => [0xa8, 0x5c, 0xe0],
+            Category::Archive => [0xf2, 0xa9, 0x1c],
+            Category::Mail => [0x2f, 0x86, 0xe0],
+            Category::Document => [0x3d, 0xb0, 0x5c],
+            Category::DiskImage => [0x6e, 0x6a, 0xe8],
+            Category::Program => [0x26, 0xa6, 0x9a],
+            Category::Database => [0x8c, 0xb8, 0x2a],
+            Category::Backup => [0xc2, 0x7c, 0x4e],
+            Category::Temporary => [0x9a, 0xa3, 0xad],
+            Category::Other => [0x7d, 0x86, 0x91],
+        }
+    }
+
     /// Catégorie d'une extension (minuscules, sans point). `None` = sans extension.
     pub fn of_extension(extension: Option<&str>) -> Category {
         let Some(ext) = extension else {

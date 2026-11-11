@@ -290,3 +290,75 @@ pub const GUI_DUP_READ: &str = "fichiers lus au début";
 pub const GUI_DUP_READ_FULL: &str = "en entier";
 pub const GUI_DUP_SKIPPED: &str = "ignorés (illisibles ou modifiés depuis l'analyse)";
 pub const GUI_DUP_HINT: &str = "Clic sur un groupe : déplier · Double-clic sur un fichier : l'afficher dans l'arborescence · Clic droit : actions";
+
+// --- Analyses enregistrées et comparaison ------------------------------------------------
+
+pub const SNAP_ERR_IO: &str = "Lecture impossible";
+pub const SNAP_ERR_NOT_SCANDISK: &str = "Ce fichier n'est pas une analyse ScanDisk.";
+pub const SNAP_ERR_VERSION: &str = "Analyse enregistrée par une version incompatible de ScanDisk";
+pub const SNAP_ERR_CORRUPT: &str = "Fichier d'analyse endommagé";
+pub const SNAP_ERR_VARINT: &str = "nombre mal codé";
+pub const SNAP_ERR_COUNTER: &str = "compteur invalide";
+pub const SNAP_ERR_NAME: &str = "nom trop long";
+pub const SNAP_ERR_END: &str = "fin de fichier absente";
+
+// --- Rapport HTML ----------------------------------------------------------------------
+
+pub const REPORT_TITLE: &str = "Rapport d'occupation disque";
+pub const REPORT_SCANNED_ON: &str = "Analyse du";
+pub const REPORT_VOLUME: &str = "Occupation du disque";
+pub const REPORT_USED_OF: &str = "utilisés sur";
+pub const REPORT_FREE: &str = "libres";
+pub const REPORT_FOLDERS: &str = "Dossiers et fichiers les plus volumineux";
+pub const REPORT_TYPES: &str = "Répartition par type de fichiers";
+pub const REPORT_MAIN_EXTENSIONS: &str = "Principales extensions";
+pub const REPORT_AGES: &str = "Âge des fichiers (dernière modification)";
+pub const REPORT_LARGEST: &str = "Plus gros fichiers";
+pub const REPORT_DUPLICATES: &str = "Fichiers en double";
+pub const REPORT_DUP_RECOVERABLE: &str = "Récupérable (doublons)";
+pub const REPORT_DUP_COPIES: &str = "Exemplaires";
+pub const REPORT_ERRORS: &str = "Éléments inaccessibles";
+pub const REPORT_ERRORS_NOTE: &str =
+    "Ces dossiers n'ont pas pu être lus (droits insuffisants) : leur taille n'est pas comptée.";
+pub const REPORT_FOOTER: &str = "Rapport généré par ScanDisk";
+pub const REPORT_GENERATED_ON: &str = "le";
+pub const CLI_ARG_SAVE: &str =
+    "Enregistrer l'analyse dans ce fichier (.scandisk) pour la rouvrir ou la comparer plus tard";
+pub const CLI_ARG_COMPARE: &str =
+    "Comparer avec une analyse enregistrée (.scandisk) : ce qui a grossi ou diminué";
+pub const CLI_ARG_HTML: &str =
+    "Écrire un rapport HTML autonome dans ce fichier (doublons inclus avec --duplicates)";
+pub const CLI_COMPARE_TITLE: &str = "Évolution depuis l'analyse du";
+pub const CLI_COMPARE_FAILED: &str = "Impossible de lire l'analyse à comparer";
+pub const DIFF_ADDED: &str = "nouveau";
+pub const DIFF_REMOVED: &str = "supprimé";
+
+// --- Interface : exports, analyses enregistrées, évolution -------------------------------
+
+pub const GUI_MENU_EXPORT: &str = "💾 Exporter";
+pub const GUI_EXPORT_HTML: &str = "📄 Rapport HTML (à remettre au client)…";
+pub const GUI_EXPORT_CSV: &str = "📊 Tableau CSV (Excel)…";
+pub const GUI_EXPORT_JSON: &str = "🧾 Données JSON…";
+pub const GUI_SAVE_SCAN: &str = "💾 Enregistrer l'analyse…";
+pub const GUI_COMPARE_SCAN: &str = "📈 Comparer avec une analyse enregistrée…";
+pub const GUI_OPEN_SCAN: &str = "📂 Ouvrir une analyse…";
+pub const GUI_EXPORT_RUNNING: &str = "Export en cours…";
+pub const GUI_EXPORT_DONE: &str = "Fichier écrit :";
+pub const GUI_EXPORT_FAILED: &str = "Échec de l'écriture";
+pub const GUI_OPEN_FAILED: &str = "Impossible d'ouvrir l'analyse";
+pub const GUI_LOADED_FROM: &str = "Analyse enregistrée du";
+pub const GUI_FILTER_HTML: &str = "Rapport HTML";
+pub const GUI_FILTER_CSV: &str = "Tableau CSV";
+pub const GUI_FILTER_JSON: &str = "Données JSON";
+pub const GUI_FILTER_SCAN: &str = "Analyse ScanDisk";
+pub const GUI_TAB_CHANGES: &str = "📈 Évolution";
+pub const GUI_CHANGES_TITLE: &str = "Comparé à l'analyse du";
+pub const GUI_CHANGES_OTHER_ROOT: &str =
+    "Attention : l'analyse enregistrée portait sur un autre dossier";
+pub const GUI_CHANGES_NONE: &str = "Aucun changement d'au moins 1 Mio.";
+pub const GUI_CHANGES_HINT: &str =
+    "Seuls les écarts d'au moins 1 Mio sont listés · Double-clic : afficher dans l'arborescence";
+pub const GUI_COL_BEFORE: &str = "Avant";
+pub const GUI_COL_AFTER: &str = "Maintenant";
+pub const GUI_COL_DELTA: &str = "Écart";
+pub const GUI_CHANGES_CLOSE: &str = "✖ Fermer la comparaison";

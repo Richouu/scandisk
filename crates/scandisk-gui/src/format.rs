@@ -15,15 +15,7 @@ pub fn date(secs: Option<i64>) -> String {
 
 /// Entier avec séparateur de milliers français : « 1 234 567 ».
 pub fn count(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(' ');
-        }
-        out.push(c);
-    }
-    out
+    scandisk_core::units::format_count(n)
 }
 
 /// Durée « 3,2 s » ou « 2 min 05 s ».

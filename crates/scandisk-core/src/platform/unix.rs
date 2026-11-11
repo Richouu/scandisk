@@ -243,6 +243,11 @@ fn is_removable_device(source: &str) -> bool {
     std::fs::read_to_string(disk.join("removable")).is_ok_and(|v| v.trim() == "1")
 }
 
+/// Espace total et libre du système de fichiers qui contient `path`.
+pub fn space_of_path(path: &Path) -> Option<Space> {
+    space_of(path)
+}
+
 fn space_of(path: &Path) -> Option<Space> {
     let st = rustix::fs::statvfs(path).ok()?;
     let unit = st.f_frsize;

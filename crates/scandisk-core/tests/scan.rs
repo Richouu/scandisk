@@ -582,3 +582,171 @@ fn duplicate_funnel() {
     assert!(report.cancelled);
     assert!(report.groups.is_empty());
 }
+
+#[test]
+fn snapshot_round_trip() {
+    use scandisk_core::snapshot::{SnapshotMeta, load, save};
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("a/b/c.bin"), 3000);
+    write_file(&tmp.path().join("a/d.txt"), 10);
+    write_file(&tmp.path().join("e.zip"), 70_000);
+    write_file(&tmp.path().join("retire/f.bin"), 500);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let _ = File::create(tmp.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9")));
+    }
+    let mut tree = run_default(tmp.path()).tree;
+    let removed = find(&tree, "retire");
+    assert!(tree.detach(removed));
+
+    let meta = SnapshotMeta {
+        scanned_at: 1_700_000_000,
+        errors: 3,
+    };
+    let mut buf = Vec::new();
+    save(&tree, meta, &mut buf).unwrap();
+    let (loaded, loaded_meta) = load(buf.as_slice()).unwrap();
+    assert_eq!(loaded_meta, meta);
+    assert_eq!(loaded.root_path(), tree.root_path());
+
+    // Mêmes nœuds (dans le même ordre de parcours), mêmes chemins et mêmes données.
+    let original: Vec<NodeId> = tree.descendants(NodeId::ROOT).collect();
+    let reloaded: Vec<NodeId> = loaded.descendants(NodeId::ROOT).collect();
+    assert_eq!(original.len(), reloaded.len());
+    for (&a, &b) in original.iter().zip(&reloaded) {
+        let (na, nb) = (tree.get(a), loaded.get(b));
+        assert_eq!(tree.path(a), loaded.path(b));
+        assert_eq!(
+            (
+                na.logical,
+                na.allocated,
+                na.files,
+                na.dirs,
+                na.modified,
+                na.flags
+            ),
+            (
+                nb.logical,
+                nb.allocated,
+                nb.files,
+                nb.dirs,
+                nb.modified,
+                nb.flags
+            )
+        );
+    }
+    assert!(
+        loaded
+            .descendants(NodeId::ROOT)
+            .all(|id| loaded.get(id).name() != "retire")
+    );
+    assert_eq!(
+        loaded.len(),
+        original.len(),
+        "les nœuds détachés ne sont pas enregistrés"
+    );
+}
+
+#[test]
+fn compare_two_scans() {
+    use scandisk_core::SizeKind;
+    use scandisk_core::compare::{ChangeKind, CompareOptions, compare};
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("docs/grossit.bin"), 10_000);
+    write_file(&tmp.path().join("docs/stable.bin"), 5_000);
+    write_file(&tmp.path().join("vieux/supprime.bin"), 20_000);
+    let before = run_default(tmp.path()).tree;
+
+    write_file(&tmp.path().join("docs/grossit.bin"), 60_000);
+    fs::remove_dir_all(tmp.path().join("vieux")).unwrap();
+    write_file(&tmp.path().join("nouveau/ajoute.bin"), 7_000);
+    let after = run_default(tmp.path()).tree;
+
+    let options = CompareOptions {
+        min_delta: 1,
+        max_children: 100,
+    };
+    let diff = compare(&before, &after, SizeKind::Logical, options);
+    assert_eq!(diff.delta(), 60_000 - 10_000 - 20_000 + 7_000);
+    let child = |name: &str| {
+        diff.children
+            .iter()
+            .find(|c| &*c.name == name)
+            .unwrap()
+            .clone()
+    };
+    let docs = child("docs");
+    assert_eq!((docs.kind, docs.delta()), (ChangeKind::Changed, 50_000));
+    assert_eq!(docs.children.len(), 1, "stable.bin n'a pas changé");
+    assert_eq!(&*docs.children[0].name, "grossit.bin");
+    assert_eq!(
+        (child("vieux").kind, child("vieux").delta()),
+        (ChangeKind::Removed, -20_000)
+    );
+    let nouveau = child("nouveau");
+    assert_eq!((nouveau.kind, nouveau.delta()), (ChangeKind::Added, 7_000));
+    assert_eq!(nouveau.children[0].kind, ChangeKind::Added);
+    // Tri : les plus forts écarts d'abord.
+    assert_eq!(&*diff.children[0].name, "docs");
+
+    // Seuil : sous 8 000 octets d'écart, « nouveau » disparaît.
+    let coarse = compare(
+        &before,
+        &after,
+        SizeKind::Logical,
+        CompareOptions {
+            min_delta: 8_000,
+            max_children: 100,
+        },
+    );
+    assert!(coarse.children.iter().all(|c| &*c.name != "nouveau"));
+}
+
+#[test]
+fn html_report_is_self_contained_and_escaped() {
+    use scandisk_core::SizeKind;
+    use scandisk_core::duplicates::{
+        DuplicateOptions, DuplicateProgress, collect_candidates, find_duplicates,
+    };
+    use scandisk_core::report::{ReportInput, write_html};
+    use scandisk_core::units::UnitSystem;
+    let tmp = TempDir::new();
+    // Windows interdit < > " dans les noms : on y vérifie l'échappement de & et '.
+    #[cfg(unix)]
+    let (tricky, escaped) = (
+        "docs/<script>alert(1)</script>.txt",
+        "&lt;script&gt;alert(1)&lt;/script&gt;.txt",
+    );
+    #[cfg(windows)]
+    let (tricky, escaped) = ("docs/Tom & Jerry's.txt", "Tom &amp; Jerry&#39;s.txt");
+    write_file(&tmp.path().join(tricky), 2000);
+    write_file(&tmp.path().join("copie1.bin"), 4000);
+    fs::copy(tmp.path().join("copie1.bin"), tmp.path().join("copie2.bin")).unwrap();
+    let out = run_default(tmp.path());
+    let dups = find_duplicates(
+        collect_candidates(&out.tree, NodeId::ROOT, DuplicateOptions::default()),
+        &CancelToken::new(),
+        &DuplicateProgress::default(),
+    );
+    let input = ReportInput {
+        tree: &out.tree,
+        scanned_at: 1_700_000_000,
+        errors: 0,
+        units: UnitSystem::Binary,
+        kind: SizeKind::Logical,
+        volume: scandisk_core::platform::space_of_path(tmp.path()),
+        duplicates: Some(&dups),
+    };
+    let mut html = Vec::new();
+    write_html(&input, &mut html).unwrap();
+    let html = String::from_utf8(html).unwrap();
+    assert!(html.starts_with("<!doctype html>"));
+    assert!(html.trim_end().ends_with("</html>"));
+    assert!(html.contains("Rapport d'occupation disque"));
+    assert!(html.contains(escaped), "nom de fichier non échappé");
+    assert!(!html.contains("<script>"));
+    assert!(html.contains("copie2.bin"), "section doublons");
+    // Autonome : aucune ressource externe.
+    assert!(!html.contains("http://") && !html.contains("https://") && !html.contains("<link"));
+}

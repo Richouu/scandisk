@@ -81,22 +81,11 @@ pub fn set_zoom(ctx: &egui::Context, factor: f32) {
     ctx.set_zoom_factor((clamped * 100.0).round() / 100.0);
 }
 
-/// Couleur d'une catégorie de fichiers (assez saturée pour les deux thèmes).
+/// Couleur d'une catégorie de fichiers (définie dans le moteur, partagée avec le
+/// rapport HTML).
 pub fn category_color(category: Category) -> Color32 {
-    match category {
-        Category::Video => Color32::from_rgb(0xf0, 0x6a, 0x2a),
-        Category::Image => Color32::from_rgb(0xe0, 0x4f, 0x8a),
-        Category::Audio => Color32::from_rgb(0xa8, 0x5c, 0xe0),
-        Category::Archive => Color32::from_rgb(0xf2, 0xa9, 0x1c),
-        Category::Mail => Color32::from_rgb(0x2f, 0x86, 0xe0),
-        Category::Document => Color32::from_rgb(0x3d, 0xb0, 0x5c),
-        Category::DiskImage => Color32::from_rgb(0x6e, 0x6a, 0xe8),
-        Category::Program => Color32::from_rgb(0x26, 0xa6, 0x9a),
-        Category::Database => Color32::from_rgb(0x8c, 0xb8, 0x2a),
-        Category::Backup => Color32::from_rgb(0xc2, 0x7c, 0x4e),
-        Category::Temporary => Color32::from_rgb(0x9a, 0xa3, 0xad),
-        Category::Other => Color32::from_rgb(0x7d, 0x86, 0x91),
-    }
+    let [r, g, b] = category.rgb();
+    Color32::from_rgb(r, g, b)
 }
 
 /// Couleur d'une tranche d'âge : du turquoise (récent) au rouge (très ancien).

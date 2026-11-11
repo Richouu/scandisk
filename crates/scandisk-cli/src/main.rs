@@ -10,15 +10,18 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use scandisk_core::analysis::{error_nodes, sorted_children};
 use scandisk_core::categories::type_stats;
+use scandisk_core::compare::{ChangeKind, CompareOptions, DiffNode, compare};
 use scandisk_core::duplicates::{
-    DuplicateOptions, DuplicateProgress, collect_candidates, find_duplicates,
+    DuplicateOptions, DuplicateProgress, DuplicateReport, collect_candidates, find_duplicates,
 };
 use scandisk_core::export::{self, ExportMeta, flag_labels};
 use scandisk_core::filter::{DateFilter, FileFilter, NamePattern, age_stats, now_secs, search};
-use scandisk_core::units::{format_percent, parse_size};
+use scandisk_core::report::{ReportInput, write_html};
+use scandisk_core::snapshot::{self, SnapshotMeta};
+use scandisk_core::units::{format_delta, format_percent, parse_size};
 use scandisk_core::{
     CancelToken, NodeId, ProgressSnapshot, ScanEvent, ScanOptions, SizeKind, Tree, UnitSystem,
-    format_size, spawn_scan, text,
+    format_size, platform, spawn_scan, text,
 };
 
 /// Intervalle de rafraîchissement de la ligne de progression.
@@ -39,6 +42,12 @@ struct Args {
     json: Option<PathBuf>,
     #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_CSV)]
     csv: Option<PathBuf>,
+    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_HTML)]
+    html: Option<PathBuf>,
+    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_SAVE)]
+    save: Option<PathBuf>,
+    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_COMPARE)]
+    compare: Option<PathBuf>,
     #[arg(long, short = 'x', help = text::CLI_ARG_ONE_FS, conflicts_with = "cross_mounts")]
     one_file_system: bool,
     #[arg(long, help = text::CLI_ARG_CROSS)]
@@ -127,14 +136,39 @@ fn main() -> Result<()> {
         .unwrap_or_default();
 
     let stdout_export = is_stdout(args.json.as_deref()) || is_stdout(args.csv.as_deref());
-    if !stdout_export {
-        print_report(&tree, &progress, cancelled, &args, &view)?;
-    }
+    let duplicates = if stdout_export {
+        None
+    } else {
+        print_report(&tree, &progress, cancelled, &args, &view)?
+    };
+    let scanned_at = chrono::Utc::now().timestamp();
     let meta = ExportMeta {
         errors: progress.errors,
         cancelled,
-        scanned_at: chrono::Utc::now().timestamp(),
+        scanned_at,
     };
+    if let Some(old) = &args.compare {
+        print_comparison(&tree, old, &view)?;
+    }
+    if let Some(path) = &args.save {
+        let snap = SnapshotMeta {
+            scanned_at,
+            errors: progress.errors,
+        };
+        export_to(path, |w| snapshot::save(&tree, snap, w).map_err(Into::into))?;
+    }
+    if let Some(path) = &args.html {
+        let input = ReportInput {
+            tree: &tree,
+            scanned_at,
+            errors: progress.errors,
+            units: view.units,
+            kind: view.sort,
+            volume: platform::space_of_path(tree.root_path()),
+            duplicates: duplicates.as_ref(),
+        };
+        export_to(path, |w| write_html(&input, w).map_err(Into::into))?;
+    }
     if let Some(path) = &args.json {
         export_to(path, |w| {
             export::write_json(&tree, meta, args.depth, w).map_err(Into::into)
@@ -193,13 +227,15 @@ fn print_progress(p: &ProgressSnapshot, view: &View) {
 }
 
 /// Résumé, arborescence, plus gros fichiers et erreurs sur la sortie standard.
+/// Affiche le rapport texte ; renvoie le résultat de la recherche de doublons si elle
+/// a été demandée (pour le rapport HTML).
 fn print_report(
     tree: &Tree,
     progress: &ProgressSnapshot,
     cancelled: bool,
     args: &Args,
     view: &View,
-) -> Result<()> {
+) -> Result<Option<DuplicateReport>> {
     let mut out = BufWriter::new(io::stdout().lock());
     let root = tree.root();
     let secs = progress.elapsed.as_secs_f64();
@@ -260,14 +296,81 @@ fn print_report(
     if args.top > 0 {
         print_top(&mut out, tree, args.top, &file_filter(args), view)?;
     }
+    let mut duplicates = None;
     if args.duplicates {
         out.flush()?;
-        print_duplicates(&mut out, tree, args, view)?;
+        duplicates = Some(print_duplicates(&mut out, tree, args, view)?);
     }
     if args.show_errors && progress.errors > 0 {
         writeln!(out, "\n{}", text::CLI_ERRORS_TITLE)?;
         for id in error_nodes(tree) {
             writeln!(out, "  {}", tree.path(id).display())?;
+        }
+    }
+    out.flush()?;
+    Ok(duplicates)
+}
+
+/// Profondeur et largeur de l'évolution affichée par `--compare`.
+const COMPARE_DEPTH: usize = 3;
+const COMPARE_CHILDREN: usize = 10;
+
+/// Compare l'analyse courante avec une analyse enregistrée et affiche les écarts.
+fn print_comparison(tree: &Tree, old_path: &Path, view: &View) -> Result<()> {
+    let file = File::open(old_path)
+        .with_context(|| format!("{} {}", text::CLI_COMPARE_FAILED, old_path.display()))?;
+    let (old, meta) = snapshot::load(io::BufReader::new(file))
+        .with_context(|| format!("{} {}", text::CLI_COMPARE_FAILED, old_path.display()))?;
+    let diff = compare(&old, tree, view.sort, CompareOptions::default());
+    let mut out = BufWriter::new(io::stdout().lock());
+    let date = chrono::DateTime::from_timestamp(meta.scanned_at, 0)
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%d/%m/%Y %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default();
+    writeln!(
+        out,
+        "\n{} {date} : {} ({} → {})",
+        text::CLI_COMPARE_TITLE,
+        format_delta(diff.delta(), view.units),
+        view.size(diff.old),
+        view.size(diff.new)
+    )?;
+    let mut stack: Vec<(&DiffNode, usize)> = diff
+        .children
+        .iter()
+        .take(COMPARE_CHILDREN)
+        .rev()
+        .map(|c| (c, 1))
+        .collect();
+    while let Some((node, depth)) = stack.pop() {
+        let status = match node.kind {
+            ChangeKind::Added => format!("  [{}]", text::DIFF_ADDED),
+            ChangeKind::Removed => format!("  [{}]", text::DIFF_REMOVED),
+            ChangeKind::Changed => String::new(),
+        };
+        let mut name = node.name.to_string_lossy().into_owned();
+        if node.is_dir {
+            name.push(std::path::MAIN_SEPARATOR);
+        }
+        writeln!(
+            out,
+            "{:>12} {:>11} → {:>11}  {}{name}{status}",
+            format_delta(node.delta(), view.units),
+            view.size(node.old),
+            view.size(node.new),
+            "  ".repeat(depth - 1)
+        )?;
+        if depth < COMPARE_DEPTH {
+            stack.extend(
+                node.children
+                    .iter()
+                    .take(COMPARE_CHILDREN)
+                    .rev()
+                    .map(|c| (c, depth + 1)),
+            );
         }
     }
     out.flush()?;
@@ -376,7 +479,12 @@ fn print_types(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()>
 const DUP_DEFAULT_MIN: u64 = 1 << 20;
 
 /// Recherche et affiche les doublons (progression sur la sortie d'erreur si terminal).
-fn print_duplicates(out: &mut impl Write, tree: &Tree, args: &Args, view: &View) -> io::Result<()> {
+fn print_duplicates(
+    out: &mut impl Write,
+    tree: &Tree,
+    args: &Args,
+    view: &View,
+) -> io::Result<DuplicateReport> {
     let options = DuplicateOptions {
         min_size: args.min_size.unwrap_or(DUP_DEFAULT_MIN),
     };
@@ -442,7 +550,7 @@ fn print_duplicates(out: &mut impl Write, tree: &Tree, args: &Args, view: &View)
             text::CLI_DUP_MORE
         )?;
     }
-    Ok(())
+    Ok(report)
 }
 
 /// Lecture d'une taille en argument (« 100M », « 2 Go »…).

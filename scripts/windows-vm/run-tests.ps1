@@ -225,6 +225,14 @@ $start = $out.IndexOf('Fichiers en double')
 $dups = if ($start -ge 0) { $out.Substring($start) } else { '' }
 $groups = if ($dups -match 'Fichiers en double : (\d+) groupes') { [int]$Matches[1] } else { -1 }
 Check 'Doublons : copie trouvée, faux doublon écarté' (($groups -eq 1) -and ($dups -match 'copie.bin') -and ($dups -notmatch 'faux.bin')) "$groups groupe(s)"
+# Enregistrement, comparaison et rapport HTML sur C:\Windows (rapport copié dans les résultats).
+$snap = "$Work\tmp\windows.scandisk"
+$html = Join-Path $Results 'rapport.html'
+& $Cli 'C:\Windows' --depth 0 --top 0 -q --save $snap --html $html 2>&1 | Out-Null
+$cmp = & $Cli 'C:\Windows' --depth 0 --top 0 -q --compare $snap | Out-String
+$snapOk = (Test-Path $snap) -and ((Get-Item $snap).Length -gt 100000)
+$htmlOk = (Test-Path $html) -and ((Get-Content -Raw -Encoding UTF8 $html) -match "Rapport d'occupation disque")
+Check 'Analyse enregistrée, comparée et rapport HTML' ($snapOk -and $htmlOk -and ($cmp -match 'Évolution depuis')) "analyse $((Get-Item $snap).Length) o, rapport $((Get-Item $html).Length) o"
 Log ''
 
 # --- 3. Interface graphique ---------------------------------------------------------

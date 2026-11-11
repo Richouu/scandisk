@@ -1,7 +1,8 @@
 //! ScanDisk : analyse graphique de l'occupation disque (Linux et Windows).
 //!
-//! Usage : `scandisk [--types|--ages|--search|--duplicates] [dossier]` — sans dossier, affiche la liste
-//! des lecteurs ; les options ouvrent directement l'onglet correspondant.
+//! Usage : `scandisk [--types|--ages|--search|--duplicates] [--compare ANCIENNE.scandisk]
+//! [dossier | analyse.scandisk]` — sans argument, affiche la liste des lecteurs ; un
+//! fichier `.scandisk` est rouvert ; les options ouvrent directement l'onglet voulu.
 
 // Sous Windows, pas de console qui s'ouvre avec la fenêtre.
 #![windows_subsystem = "windows"]
@@ -9,11 +10,13 @@
 mod actions;
 mod age_view;
 mod app;
+mod changes_view;
 mod duplicates_view;
 mod file_list;
 mod format;
 mod home;
 mod icon;
+mod prefs;
 mod search_view;
 mod style;
 mod treemap_view;
@@ -28,8 +31,11 @@ const ICON_SIZE: u32 = 64;
 fn main() -> eframe::Result {
     let mut start_tab = app::Tab::Tree;
     let mut initial = None;
-    for arg in std::env::args_os().skip(1) {
+    let mut compare_with = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
         match arg.to_str() {
+            Some("--compare") => compare_with = args.next().map(std::path::PathBuf::from),
             Some("--types") => start_tab = app::Tab::Types,
             Some("--ages") => start_tab = app::Tab::Ages,
             Some("--search") => start_tab = app::Tab::Search,
@@ -56,7 +62,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             style::apply(&cc.egui_ctx);
-            Ok(Box::new(app::ScanDiskApp::new(initial, start_tab)))
+            let mut app = app::ScanDiskApp::new(initial, start_tab, &cc.egui_ctx);
+            app.auto_compare = compare_with;
+            Ok(Box::new(app))
         }),
     )
 }

@@ -256,6 +256,48 @@ Sur `/home/raphael` (1,27 million de fichiers), avec une taille minimale de 1 Mi
 - `scandisk-cli --duplicates` (taille minimale avec `--min-size`, 1 Mio par défaut ; `--top` règle le nombre de groupes affichés).
 - **Pas de sélection automatique de l'exemplaire à garder** : c'est un choix à faire au cas par cas (quel dossier est le « bon » ?). La suppression reste une mise à la corbeille, fichier par fichier, avec confirmation.
 
+## 2026-11-11 — Phase 6 : export, analyses enregistrées, préférences
+
+### Format d'enregistrement maison plutôt que `bincode` (écart au cahier des charges, à valider)
+- Le cahier des charges prévoit `bincode` « à valider avec moi ». J'ai écrit un **format binaire maison** (`snapshot.rs`, environ 150 lignes, sans dépendance) :
+  - en-tête `SCANDISK` + version (u16) + système d'origine ;
+  - entiers LEB128, dates en zigzag ;
+  - nœuds **en largeur**, chaque dossier suivi du bloc de ses enfants.
+- **Raisons** :
+  - `bincode` 1 et 2 ne sont pas compatibles entre eux, et une mise à jour de la crate pourrait rendre illisibles les analyses déjà enregistrées ;
+  - le parcours en largeur reproduit exactement les lots d'enfants de l'arène, si bien que le chargement reconstruit l'arbre directement, totaux compris ;
+  - on garde la main sur la compatibilité ascendante (champ de version).
+- **Robustesse** : un fichier étranger, d'une autre version, tronqué ou corrompu (nombre mal codé, compteur ou nom aberrant) est refusé avec un message clair, sans planter ni allouer une mémoire démesurée.
+- Les noms sont enregistrés octet pour octet (`OsStr::as_encoded_bytes`). Sur le même système, ils se relisent à l'identique, noms non UTF-8 compris ; d'un système à l'autre, ils passent par l'UTF-8.
+- Les nœuds détachés (corbeille, réanalyse) ne sont pas enregistrés.
+- **Mesuré** sur `/home/raphael` : 1,28 million d'entrées → 51 Mio (environ 40 octets par entrée, nom compris), analyse plus enregistrement en 2,5 s.
+- Si tu préfères `bincode`, seul ce module est à changer.
+
+### Comparaison (`compare.rs`)
+- Les deux arbres sont parcourus ensemble, les enfants étant appariés par nom. Chaque élément est classé ajouté, supprimé ou modifié. Seuls les écarts d'au moins 1 Mio sont gardés, avec au plus 300 enfants par dossier, les plus forts écarts d'abord : le résultat reste petit même entre deux analyses de millions de fichiers.
+- Essai réel : un fichier de 50 Mio ajouté dans `~/.cache` entre deux analyses est isolé exactement (« +50,0 Mio [nouveau] »).
+- Interface : onglet **« 📈 Évolution »** en arbre dépliable (avant, maintenant, écart en rouge s'il grossit, en vert s'il diminue). Un avertissement s'affiche si l'analyse enregistrée porte sur un autre dossier ; un double-clic mène à l'élément dans l'arborescence.
+
+### Rapport HTML autonome (`report.rs`)
+- Un seul fichier, styles intégrés, **sans JavaScript ni ressource externe** (vérifié par un test), imprimable.
+- Contenu : résumé, occupation du disque (barre orange au-delà de 75 %, rouge au-delà de 90 %), dossiers principaux avec leurs 5 premiers sous-dossiers, types, âges, 30 plus gros fichiers, doublons (si la recherche a été faite) et éléments inaccessibles.
+- Tout nom de fichier est échappé (test avec un fichier nommé `<script>…</script>.txt`).
+- Les couleurs des catégories sont définies dans le moteur (`Category::rgb`) et partagées avec l'interface.
+
+### Exports depuis l'interface
+- Menu « 💾 Exporter » : rapport HTML, CSV, JSON, enregistrer l'analyse, comparer avec une analyse enregistrée. Bouton « 📂 Ouvrir une analyse… ».
+- Nom proposé : « rapport-scandisk-Documents-2026-11-11.html ».
+- **Exports en arrière-plan** : l'arbre est copié sous le verrou (rapide), puis écrit par un autre thread. Mesuré : JSON complet de `/home/raphael` = 583 Mio en environ 1 s, CSV = 242 Mio en environ 1 s. Sur une clé USB lente, une écriture directe aurait figé l'interface.
+- Lancement : `scandisk analyse.scandisk` rouvre une analyse, et `scandisk --compare ancienne.scandisk <dossier>` compare dès la fin de l'analyse.
+- CLI : `--save`, `--compare` et `--html` (doublons inclus avec `--duplicates`).
+
+### Préférences (`prefs.rs`)
+- JSON lisible dans le dossier de configuration standard : `$XDG_CONFIG_HOME/scandisk` (par défaut `~/.config/scandisk`) sous Linux, `%APPDATA%\ScanDisk` sous Windows. Pas de crate `dirs` (absente de la liste) : on lit les variables d'environnement standard.
+- Mémorisés : thème, zoom, unités, taille de référence, suivi des liens, traversée des montages, affichage et hauteur de la carte, taille minimale des doublons.
+- Enregistrement une seconde après le dernier changement (Ctrl + molette en produit des dizaines), puis à la fermeture. Écriture atomique (fichier temporaire puis renommage).
+- **Robustesse** : un fichier absent, illisible ou incomplet ramène les valeurs par défaut, et des valeurs aberrantes (zoom 99) sont ramenées dans leurs bornes (testé).
+- Les tests de l'interface n'écrivent jamais dans le vrai fichier de préférences.
+
 ## Benchmarks
 
 Machine : processeur x86-64 à 8 cœurs (16 threads), NVMe, btrfs avec compression.

@@ -20,5 +20,7 @@ chrono.workspace = true
 crossbeam-channel.workspace = true
 eframe = "0.37"
 opener = "0.9"
+serde.workspace = true
+serde_json.workspace = true
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 trash = "5"

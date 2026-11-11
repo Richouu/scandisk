@@ -5,6 +5,7 @@
 
 pub mod analysis;
 pub mod categories;
+pub mod compare;
 pub mod duplicates;
 pub mod export;
 pub mod filter;
@@ -12,7 +13,9 @@ pub mod handle;
 pub mod model;
 pub mod platform;
 pub mod progress;
+pub mod report;
 pub mod scan;
+pub mod snapshot;
 pub mod text;
 pub mod treemap;
 pub mod units;

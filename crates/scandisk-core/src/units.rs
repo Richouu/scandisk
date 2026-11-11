@@ -50,6 +50,30 @@ pub fn format_size(bytes: u64, system: UnitSystem) -> String {
     format!("{value:.1} {}", units[unit]).replacen('.', ",", 1)
 }
 
+/// Entier avec séparateur de milliers français : « 1 234 567 ».
+pub fn format_count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Formate un écart de taille avec son signe : « +1,5 Gio », « −300,0 Mio », « 0 o ».
+pub fn format_delta(delta: i128, system: UnitSystem) -> String {
+    let magnitude = u64::try_from(delta.unsigned_abs()).unwrap_or(u64::MAX);
+    let sign = match delta.signum() {
+        1 => "+",
+        -1 => "−",
+        _ => "",
+    };
+    format!("{sign}{}", format_size(magnitude, system))
+}
+
 /// Formate un pourcentage avec une décimale : « 42,5 % ».
 pub fn format_percent(part: u64, whole: u64) -> String {
     let pct = if whole == 0 {
@@ -126,6 +150,13 @@ mod tests {
         assert_eq!(parse_size(""), None);
         assert_eq!(parse_size("douze"), None);
         assert_eq!(parse_size("12 Xo"), None);
+    }
+
+    #[test]
+    fn deltas() {
+        assert_eq!(format_delta(1536, UnitSystem::Binary), "+1,5 Kio");
+        assert_eq!(format_delta(-2048, UnitSystem::Binary), "−2,0 Kio");
+        assert_eq!(format_delta(0, UnitSystem::Binary), "0 o");
     }
 
     #[test]

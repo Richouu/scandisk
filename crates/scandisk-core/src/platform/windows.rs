@@ -309,6 +309,11 @@ fn volume_info(root: &[u16]) -> (String, String) {
     (text(&label), text(&fs))
 }
 
+/// Espace total et libre du volume qui contient `path`.
+pub fn space_of_path(path: &Path) -> Option<Space> {
+    space_of(&to_wide(path))
+}
+
 fn space_of(root: &[u16]) -> Option<Space> {
     let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
     // SAFETY: `root` est terminé par NUL ; les trois sorties sont des variables locales.
