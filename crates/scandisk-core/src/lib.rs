@@ -12,6 +12,7 @@ pub mod platform;
 pub mod progress;
 pub mod scan;
 pub mod text;
+pub mod treemap;
 pub mod units;
 
 pub use analysis::SizeKind;

@@ -1,0 +1,545 @@
+//! Carte des tailles (treemap) : chaque fichier est un rectangle d'aire proportionnelle
+//! à sa taille, coloré selon son type ; les dossiers sont des cadres titrés qui
+//! contiennent leurs enfants.
+//!
+//! La disposition est mise en cache tant que la zone, la racine affichée et l'arbre ne
+//! changent pas ; les rectangles de moins de 2 px ne sont ni calculés ni dessinés.
+//! Pendant un scan, la carte attend la fin de l'analyse (voir `show`).
+
+use std::collections::VecDeque;
+
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use scandisk_core::analysis::SizeKind;
+use scandisk_core::categories::{Category, extension_of};
+use scandisk_core::treemap::{TileRect, squarify};
+use scandisk_core::units::format_percent;
+use scandisk_core::{NodeId, Tree, format_size, text};
+
+use crate::style;
+use crate::view::{DisplayOptions, ViewAction, context_menu};
+
+/// Côté minimal d'un rectangle dessiné, en points.
+const MIN_TILE: f32 = 2.0;
+/// Nombre maximal de rectangles : borne le coût d'un affichage, même sur des millions
+/// de fichiers.
+const MAX_TILES: usize = 60_000;
+/// Hauteur du bandeau de titre d'un dossier, dimensions à partir desquelles on
+/// l'affiche, et profondeur maximale titrée (au-delà, les titres mangeraient la place
+/// des fichiers sans aider à lire).
+const HEADER: f32 = 16.0;
+const HEADER_MIN: Vec2 = Vec2::new(80.0, 48.0);
+const HEADER_MAX_DEPTH: u16 = 2;
+/// Marge intérieure d'un dossier (réduite dans les niveaux profonds).
+const PAD: f32 = 2.0;
+const DEEP_PAD: f32 = 1.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TileKind {
+    Dir,
+    File(Category),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Tile {
+    id: NodeId,
+    rect: Rect,
+    depth: u16,
+    kind: TileKind,
+    /// Bandeau de titre affiché (dossiers assez grands).
+    header: bool,
+}
+
+/// Demande issue de la carte, traitée par l'application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreemapEvent {
+    /// Sélectionner l'élément (et le montrer dans l'arborescence).
+    Select(NodeId),
+    /// Afficher ce dossier en plein dans la carte.
+    Zoom(NodeId),
+}
+
+/// Clé de validité du cache de disposition.
+type LayoutKey = (NodeId, [i32; 4], SizeKind);
+
+/// État de la carte.
+pub struct TreemapView {
+    /// Dossier affiché en plein dans la carte.
+    pub root: NodeId,
+    tiles: Vec<Tile>,
+    key: Option<LayoutKey>,
+    /// Élément visé par le dernier clic droit (cible du menu contextuel).
+    menu_target: Option<NodeId>,
+    /// Rectangles du fil d'Ariane au dernier affichage (tests).
+    pub(crate) crumb_rects: Vec<(NodeId, Rect)>,
+}
+
+impl Default for TreemapView {
+    fn default() -> TreemapView {
+        TreemapView {
+            root: NodeId::ROOT,
+            tiles: Vec::new(),
+            key: None,
+            menu_target: None,
+            crumb_rects: Vec::new(),
+        }
+    }
+}
+
+impl TreemapView {
+    /// L'arbre a changé : la disposition sera recalculée.
+    pub fn invalidate(&mut self) {
+        self.key = None;
+    }
+
+    pub fn set_root(&mut self, root: NodeId) {
+        self.root = root;
+        self.invalidate();
+    }
+
+    /// Rectangle d'un élément dans la dernière disposition (tests, surlignage).
+    pub(crate) fn tile_rect(&self, id: NodeId) -> Option<Rect> {
+        self.tiles.iter().find(|t| t.id == id).map(|t| t.rect)
+    }
+
+    /// Nombre de rectangles de la dernière disposition.
+    #[cfg(test)]
+    pub(crate) fn tile_count(&self) -> usize {
+        self.tiles.len()
+    }
+
+    /// La racine affichée a pu être retirée de l'arbre (corbeille) : revient au début.
+    fn check_root(&mut self, tree: &Tree) {
+        let mut current = self.root;
+        while let Some(parent) = tree.get(current).parent() {
+            current = parent;
+        }
+        if current != NodeId::ROOT || !tree.get(self.root).is_dir() {
+            self.set_root(NodeId::ROOT);
+        }
+    }
+
+    /// Dessine le fil d'Ariane et la carte. `selected` : élément sélectionné dans
+    /// l'arborescence (encadré dans la carte) ; `live` : scan en cours.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        tree: &Tree,
+        opts: DisplayOptions,
+        selected: Option<NodeId>,
+        live: bool,
+        busy: bool,
+        actions: &mut Vec<ViewAction>,
+        events: &mut Vec<TreemapEvent>,
+    ) {
+        self.check_root(tree);
+        self.breadcrumb(ui, tree, events);
+        ui.add_space(4.0);
+
+        let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
+        if live {
+            // Pendant un scan, la carte n'est ni calculée ni dessinée : construire des
+            // milliers de rectangles en tenant le verrou de l'arbre ralentissait nettement
+            // le scan (mesuré dans la VM Windows). Elle apparaît à la fin de l'analyse.
+            let painter = ui.painter_at(area);
+            painter.rect_filled(area, 4.0, ui.visuals().extreme_bg_color);
+            painter.text(
+                area.center(),
+                Align2::CENTER_CENTER,
+                text::GUI_TREEMAP_WAIT,
+                FontId::proportional(14.0),
+                ui.visuals().weak_text_color(),
+            );
+            self.invalidate();
+            return;
+        }
+        let key = (
+            self.root,
+            [
+                area.left().round() as i32,
+                area.top().round() as i32,
+                area.width().round() as i32,
+                area.height().round() as i32,
+            ],
+            opts.basis,
+        );
+        if self.key != Some(key) {
+            self.tiles = layout(tree, self.root, area, opts.basis);
+            self.key = Some(key);
+        }
+
+        let visuals = ui.visuals().clone();
+        let painter = ui.painter_at(area);
+        painter.rect_filled(area, 4.0, visuals.extreme_bg_color);
+        if self.tiles.is_empty() {
+            painter.text(
+                area.center(),
+                Align2::CENTER_CENTER,
+                text::GUI_TREEMAP_EMPTY,
+                FontId::proportional(14.0),
+                visuals.weak_text_color(),
+            );
+            return;
+        }
+        for tile in &self.tiles {
+            paint_tile(&painter, tree, tile, &visuals);
+        }
+
+        // Élément sélectionné : double cadre (contraste garanti sur toutes les couleurs).
+        if let Some(rect) = selected.and_then(|id| self.tile_rect(id)) {
+            painter.rect_stroke(
+                rect,
+                0.0,
+                Stroke::new(3.0, Color32::BLACK),
+                StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                rect,
+                0.0,
+                Stroke::new(1.5, Color32::WHITE),
+                StrokeKind::Inside,
+            );
+        }
+
+        let hovered = response.hover_pos().and_then(|p| self.hit(p));
+        if let Some(tile) = hovered {
+            painter.rect_stroke(
+                tile.rect,
+                0.0,
+                Stroke::new(1.5, style::ACCENT),
+                StrokeKind::Inside,
+            );
+        }
+        self.interactions(ui, tree, &response, hovered, opts, busy, actions, events);
+    }
+
+    /// Rectangle le plus profond sous le pointeur (les enfants sont rangés après leur
+    /// dossier : on cherche depuis la fin).
+    fn hit(&self, pos: Pos2) -> Option<Tile> {
+        self.tiles
+            .iter()
+            .rev()
+            .find(|t| t.rect.contains(pos))
+            .copied()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn interactions(
+        &mut self,
+        ui: &egui::Ui,
+        tree: &Tree,
+        response: &egui::Response,
+        hovered: Option<Tile>,
+        opts: DisplayOptions,
+        busy: bool,
+        actions: &mut Vec<ViewAction>,
+        events: &mut Vec<TreemapEvent>,
+    ) {
+        if let Some(tile) = hovered {
+            if response.clicked() || response.secondary_clicked() {
+                events.push(TreemapEvent::Select(tile.id));
+            }
+            if response.secondary_clicked() {
+                self.menu_target = Some(tile.id);
+            }
+            if response.double_clicked() {
+                // Dossier : on y entre ; fichier : on entre dans son dossier.
+                let target = match tile.kind {
+                    TileKind::Dir => Some(tile.id),
+                    TileKind::File(_) => tree.get(tile.id).parent(),
+                };
+                if let Some(target) = target.filter(|&t| t != self.root) {
+                    events.push(TreemapEvent::Zoom(target));
+                }
+            }
+            let whole = opts.basis.of(tree.get(self.root));
+            let node = tree.get(tile.id);
+            let size = opts.basis.of(node);
+            response.clone().on_hover_ui_at_pointer(|ui| {
+                ui.label(egui::RichText::new(node.name().to_string_lossy()).strong());
+                ui.label(egui::RichText::new(tree.path(tile.id).to_string_lossy()).weak());
+                ui.label(format!(
+                    "{} · {} {}",
+                    format_size(size, opts.units),
+                    format_percent(size, whole),
+                    text::GUI_TREEMAP_OF_VIEW
+                ));
+            });
+        }
+        let target = self.menu_target;
+        response.context_menu(|ui| {
+            let Some(id) = target else {
+                ui.close();
+                return;
+            };
+            let is_dir = tree.get(id).is_dir();
+            if is_dir && id != self.root && ui.button(text::GUI_TREEMAP_ZOOM).clicked() {
+                events.push(TreemapEvent::Zoom(id));
+                ui.close();
+            }
+            context_menu(ui, id, is_dir, false, busy, actions);
+        });
+        let _ = ui;
+    }
+
+    /// Fil d'Ariane : de la racine de l'analyse au dossier affiché, chaque étape cliquable.
+    fn breadcrumb(&mut self, ui: &mut egui::Ui, tree: &Tree, events: &mut Vec<TreemapEvent>) {
+        self.crumb_rects.clear();
+        let mut chain = vec![self.root];
+        while let Some(parent) = tree.get(*chain.last().unwrap_or(&NodeId::ROOT)).parent() {
+            chain.push(parent);
+        }
+        chain.reverse();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (i, &id) in chain.iter().enumerate() {
+                if i > 0 {
+                    ui.label(egui::RichText::new("›").weak());
+                }
+                let label = if id == NodeId::ROOT {
+                    tree.root_path().to_string_lossy().into_owned()
+                } else {
+                    tree.get(id).name().to_string_lossy().into_owned()
+                };
+                let current = id == self.root;
+                let button = egui::Button::new(if current {
+                    egui::RichText::new(label).strong()
+                } else {
+                    egui::RichText::new(label)
+                })
+                .frame(!current)
+                .small();
+                let response = ui.add(button);
+                self.crumb_rects.push((id, response.rect));
+                if response.clicked() && !current {
+                    events.push(TreemapEvent::Zoom(id));
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(text::GUI_TREEMAP_HINT).small().weak());
+            });
+        });
+    }
+}
+
+/// Calcule la disposition imbriquée de `root` dans `area` (parcours en largeur : si la
+/// limite de rectangles est atteinte, ce sont les niveaux les plus profonds qui manquent).
+fn layout(tree: &Tree, root: NodeId, area: Rect, basis: SizeKind) -> Vec<Tile> {
+    let mut tiles = Vec::new();
+    let mut queue = VecDeque::from([(root, area.shrink(PAD), 0u16)]);
+    while let Some((id, rect, depth)) = queue.pop_front() {
+        let mut children: Vec<(NodeId, u64)> = tree
+            .children(id)
+            .map(|c| (c, basis.of(tree.get(c))))
+            .filter(|&(_, size)| size > 0)
+            .collect();
+        if children.is_empty() {
+            continue;
+        }
+        children.sort_by_key(|&(_, size)| std::cmp::Reverse(size));
+        let weights: Vec<f64> = children.iter().map(|&(_, s)| s as f64).collect();
+        let rects = squarify(
+            &weights,
+            TileRect::new(rect.left(), rect.top(), rect.width(), rect.height()),
+        );
+        for (&(child, _), r) in children.iter().zip(rects) {
+            if r.w < MIN_TILE || r.h < MIN_TILE {
+                continue;
+            }
+            if tiles.len() >= MAX_TILES {
+                return tiles;
+            }
+            let rect = Rect::from_min_size(Pos2::new(r.x, r.y), Vec2::new(r.w, r.h));
+            let node = tree.get(child);
+            if node.is_dir() {
+                let header =
+                    depth <= HEADER_MAX_DEPTH && r.w >= HEADER_MIN.x && r.h >= HEADER_MIN.y;
+                tiles.push(Tile {
+                    id: child,
+                    rect,
+                    depth,
+                    kind: TileKind::Dir,
+                    header,
+                });
+                let pad = if depth <= HEADER_MAX_DEPTH {
+                    PAD
+                } else {
+                    DEEP_PAD
+                };
+                let top = if header { HEADER } else { pad };
+                let inner = Rect::from_min_max(
+                    Pos2::new(rect.left() + pad, rect.top() + top),
+                    Pos2::new(rect.right() - pad, rect.bottom() - pad),
+                );
+                if inner.width() >= MIN_TILE * 2.0 && inner.height() >= MIN_TILE * 2.0 {
+                    queue.push_back((child, inner, depth.saturating_add(1)));
+                }
+            } else {
+                let category = Category::of_extension(extension_of(node.name()).as_deref());
+                tiles.push(Tile {
+                    id: child,
+                    rect,
+                    depth,
+                    kind: TileKind::File(category),
+                    header: false,
+                });
+            }
+        }
+    }
+    tiles
+}
+
+fn paint_tile(painter: &egui::Painter, tree: &Tree, tile: &Tile, visuals: &egui::Visuals) {
+    let separator = visuals.extreme_bg_color;
+    match tile.kind {
+        TileKind::Dir => {
+            // Fond alterné selon la profondeur pour distinguer les dossiers imbriqués.
+            let fill = if tile.depth % 2 == 0 {
+                visuals.faint_bg_color
+            } else {
+                visuals.panel_fill
+            };
+            painter.rect_filled(tile.rect, 2.0, fill);
+            painter.rect_stroke(
+                tile.rect,
+                2.0,
+                Stroke::new(1.0, separator),
+                StrokeKind::Inside,
+            );
+            if tile.header {
+                let strip =
+                    Rect::from_min_size(tile.rect.min, Vec2::new(tile.rect.width(), HEADER));
+                painter
+                    .with_clip_rect(strip.shrink2(Vec2::new(4.0, 0.0)))
+                    .text(
+                        Pos2::new(strip.left() + 5.0, strip.center().y),
+                        Align2::LEFT_CENTER,
+                        tree.get(tile.id).name().to_string_lossy(),
+                        FontId::proportional(11.5),
+                        visuals.text_color(),
+                    );
+            }
+        }
+        TileKind::File(category) => {
+            // Légère variation de teinte avec la profondeur : les blocs restent distincts.
+            let color = shade(style::category_color(category), tile.depth);
+            painter.rect_filled(tile.rect, 1.0, color);
+            if tile.rect.width() > 4.0 && tile.rect.height() > 4.0 {
+                painter.rect_stroke(
+                    tile.rect,
+                    1.0,
+                    Stroke::new(0.5, separator),
+                    StrokeKind::Inside,
+                );
+            }
+            if tile.rect.width() > 70.0 && tile.rect.height() > 18.0 {
+                painter.with_clip_rect(tile.rect.shrink(3.0)).text(
+                    Pos2::new(tile.rect.left() + 4.0, tile.rect.top() + 3.0),
+                    Align2::LEFT_TOP,
+                    tree.get(tile.id).name().to_string_lossy(),
+                    FontId::proportional(11.5),
+                    readable_on(color),
+                );
+            }
+        }
+    }
+}
+
+/// Assombrit légèrement une couleur selon la profondeur (cycle de 4 niveaux).
+fn shade(color: Color32, depth: u16) -> Color32 {
+    let factor = 1.0 - f32::from(depth % 4) * 0.08;
+    let scale = |c: u8| (f32::from(c) * factor) as u8;
+    Color32::from_rgb(scale(color.r()), scale(color.g()), scale(color.b()))
+}
+
+/// Texte noir ou blanc selon la luminosité du fond.
+fn readable_on(color: Color32) -> Color32 {
+    let luma =
+        0.299 * f32::from(color.r()) + 0.587 * f32::from(color.g()) + 0.114 * f32::from(color.b());
+    if luma > 150.0 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scandisk_core::{CancelToken, Progress, ScanOptions, scan};
+    use std::fs;
+
+    #[test]
+    fn layout_nests_children_inside_their_folder() {
+        let dir = std::env::temp_dir().join(format!("scandisk-treemap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("a/b")).expect("création");
+        fs::write(dir.join("a/b/x.bin"), vec![1u8; 30_000]).expect("écriture");
+        fs::write(dir.join("a/y.mkv"), vec![1u8; 20_000]).expect("écriture");
+        fs::write(dir.join("z.zip"), vec![1u8; 50_000]).expect("écriture");
+        let tree = scan(
+            &dir,
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &Progress::new(),
+        )
+        .expect("scan")
+        .tree;
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 500.0));
+        let tiles = layout(&tree, NodeId::ROOT, area, SizeKind::Logical);
+        let find = |name: &str| {
+            *tiles
+                .iter()
+                .find(|t| tree.get(t.id).name() == name)
+                .expect("rectangle absent")
+        };
+        let (a, b, x, z) = (find("a"), find("b"), find("x.bin"), find("z.zip"));
+        assert_eq!(z.kind, TileKind::File(Category::Archive));
+        assert_eq!(a.kind, TileKind::Dir);
+        assert!(a.rect.contains_rect(b.rect) && b.rect.contains_rect(x.rect));
+        // z.zip pèse la moitié de l'ensemble : environ la moitié de l'aire utile.
+        let ratio = z.rect.area() / area.shrink(PAD).area();
+        assert!((ratio - 0.5).abs() < 0.02, "part de z.zip : {ratio}");
+        // Les dossiers précèdent leurs enfants (ordre de dessin et de recherche).
+        let pos = |id| tiles.iter().position(|t| t.id == id).expect("position");
+        assert!(pos(a.id) < pos(b.id) && pos(b.id) < pos(x.id));
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Mesure du calcul de la disposition sur un vrai dossier :
+    /// `DIAG_DIR=~ cargo test --release -p scandisk-gui treemap_layout_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn treemap_layout_speed() {
+        let dir = std::env::var("DIAG_DIR").expect("DIAG_DIR");
+        let tree = scan(
+            std::path::Path::new(&dir),
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &Progress::new(),
+        )
+        .expect("scan")
+        .tree;
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 600.0));
+        let start = std::time::Instant::now();
+        let tiles = layout(&tree, NodeId::ROOT, area, SizeKind::Logical);
+        eprintln!(
+            "MESURE {} entrées, {} rectangles, disposition en {:?}",
+            tree.len(),
+            tiles.len(),
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn readable_text_color() {
+        assert_eq!(
+            readable_on(Color32::from_rgb(0xf2, 0xa9, 0x1c)),
+            Color32::BLACK
+        );
+        assert_eq!(
+            readable_on(Color32::from_rgb(0x2f, 0x46, 0x90)),
+            Color32::WHITE
+        );
+    }
+}

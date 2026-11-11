@@ -201,3 +201,13 @@ pub const GUI_VOLUME_ALSO: &str = "Aussi :";
 pub const GUI_ZOOM_IN: &str = "Agrandir le texte (Ctrl + molette vers le haut, ou Ctrl +)";
 pub const GUI_ZOOM_OUT: &str = "Réduire le texte (Ctrl + molette vers le bas, ou Ctrl −)";
 pub const GUI_ZOOM_RESET: &str = "Taille normale (Ctrl 0)";
+
+// --- Carte des tailles (treemap) ------------------------------------------------------
+
+pub const GUI_TREEMAP_TOGGLE: &str = "▦ Carte des tailles";
+pub const GUI_TREEMAP_HINT: &str =
+    "Clic : sélectionner · Double-clic : entrer dans le dossier · Clic droit : actions";
+pub const GUI_TREEMAP_ZOOM: &str = "🔍 Entrer dans ce dossier";
+pub const GUI_TREEMAP_EMPTY: &str = "Rien à afficher : dossier vide.";
+pub const GUI_TREEMAP_OF_VIEW: &str = "de la vue";
+pub const GUI_TREEMAP_WAIT: &str = "La carte s'affichera à la fin de l'analyse.";

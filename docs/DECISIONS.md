@@ -172,6 +172,30 @@ Demandée explicitement avant la validation de la phase 2. Elle reprend le point
   - deux colonnes quand la fenêtre est large ;
   - **une carte par disque** : les points de montage d'un même périphérique (sous-volumes btrfs `/`, `/home`, `/var/log`…) deviennent des pastilles cliquables dans la carte, avec une pastille « +N » s'ils ne tiennent pas tous. Le regroupement ne se fait que sur les périphériques `/dev/…` de même espace, jamais sur les noms de volumes Windows, qui peuvent se répéter (vérifié par un test).
 
+## 2026-11-11 — Phase 3 : carte des tailles (treemap)
+
+### Algorithme
+- *Squarified* (Bruls, Huizing et van Wijk, 2000) dans `scandisk-core/src/treemap.rs`. C'est de la géométrie pure, sans dépendance graphique, testée : aires proportionnelles, aucun chevauchement, couverture complète, carrés pour des poids égaux, rapport d'aspect inférieur à 4 sur 40 poids décroissants, poids nuls et zone vide.
+- La disposition imbriquée est calculée dans l'interface (`treemap_view.rs`), **en largeur** : si la limite de 60 000 rectangles est atteinte, ce sont les niveaux les plus profonds qui manquent, jamais un dossier entier du premier niveau.
+- Les rectangles de moins de 2 px ne sont ni calculés ni dessinés : leur place reste visible comme fond du dossier parent.
+- **Mesuré** sur `/home/raphael` (1,38 million d'entrées) : 9 101 rectangles calculés en 7,5 ms. La disposition est mise en cache tant que la zone, la racine affichée, la taille de référence et l'arbre ne changent pas. Une image ordinaire ne fait donc que dessiner les rectangles déjà calculés.
+- **Pendant un scan, la carte n'est ni calculée ni dessinée** : un message d'attente la remplace jusqu'à la fin de l'analyse. Dans la VM Windows, une première version la recalculait chaque seconde en tenant le verrou de l'arbre ; `C:\\Windows` n'était toujours pas fini au bout de 20 s, contre environ 9 s sans la carte. L'arborescence reste progressive, comme le demande la phase 2.
+
+### Présentation
+- Fichiers colorés par catégorie (mêmes couleurs que l'onglet Types), avec une légère variation de teinte selon la profondeur pour que les blocs voisins restent distincts. Le nom s'affiche sur les grands rectangles, en noir ou blanc selon la luminosité du fond.
+- Dossiers en cadres, à fond alterné selon la profondeur. **Seuls les trois premiers niveaux portent un titre**, et seulement à partir de 80×48 px. Une première version titrait tous les niveaux : les bandeaux imbriqués (`share › Steam › steamapps › common…`) mangeaient la place des fichiers.
+- La carte est sous l'arborescence, et l'interrupteur « Carte des tailles » l'affiche ou la masque. Le séparateur se déplace à la souris et garde une **proportion** (50 % par défaut). Avec un panneau de hauteur fixe, la carte restait minuscule quand la fenêtre était agrandie après son ouverture.
+
+### Interactions — écart volontaire au cahier des charges
+- Le cahier des charges prévoit « clic = zoom dans le dossier ». **Choix retenu** :
+  - **clic = sélection**, synchronisée avec l'arborescence, qui se déplie et défile jusqu'à l'élément ;
+  - **double-clic = entrer dans le dossier** (ou dans le dossier du fichier double-cliqué) ;
+  - **clic droit** = « Entrer dans ce dossier » et les actions habituelles.
+- **Raison** : dans une carte, les fichiers couvrent presque toute la surface. Avec « clic = zoom », il serait impossible de sélectionner un fichier, et chaque clic changerait la vue. C'est aussi le comportement de WinDirStat et de TreeSize.
+- La synchronisation joue dans les deux sens : l'élément sélectionné dans l'arborescence est encadré dans la carte (cadre noir et blanc, visible sur toutes les couleurs).
+- Survol : bulle avec le nom, le chemin, la taille et la part de la vue. Fil d'Ariane cliquable de la racine de l'analyse jusqu'au dossier affiché.
+- Testé sans fenêtre : clic → sélection dans l'arborescence, double-clic → entrée dans le dossier et dépliage de l'arborescence, fil d'Ariane → retour à la racine, carte masquée.
+
 ## Benchmarks
 
 Machine : processeur x86-64 à 8 cœurs (16 threads), NVMe, btrfs avec compression.

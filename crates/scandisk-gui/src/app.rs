@@ -18,6 +18,7 @@ use crate::actions;
 use crate::format;
 use crate::home::{self, HomeAction};
 use crate::style;
+use crate::treemap_view::{TreemapEvent, TreemapView};
 use crate::types_view::TypesView;
 use crate::view::{DisplayOptions, TreeView, ViewAction};
 
@@ -45,6 +46,11 @@ struct Session {
     tab: Tab,
     view: TreeView,
     types: TypesView,
+    treemap: TreemapView,
+    /// Carte des tailles affichée sous l'arborescence.
+    show_treemap: bool,
+    /// Part de la hauteur occupée par la carte (réglable avec le séparateur).
+    treemap_ratio: f32,
     job: Option<Job>,
     /// Bilan du dernier scan complet.
     summary: Option<ScanSummary>,
@@ -61,6 +67,7 @@ impl Session {
     fn tree_changed(&mut self) {
         self.view.invalidate();
         self.types.invalidate();
+        self.treemap.invalidate();
         self.error_paths = None;
     }
 }
@@ -148,6 +155,9 @@ impl ScanDiskApp {
                     error_paths: None,
                     view: TreeView::default(),
                     types: TypesView::default(),
+                    treemap: TreemapView::default(),
+                    show_treemap: true,
+                    treemap_ratio: 0.5,
                     job: Some(Job {
                         rescan: None,
                         handle,
@@ -558,6 +568,10 @@ impl ScanDiskApp {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut session.tab, Tab::Tree, text::GUI_TAB_TREE);
                     ui.selectable_value(&mut session.tab, Tab::Types, text::GUI_TAB_TYPES);
+                    if session.tab == Tab::Tree {
+                        ui.add_space(16.0);
+                        ui.toggle_value(&mut session.show_treemap, text::GUI_TREEMAP_TOGGLE);
+                    }
                 });
                 ui.add_space(4.0);
                 let tree = Arc::clone(&session.tree);
@@ -565,9 +579,52 @@ impl ScanDiskApp {
                 match session.tab {
                     Tab::Tree => {
                         session.view.refresh(&tree, busy, self.display.basis);
-                        session
-                            .view
-                            .show(ui, &tree, self.display, busy, &mut view_actions);
+                        if !session.show_treemap {
+                            session
+                                .view
+                                .show(ui, &tree, self.display, busy, &mut view_actions);
+                        } else {
+                            // Arborescence en haut, séparateur déplaçable, carte en bas.
+                            // La hauteur suit une proportion : elle s'adapte à la fenêtre.
+                            let total = ui.available_height();
+                            let width = ui.available_width();
+                            let tree_height = (total * (1.0 - session.treemap_ratio)).clamp(
+                                TREE_MIN_HEIGHT,
+                                (total - TREEMAP_MIN_HEIGHT).max(TREE_MIN_HEIGHT),
+                            );
+                            ui.allocate_ui_with_layout(
+                                egui::Vec2::new(width, tree_height),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_height(tree_height);
+                                    session.view.show(
+                                        ui,
+                                        &tree,
+                                        self.display,
+                                        busy,
+                                        &mut view_actions,
+                                    );
+                                },
+                            );
+                            splitter(ui, &mut session.treemap_ratio, total);
+                            let mut events = Vec::new();
+                            session.treemap.show(
+                                ui,
+                                &tree,
+                                self.display,
+                                session.view.selected,
+                                busy,
+                                busy,
+                                &mut view_actions,
+                                &mut events,
+                            );
+                            for event in events {
+                                match event {
+                                    TreemapEvent::Select(id) => session.view.focus(&tree, id),
+                                    TreemapEvent::Zoom(id) => session.treemap.set_root(id),
+                                }
+                            }
+                        }
                     }
                     Tab::Types => {
                         session
@@ -591,6 +648,32 @@ impl ScanDiskApp {
         }
         self.trash_dialog(&ctx);
     }
+}
+
+/// Hauteurs minimales de l'arborescence et de la carte quand les deux sont affichées.
+const TREE_MIN_HEIGHT: f32 = 120.0;
+const TREEMAP_MIN_HEIGHT: f32 = 140.0;
+
+/// Séparateur horizontal déplaçable entre l'arborescence et la carte.
+fn splitter(ui: &mut egui::Ui, ratio: &mut f32, total: f32) {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::Vec2::new(ui.available_width(), 8.0),
+        egui::Sense::drag(),
+    );
+    if response.dragged() && total > 0.0 {
+        *ratio = (*ratio - response.drag_delta().y / total).clamp(0.15, 0.85);
+    }
+    let color = if response.hovered() || response.dragged() {
+        style::ACCENT
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke.color
+    };
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        egui::Stroke::new(2.0, color),
+    );
+    response.on_hover_cursor(egui::CursorIcon::ResizeVertical);
 }
 
 /// Loupe de la barre d'outils : réduire, pourcentage (clic = taille normale), agrandir.
@@ -912,6 +995,61 @@ mod tests {
         h.click(gamma.center(), PointerButton::Secondary);
         assert_eq!(h.session().view.selected, Some(h.id_of("Gamma.txt")));
 
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn treemap_selection_zoom_and_breadcrumb() {
+        let dir = sample_dir("treemap");
+        let mut h = Harness::new(&dir);
+        assert!(h.session().show_treemap);
+        assert!(h.session().treemap.tile_count() > 0, "carte vide");
+
+        // Clic sur un fichier de la carte : il est sélectionné dans l'arborescence.
+        let gamma = h.id_of("Gamma.txt");
+        let rect = h
+            .session()
+            .treemap
+            .tile_rect(gamma)
+            .expect("Gamma.txt absent de la carte");
+        h.click(rect.center(), PointerButton::Primary);
+        assert_eq!(h.session().view.selected, Some(gamma));
+
+        // Double-clic sur un fichier : la carte entre dans son dossier, l'arborescence
+        // se déplie jusqu'à lui.
+        let big = h.id_of("big.bin");
+        let rect = h
+            .session()
+            .treemap
+            .tile_rect(big)
+            .expect("big.bin absent de la carte");
+        h.double_click(rect.center());
+        assert_eq!(h.session().treemap.root, h.id_of("inner"));
+        assert!(h.visible_names().contains(&"big.bin".to_string()));
+
+        // Fil d'Ariane : racine › Beta › inner ; clic sur la racine pour remonter.
+        let crumbs: Vec<NodeId> = h
+            .session()
+            .treemap
+            .crumb_rects
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(crumbs, [NodeId::ROOT, h.id_of("Beta"), h.id_of("inner")]);
+        let root_crumb = h.session().treemap.crumb_rects[0].1;
+        h.click(root_crumb.center(), PointerButton::Primary);
+        assert_eq!(h.session().treemap.root, NodeId::ROOT);
+
+        // Carte masquée : plus aucun calcul ni dessin.
+        h.app.session.as_mut().expect("session").show_treemap = false;
+        h.frame(vec![]);
+        assert!(
+            h.session()
+                .view
+                .row_rects
+                .iter()
+                .all(|(_, r)| r.height() > 0.0)
+        );
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

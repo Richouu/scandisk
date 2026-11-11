@@ -12,6 +12,7 @@ mod format;
 mod home;
 mod icon;
 mod style;
+mod treemap_view;
 mod types_view;
 mod view;
 
