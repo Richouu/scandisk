@@ -298,6 +298,58 @@ Sur `/home/raphael` (1,27 million de fichiers), avec une taille minimale de 1 Mi
 - **Robustesse** : un fichier absent, illisible ou incomplet ramène les valeurs par défaut, et des valeurs aberrantes (zoom 99) sont ramenées dans leurs bornes (testé).
 - Les tests de l'interface n'écrivent jamais dans le vrai fichier de préférences.
 
+## 2026-11-11 — Phase 7 : accélérations
+
+### Linux : pas de changement (mesuré)
+- Sans `strace` ni `perf` sur la machine, la mesure se fait par comparaison, cache chaud, sur `/usr` (521 000 entrées) :
+
+| Outil | Threads | Temps | Entrées/s |
+|---|---|---|---|
+| ScanDisk | 1 | 0,373 s | 1,40 M |
+| `du -sx` | 1 | 0,341 s | 1,53 M |
+| `find -printf '%s %b'` | 1 | 0,379 s | 1,37 M |
+| ScanDisk | 2 / 4 / 8 / 16 | 0,199 / 0,111 / 0,092 / 0,078 s | jusqu'à 6,7 M |
+
+- Sur un thread, ScanDisk va aussi vite que `du` et `find`, qui font exactement un appel `stat` par entrée : il est déjà au minimum d'appels système (lecture du dossier, puis un `statx` par entrée via la bibliothèque standard). La montée en charge est quasi linéaire jusqu'à 4 threads.
+- `statx` et `getdents64` en direct n'économiseraient **aucun** appel. Seul `io_uring` pourrait regrouper les `statx`, au prix d'une dépendance hors liste et d'une complexité élevée, pour un gain incertain à froid (le disque domine alors).
+- **Décision** : ne rien changer. C'est à revoir si une mesure à froid (`drop_caches`, droits root) sur un disque à plateaux montrait un autre goulot.
+
+### Windows : lecture directe de la MFT (comme WizTree)
+- **Principe** : en administrateur, sur un volume NTFS à lettre de lecteur, ScanDisk ouvre le volume brut (`\\.\C:`), lit sa géométrie (`FSCTL_GET_NTFS_VOLUME_DATA`), puis lit **toute la MFT par blocs de 4 Mio**, au lieu d'ouvrir chaque dossier et chaque fichier. L'arborescence est reconstruite en mémoire à partir des liens « parent » des noms.
+- **Repli automatique** sur le parcours classique, sans message d'erreur, si :
+  - le programme n'est pas administrateur ;
+  - le volume n'est pas NTFS ou n'a pas de lettre ;
+  - le dossier est introuvable dans la MFT ;
+  - la MFT est incohérente ;
+  - les options demandent de suivre les liens ou de traverser les montages, ce que la MFT d'un seul volume ne permet pas.
+- Désactivable : option de l'interface (mémorisée) et `--no-mft` en CLI.
+- **Code** :
+  - `mft.rs` contient le décodage, **en code sûr et indépendant du système**, testé sous Linux avec des enregistrements fabriqués à la main : fixups (enregistrement écrit à moitié refusé), noms DOS 8.3 ignorés, liens durs (plusieurs noms), fichiers WOF, jonctions, attribut hors ligne, data runs (décalage négatif, fragment creux, données tronquées), enregistrements libres, dossiers exclus ;
+  - seuls l'ouverture du volume et l'appel `DeviceIoControl` sont dans `platform/windows.rs` (un bloc `unsafe`).
+- **Fidèle au parcours classique** :
+  - les enregistrements 0 à 23 (métafichiers `$MFT`, `$LogFile`, `$Extend` et son `$UsnJrnl`…) sont ignorés, comme ils sont invisibles à un parcours normal ;
+  - points d'analyse « substituts de nom » (liens symboliques, jonctions, dossiers de montage) : jamais suivis ;
+  - fichiers WOF/CompactOS : taille allouée du flux principal + flux `WofCompressedData` ;
+  - placeholders OneDrive et fichiers hors ligne : indicateur « en ligne uniquement » ;
+  - liens durs : le premier nom rencontré compte, dans l'ordre du parcours en largeur ;
+  - dossiers exclus : marqués « ignorés ».
+- **Différences assumées** :
+  - les **petits fichiers résidents dans la MFT** (moins de ~700 octets) ont 0 octet alloué, ce qui est la vérité sur disque ; le parcours classique leur compte un cluster. D'où une taille allouée inférieure de 0,1 à 1,2 % ;
+  - la MFT **ignore les droits d'accès** : les dossiers protégés (`System Volume Information`, dossiers de Defender…) sont comptés au lieu d'apparaître en erreur.
+
+### Validation dans la VM (Windows Server 2025, session administrateur)
+
+| Dossier | Fichiers / dossiers | Taille logique | Allouée |
+|---|---|---|---|
+| `C:\Windows\WinSxS` | 98 622 / 26 569, identiques | 11 379 724 139 o, identique | −1,20 % |
+| `C:\Program Files` | 2 172 / 349, identiques | 601 067 725 o, identique | −0,12 % |
+| Cas de test (compression, creux, WOF, liens durs, chemins longs, jonctions…) | 19 / 38, identiques | identique | −0,11 % |
+| `C:\Windows` | 11 fichiers de plus, ceux des 3 dossiers protégés que le parcours classique ne lit pas | | −1,06 % |
+
+**Scan complet de `C:\` : 0,27 s par la MFT contre 3,8 à 4,0 s en parcours classique (meilleur de 3), soit environ 14 fois plus vite.** Le premier passage sur `C:\Windows` juste après le démarrage de la VM (cache plutôt froid) prend 0,42 s par la MFT, contre 8,9 s en parcours classique (mesuré en Phase 2), soit 21 fois plus vite. Sur un vrai poste chargé (plusieurs millions de fichiers, disque dur), l'écart devrait être bien plus grand, car la MFT se lit d'un bloc au lieu de millions d'accès dispersés : à mesurer chez un client.
+
+Un premier passage dans la VM a révélé que la MFT ignorait les **dossiers exclus** du scan (test d'intégration en échec, car les tests tournent eux aussi en administrateur). Corrigé et couvert par un test.
+
 ## Benchmarks
 
 Machine : processeur x86-64 à 8 cœurs (16 threads), NVMe, btrfs avec compression.

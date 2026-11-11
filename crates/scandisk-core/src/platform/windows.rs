@@ -23,6 +23,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use super::{FileId, FileInfo, MountTable, Space, Volume, VolumeKind, round_up};
+use crate::mft::{self, MftEntry, MftError, apply_fixups, parse_record};
+use windows_sys::Win32::System::IO::DeviceIoControl;
 
 // Attributs de fichier utiles (valeurs documentées par Microsoft, `winnt.h`).
 const ATTR_OFFLINE: u32 = 0x0000_1000;
@@ -349,6 +351,175 @@ pub fn list_volumes() -> Vec<Volume> {
         });
     }
     volumes
+}
+
+// --- Lecture directe de la MFT (administrateur) ------------------------------------------
+
+/// `FSCTL_GET_NTFS_VOLUME_DATA` (winioctl.h).
+const FSCTL_GET_NTFS_VOLUME_DATA: u32 = 0x0009_0064;
+/// Taille des lectures de la MFT.
+const MFT_CHUNK: usize = 4 * 1024 * 1024;
+
+/// `NTFS_VOLUME_DATA_BUFFER` (winioctl.h), tel que renvoyé par le pilote NTFS.
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct NtfsVolumeData {
+    volume_serial_number: i64,
+    number_sectors: i64,
+    total_clusters: i64,
+    free_clusters: i64,
+    total_reserved: i64,
+    bytes_per_sector: u32,
+    bytes_per_cluster: u32,
+    bytes_per_file_record_segment: u32,
+    clusters_per_file_record_segment: u32,
+    mft_valid_data_length: i64,
+    mft_start_lcn: i64,
+    mft2_start_lcn: i64,
+    mft_zone_start: i64,
+    mft_zone_end: i64,
+}
+
+fn unavailable(reason: impl std::fmt::Display) -> MftError {
+    MftError::Unavailable(reason.to_string())
+}
+
+/// Géométrie NTFS du volume ouvert.
+fn ntfs_volume_data(volume: &std::fs::File) -> Result<NtfsVolumeData, MftError> {
+    use std::os::windows::io::AsRawHandle;
+    let mut data = NtfsVolumeData::default();
+    let mut returned = 0u32;
+    let size = u32::try_from(std::mem::size_of::<NtfsVolumeData>()).map_err(unavailable)?;
+    // SAFETY: la poignée vient d'un `File` ouvert et vivant pendant l'appel ; `data` est
+    // une sortie locale de la taille annoncée ; pas d'entrée ni d'opération asynchrone.
+    let ok = unsafe {
+        DeviceIoControl(
+            volume.as_raw_handle(),
+            FSCTL_GET_NTFS_VOLUME_DATA,
+            ptr::null(),
+            0,
+            (&mut data as *mut NtfsVolumeData).cast(),
+            size,
+            &mut returned,
+            ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(unavailable(std::io::Error::last_os_error()));
+    }
+    Ok(data)
+}
+
+/// Lit la MFT du volume qui contient `root` et renvoie (racine du volume, entrées).
+/// Échoue sans dommage si le volume n'est pas NTFS, n'a pas de lettre de lecteur, ou si
+/// le programme n'est pas administrateur : l'appelant revient au parcours classique.
+pub fn read_mft(
+    root: &Path,
+    cancel: &crate::progress::CancelToken,
+) -> Result<(PathBuf, Vec<MftEntry>), MftError> {
+    use std::os::windows::fs::FileExt;
+    // Racine du volume : seules les lettres de lecteur sont gérées (« C:\ »).
+    let wide = to_wide(root);
+    let mut buf = vec![0u16; wide.len() + 64];
+    let len = u32::try_from(buf.len()).map_err(unavailable)?;
+    // SAFETY: `wide` est terminé par NUL ; `buf` est inscriptible sur `len` unités.
+    if unsafe { GetVolumePathNameW(wide.as_ptr(), buf.as_mut_ptr(), len) } == 0 {
+        return Err(unavailable("racine du volume introuvable"));
+    }
+    let volume_root =
+        String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)]);
+    let volume_root = volume_root.trim_start_matches(r"\\?\").to_string();
+    let letter = match volume_root.as_bytes() {
+        [l, b':', b'\\'] if l.is_ascii_alphabetic() => char::from(*l),
+        _ => return Err(unavailable("volume sans lettre de lecteur")),
+    };
+    let (_, fs) = volume_info(&wide_str(&volume_root));
+    if !fs.eq_ignore_ascii_case("NTFS") {
+        return Err(unavailable("système de fichiers autre que NTFS"));
+    }
+    // Ouvrir le volume brut demande les droits administrateur.
+    let volume = std::fs::File::open(format!(r"\\.\{letter}:")).map_err(unavailable)?;
+    let geo = ntfs_volume_data(&volume)?;
+    let sector = geo.bytes_per_sector as usize;
+    let cluster = u64::from(geo.bytes_per_cluster);
+    let record_size = geo.bytes_per_file_record_segment as usize;
+    if sector == 0
+        || cluster == 0
+        || record_size == 0
+        || record_size % sector != 0 && sector % record_size != 0
+    {
+        return Err(MftError::Corrupt("géométrie NTFS inattendue"));
+    }
+    let read_size = record_size.max(sector);
+    let start =
+        u64::try_from(geo.mft_start_lcn).map_err(|_| MftError::Corrupt("début de MFT"))? * cluster;
+
+    // Enregistrement 0 ($MFT) : ses fragments disent où lire toute la MFT.
+    let mut first = vec![0u8; read_size];
+    volume.seek_read(&mut first, start).map_err(unavailable)?;
+    let mut record0 = first[..record_size].to_vec();
+    if !apply_fixups(&mut record0, sector) {
+        return Err(MftError::Corrupt("enregistrement $MFT illisible"));
+    }
+    let runs = mft::data_runs(&record0).ok_or(MftError::Corrupt("fragments de la MFT"))?;
+
+    let total = usize::try_from(geo.mft_valid_data_length)
+        .map_err(|_| MftError::Corrupt("taille de MFT"))?
+        / record_size;
+    let mut entries: Vec<MftEntry> = vec![MftEntry::default(); total];
+    let mut index = 0usize;
+    let mut chunk = vec![0u8; MFT_CHUNK - MFT_CHUNK % record_size.max(sector)];
+    'runs: for (lcn, clusters) in runs {
+        let Some(lcn) = lcn else {
+            index += (clusters * cluster) as usize / record_size;
+            continue;
+        };
+        let mut offset =
+            u64::try_from(lcn).map_err(|_| MftError::Corrupt("fragment de MFT"))? * cluster;
+        let mut remaining = clusters * cluster;
+        while remaining > 0 && index < total {
+            if cancel.is_cancelled() {
+                return Err(MftError::Cancelled);
+            }
+            let want = (chunk.len() as u64).min(remaining) as usize;
+            volume
+                .seek_read(&mut chunk[..want], offset)
+                .map_err(unavailable)?;
+            for raw in chunk[..want].chunks_exact_mut(record_size) {
+                if index >= total {
+                    break 'runs;
+                }
+                if apply_fixups(raw, sector) {
+                    if let Some(parsed) = parse_record(raw) {
+                        store(&mut entries, index, parsed);
+                    }
+                }
+                index += 1;
+            }
+            offset += want as u64;
+            remaining -= want as u64;
+        }
+    }
+    Ok((PathBuf::from(volume_root), entries))
+}
+
+/// Range un enregistrement décodé : base, ou extension fusionnée dans sa base (qui peut
+/// apparaître avant ou après elle dans la MFT).
+fn store(entries: &mut [MftEntry], index: usize, parsed: mft::ParsedRecord) {
+    let target = if parsed.base == 0 {
+        index
+    } else {
+        parsed.base as usize
+    };
+    let Some(slot) = entries.get_mut(target) else {
+        return;
+    };
+    if parsed.base == 0 {
+        let earlier = std::mem::replace(slot, parsed.entry);
+        mft::merge_into(slot, earlier);
+    } else {
+        mft::merge_into(slot, parsed.entry);
+    }
 }
 
 #[cfg(test)]

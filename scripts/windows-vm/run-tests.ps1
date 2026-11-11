@@ -69,9 +69,11 @@ Log "Système : $($os.Caption) $($os.Version), $((Get-CimInstance Win32_Processo
 Log "Cluster C: : $Cluster octets"
 Log ''
 
+# Parcours classique (--no-mft) : ces cas vérifient son comportement, y compris les
+# dossiers interdits, que la lecture directe de la MFT voit malgré les droits.
 function Invoke-Scan([string]$Path, [string[]]$Extra = @()) {
     $json = "$Work\tmp\scan-$([guid]::NewGuid()).json"
-    & $Cli $Path --top 0 -q --json $json @Extra | Out-Null
+    & $Cli $Path --top 0 -q --no-mft --json $json @Extra | Out-Null
     $result = Get-Content -Raw -Encoding UTF8 $json | ConvertFrom-Json
     Remove-Item $json
     return $result
@@ -257,6 +259,46 @@ foreach ($case in @(@('gui.png', @('C:\Windows')), @('gui-types.png', @('--types
     Check "Interface graphique démarrée ($($case[1] -join ' '))" $alive $detail
     if ($alive) { Stop-Process -Id $gui.Id -Force; Start-Sleep -Seconds 2 }
 }
+Log ''
+
+# --- 3 bis. Lecture directe de la MFT (session administrateur) ---------------------------
+# Mêmes dossiers lus des deux façons : fichiers, dossiers et taille logique doivent être
+# identiques ; la taille allouée diffère seulement pour les petits fichiers résidents
+# dans la MFT (0 octet alloué en lecture directe, un cluster en parcours classique).
+Log '--- Lecture directe de la MFT ---'
+function Get-Totals([string]$Path, [string[]]$Extra) {
+    $json = "$Work\tmp\totals-$([guid]::NewGuid()).json"
+    $text = ''
+    $t = Measure-Command { $script:lastText = & $Cli $Path --top 0 -q --depth 0 --json $json @Extra | Out-String }
+    $o = Get-Content -Raw -Encoding UTF8 $json | ConvertFrom-Json
+    Remove-Item $json
+    [pscustomobject]@{
+        Logical = [uint64]$o.tree.logical; Allocated = [uint64]$o.tree.allocated
+        Files = [uint64]$o.tree.files; Dirs = [uint64]$o.tree.dirs; Errors = [uint64]$o.errors
+        Seconds = $t.TotalSeconds; Mft = ($script:lastText -match 'lecture directe NTFS')
+    }
+}
+foreach ($dir in @('C:\Windows\WinSxS', 'C:\Program Files', $Cases, 'C:\Windows')) {
+    $classic = Get-Totals $dir @('--no-mft')
+    $fast = Get-Totals $dir @()
+    $allocDiff = if ($classic.Allocated -gt 0) { 100.0 * ([double]$fast.Allocated - [double]$classic.Allocated) / [double]$classic.Allocated } else { 0 }
+    $same = ($fast.Files -eq $classic.Files) -and ($fast.Dirs -eq $classic.Dirs) -and ($fast.Logical -eq $classic.Logical)
+    $detail = "MFT {0} : {1} fichiers / {2} dossiers / {3:N0} o (alloué {4:+0.00;-0.00} %) ; classique : {5} / {6} / {7:N0} o, {8} erreur(s)" -f `
+        $fast.Mft, $fast.Files, $fast.Dirs, $fast.Logical, $allocDiff, $classic.Files, $classic.Dirs, $classic.Logical, $classic.Errors
+    if ($dir -eq 'C:\Windows') {
+        # Le parcours classique ne peut pas lire quelques dossiers protégés : écart attendu.
+        Check "MFT = classique hors dossiers protégés ($dir)" ($fast.Mft -and $fast.Files -ge $classic.Files -and $fast.Logical -ge $classic.Logical) $detail
+    } else {
+        Check "MFT = classique ($dir)" ($fast.Mft -and $same) $detail
+    }
+}
+$fastTimes = @(); $classicTimes = @()
+for ($i = 1; $i -le 3; $i++) {
+    $fastTimes += (Get-Totals 'C:\' @()).Seconds
+    $classicTimes += (Get-Totals 'C:\' @('--no-mft')).Seconds
+}
+Log ("Scan complet de C:\ : lecture MFT {0:N2} s, parcours classique {1:N2} s (meilleur de 3)" -f `
+    ($fastTimes | Measure-Object -Minimum).Minimum, ($classicTimes | Measure-Object -Minimum).Minimum)
 Log ''
 
 # --- 4. Benchmarks --------------------------------------------------------------------

@@ -362,3 +362,8 @@ pub const GUI_COL_BEFORE: &str = "Avant";
 pub const GUI_COL_AFTER: &str = "Maintenant";
 pub const GUI_COL_DELTA: &str = "Écart";
 pub const GUI_CHANGES_CLOSE: &str = "✖ Fermer la comparaison";
+pub const CLI_ARG_NO_MFT: &str =
+    "Windows : ne pas lire directement la MFT NTFS (parcours classique, même en administrateur)";
+pub const CLI_FAST_NTFS: &str = "lecture directe NTFS";
+pub const GUI_OPT_FAST_NTFS: &str =
+    "Lecture directe NTFS en administrateur (Windows, beaucoup plus rapide)";

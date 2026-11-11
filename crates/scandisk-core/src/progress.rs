@@ -33,6 +33,8 @@ pub struct Progress {
     bytes: AtomicU64,
     errors: AtomicU64,
     current: Mutex<PathBuf>,
+    /// Le scan a lu directement la MFT NTFS.
+    fast_ntfs: AtomicBool,
 }
 
 impl Default for Progress {
@@ -50,6 +52,7 @@ impl Progress {
             bytes: AtomicU64::new(0),
             errors: AtomicU64::new(0),
             current: Mutex::new(PathBuf::new()),
+            fast_ntfs: AtomicBool::new(false),
         }
     }
 
@@ -57,6 +60,12 @@ impl Progress {
         self.files.fetch_add(files, Ordering::Relaxed);
         self.dirs.fetch_add(dirs, Ordering::Relaxed);
         self.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// Signale que la MFT a été lue directement (scan rapide NTFS, Windows seulement).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn set_fast_ntfs(&self) {
+        self.fast_ntfs.store(true, Ordering::Relaxed);
     }
 
     pub(crate) fn add_error(&self) {
@@ -82,6 +91,7 @@ impl Progress {
             bytes: self.bytes.load(Ordering::Relaxed),
             errors: self.errors.load(Ordering::Relaxed),
             elapsed: self.start.elapsed(),
+            fast_ntfs: self.fast_ntfs.load(Ordering::Relaxed),
             current_path: self
                 .current
                 .lock()
@@ -103,6 +113,8 @@ pub struct ProgressSnapshot {
     /// Erreurs d'accès.
     pub errors: u64,
     pub elapsed: Duration,
+    /// Vrai si la MFT NTFS a été lue directement (Windows, administrateur).
+    pub fast_ntfs: bool,
     /// Dernier dossier en cours de lecture.
     pub current_path: PathBuf,
 }

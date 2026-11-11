@@ -188,6 +188,7 @@ impl ScanDiskApp {
             options: ScanOptions {
                 follow_links: prefs.follow_links,
                 cross_mounts: prefs.cross_mounts,
+                fast_ntfs: prefs.fast_ntfs,
                 ..ScanOptions::default()
             },
             display: DisplayOptions {
@@ -369,6 +370,7 @@ impl ScanDiskApp {
             allocated_basis: self.display.basis == SizeKind::Allocated,
             follow_links: self.options.follow_links,
             cross_mounts: self.options.cross_mounts,
+            fast_ntfs: self.options.fast_ntfs,
             ..self.prefs.clone()
         };
         if let Some(session) = &self.session {
@@ -752,6 +754,9 @@ impl ScanDiskApp {
         ui.separator();
         ui.checkbox(&mut self.options.follow_links, text::GUI_OPT_FOLLOW);
         ui.checkbox(&mut self.options.cross_mounts, text::GUI_OPT_CROSS);
+        if cfg!(windows) {
+            ui.checkbox(&mut self.options.fast_ntfs, text::GUI_OPT_FAST_NTFS);
+        }
         ui.label(egui::RichText::new(text::GUI_OPT_SCAN_NOTE).weak().small());
         if changed {
             if let Some(s) = self.session.as_mut() {
@@ -830,9 +835,14 @@ impl ScanDiskApp {
                 } else {
                     text::GUI_STATUS_DONE
                 };
+                let method = if summary.progress.fast_ntfs {
+                    format!(" ({})", text::CLI_FAST_NTFS)
+                } else {
+                    String::new()
+                };
                 ui.label(
                     egui::RichText::new(format!(
-                        "{head} {}",
+                        "{head} {}{method}",
                         format::duration(summary.progress.elapsed)
                     ))
                     .weak(),

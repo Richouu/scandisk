@@ -10,6 +10,7 @@ pub mod duplicates;
 pub mod export;
 pub mod filter;
 pub mod handle;
+pub mod mft;
 pub mod model;
 pub mod platform;
 pub mod progress;

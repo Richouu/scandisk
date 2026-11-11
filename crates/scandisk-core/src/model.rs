@@ -186,6 +186,11 @@ impl Tree {
         root.flags = data.flags;
     }
 
+    /// Fixe la date de modification de la racine (scan rapide NTFS).
+    pub(crate) fn set_root_modified(&mut self, modified: Option<i64>) {
+        self.nodes[0].modified = modified.unwrap_or(Node::UNKNOWN_TIME);
+    }
+
     pub fn root_path(&self) -> &Path {
         &self.root_path
     }

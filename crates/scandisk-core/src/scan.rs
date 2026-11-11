@@ -33,6 +33,10 @@ pub struct ScanOptions {
     pub excluded: Vec<PathBuf>,
     /// Nombre de threads de travail (0 = nombre de cœurs).
     pub threads: usize,
+    /// Sous Windows, lire directement la MFT NTFS quand c'est possible (administrateur,
+    /// volume NTFS à lettre de lecteur, sans suivi des liens ni traversée des montages) ;
+    /// sinon, ou en cas d'échec, parcours classique.
+    pub fast_ntfs: bool,
 }
 
 impl ScanOptions {
@@ -51,6 +55,7 @@ impl Default for ScanOptions {
             cross_mounts: false,
             excluded: platform::default_excluded(),
             threads: 0,
+            fast_ntfs: true,
         }
     }
 }
@@ -138,6 +143,14 @@ pub(crate) fn run(
     cancel: &CancelToken,
     progress: &Progress,
 ) {
+    #[cfg(windows)]
+    if options.fast_ntfs
+        && !options.follow_links
+        && !options.cross_mounts
+        && try_mft(tree, &root, &options.excluded, cancel, progress)
+    {
+        return;
+    }
     let ctx = Ctx {
         tree,
         options,
@@ -167,6 +180,39 @@ pub(crate) fn run(
         Ok(pool) => pool.install(job),
         // Impossible de créer un pool dédié : on se rabat sur le pool global.
         Err(_) => job(),
+    }
+}
+
+/// Scan rapide par la MFT (Windows). Renvoie `false` s'il faut faire un parcours classique
+/// (droits insuffisants, volume non NTFS, dossier introuvable dans la MFT…).
+#[cfg(windows)]
+fn try_mft(
+    tree: &Mutex<Tree>,
+    root: &Root,
+    excluded: &[PathBuf],
+    cancel: &CancelToken,
+    progress: &Progress,
+) -> bool {
+    use crate::mft::{MftError, build_tree};
+    let Ok((volume_root, entries)) = platform::read_mft(&root.walk, cancel) else {
+        return cancel.is_cancelled();
+    };
+    match build_tree(
+        &entries,
+        &volume_root,
+        &root.walk,
+        excluded,
+        tree,
+        cancel,
+        progress,
+    ) {
+        Ok(()) | Err(MftError::Cancelled) => {
+            progress.set_fast_ntfs();
+            true
+        }
+        // Dossier introuvable ou MFT incohérente : rien n'a été inséré (l'échec survient
+        // avant le premier lot), le parcours classique prend le relais.
+        Err(_) => false,
     }
 }
 

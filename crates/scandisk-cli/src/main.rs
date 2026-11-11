@@ -76,6 +76,8 @@ struct Args {
     older_than: Option<u32>,
     #[arg(long, value_name = "JOURS", help = text::CLI_ARG_NEWER)]
     newer_than: Option<u32>,
+    #[arg(long, help = text::CLI_ARG_NO_MFT)]
+    no_mft: bool,
     #[arg(long, short, help = text::CLI_ARG_QUIET)]
     quiet: bool,
 }
@@ -111,6 +113,7 @@ fn main() -> Result<()> {
         // `--one-file-system` est le comportement par défaut ; seul `--cross-mounts` le change.
         cross_mounts: args.cross_mounts && !args.one_file_system,
         threads: args.threads,
+        fast_ntfs: !args.no_mft,
         ..ScanOptions::default()
     };
 
@@ -271,9 +274,14 @@ fn print_report(
         root.dirs,
         text::CLI_DIRS
     )?;
+    let method = if progress.fast_ntfs {
+        format!(", {}", text::CLI_FAST_NTFS)
+    } else {
+        String::new()
+    };
     writeln!(
         out,
-        "{:<16}{} s ({:.0} {})",
+        "{:<16}{} s ({:.0} {}{method})",
         text::CLI_SUMMARY_DURATION,
         format!("{secs:.2}").replace('.', ","),
         progress.items_per_sec(),
