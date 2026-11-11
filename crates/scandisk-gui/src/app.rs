@@ -15,8 +15,10 @@ use scandisk_core::{
 };
 
 use crate::actions;
+use crate::age_view::AgeView;
 use crate::format;
 use crate::home::{self, HomeAction};
+use crate::search_view::SearchView;
 use crate::style;
 use crate::treemap_view::{TreemapEvent, TreemapView};
 use crate::types_view::TypesView;
@@ -34,11 +36,14 @@ struct Job {
 }
 
 /// Un arbre affiché et son état.
-/// Onglet affiché pour une session.
+/// Onglet affiché pour une session (aussi choisi au lancement : `--types`, `--ages`,
+/// `--search`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
+pub enum Tab {
     Tree,
     Types,
+    Ages,
+    Search,
 }
 
 struct Session {
@@ -46,6 +51,8 @@ struct Session {
     tab: Tab,
     view: TreeView,
     types: TypesView,
+    ages: AgeView,
+    search: SearchView,
     treemap: TreemapView,
     /// Carte des tailles affichée sous l'arborescence.
     show_treemap: bool,
@@ -67,6 +74,8 @@ impl Session {
     fn tree_changed(&mut self) {
         self.view.invalidate();
         self.types.invalidate();
+        self.ages.invalidate();
+        self.search.invalidate();
         self.treemap.invalidate();
         self.error_paths = None;
     }
@@ -94,9 +103,8 @@ pub struct ScanDiskApp {
 }
 
 impl ScanDiskApp {
-    /// `initial` : dossier à analyser dès le démarrage ; `types_first` : ouvrir l'onglet
-    /// « Types de fichiers » plutôt que l'arborescence.
-    pub fn new(initial: Option<PathBuf>, types_first: bool) -> ScanDiskApp {
+    /// `initial` : dossier à analyser dès le démarrage ; `start_tab` : onglet ouvert.
+    pub fn new(initial: Option<PathBuf>, start_tab: Tab) -> ScanDiskApp {
         let mut app = ScanDiskApp {
             volumes: None,
             volumes_rx: None,
@@ -114,8 +122,8 @@ impl ScanDiskApp {
         app.refresh_volumes();
         if let Some(path) = initial {
             app.start_scan(&path);
-            if let (true, Some(session)) = (types_first, app.session.as_mut()) {
-                session.tab = Tab::Types;
+            if let Some(session) = app.session.as_mut() {
+                session.tab = start_tab;
             }
         }
         app
@@ -155,6 +163,8 @@ impl ScanDiskApp {
                     error_paths: None,
                     view: TreeView::default(),
                     types: TypesView::default(),
+                    ages: AgeView::default(),
+                    search: SearchView::default(),
                     treemap: TreemapView::default(),
                     show_treemap: true,
                     treemap_ratio: 0.5,
@@ -284,9 +294,9 @@ impl ScanDiskApp {
                 session.lock().detach(id);
                 session.view.forget(id);
                 session.tree_changed();
-                if session.types.selected_file == Some(id) {
-                    session.types.selected_file = None;
-                }
+                session.types.list.forget(id);
+                session.ages.list.forget(id);
+                session.search.list.forget(id);
                 self.info(format!("{} {}", text::GUI_TRASH_DONE, path.display()));
             }
             Err(err) => self.error(format!(
@@ -404,6 +414,8 @@ impl ScanDiskApp {
             if let Some(s) = self.session.as_mut() {
                 s.view.invalidate();
                 s.types.invalidate();
+                s.ages.invalidate();
+                s.search.invalidate();
             }
         }
     }
@@ -568,6 +580,8 @@ impl ScanDiskApp {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut session.tab, Tab::Tree, text::GUI_TAB_TREE);
                     ui.selectable_value(&mut session.tab, Tab::Types, text::GUI_TAB_TYPES);
+                    ui.selectable_value(&mut session.tab, Tab::Ages, text::GUI_TAB_AGES);
+                    ui.selectable_value(&mut session.tab, Tab::Search, text::GUI_TAB_SEARCH);
                     if session.tab == Tab::Tree {
                         ui.add_space(16.0);
                         ui.toggle_value(&mut session.show_treemap, text::GUI_TREEMAP_TOGGLE);
@@ -625,6 +639,16 @@ impl ScanDiskApp {
                                 }
                             }
                         }
+                    }
+                    Tab::Ages => {
+                        session
+                            .ages
+                            .show(ui, &tree, self.display, busy, &mut view_actions);
+                    }
+                    Tab::Search => {
+                        session
+                            .search
+                            .show(ui, &tree, self.display, busy, &mut view_actions);
                     }
                     Tab::Types => {
                         session
@@ -826,7 +850,7 @@ mod tests {
         fn new(dir: &Path) -> Harness {
             let mut h = Harness {
                 ctx: egui::Context::default(),
-                app: ScanDiskApp::new(Some(dir.to_path_buf()), false),
+                app: ScanDiskApp::new(Some(dir.to_path_buf()), Tab::Tree),
                 time: 0.0,
             };
             h.wait_idle();
@@ -1054,6 +1078,54 @@ mod tests {
     }
 
     #[test]
+    fn ages_and_search_tabs() {
+        use scandisk_core::filter::AgeBucket;
+        let dir = sample_dir("ages-search");
+        let mut h = Harness::new(&dir);
+        let names = |h: &Harness, rects: &[(NodeId, egui::Rect)]| -> Vec<String> {
+            let tree = h.session().lock();
+            rects
+                .iter()
+                .map(|(id, _)| tree.get(*id).name().to_string_lossy().into_owned())
+                .collect()
+        };
+
+        // Âge : tous les fichiers de test sont récents ; clic sur la tranche → ses fichiers.
+        h.app.session.as_mut().expect("session").tab = Tab::Ages;
+        h.frame(vec![]);
+        let first = h.session().ages.bucket_rects[0];
+        assert_eq!(first.0, AgeBucket::LessThanMonth);
+        assert!(first.1.width() > 300.0);
+        h.click(first.1.center(), PointerButton::Primary);
+        let listed = names(&h, &h.session().ages.list.rects);
+        assert_eq!(listed, ["big.bin", "Gamma.txt", "small.bin"]);
+
+        // Recherche : motif, puis taille minimale ; une taille illisible ne relance rien.
+        let session = h.app.session.as_mut().expect("session");
+        session.tab = Tab::Search;
+        session.search.pattern = "*.BIN".into();
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert_eq!(
+            names(&h, &h.session().search.list.rects),
+            ["big.bin", "small.bin"]
+        );
+        h.app.session.as_mut().expect("session").search.min_size = "1 Kio".into();
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert_eq!(names(&h, &h.session().search.list.rects), ["big.bin"]);
+        h.app.session.as_mut().expect("session").search.min_size = "douze".into();
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert_eq!(
+            names(&h, &h.session().search.list.rects),
+            ["big.bin"],
+            "résultat conservé"
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
     fn ctrl_wheel_zooms_within_bounds() {
         let dir = sample_dir("zoom");
         let mut h = Harness::new(&dir);
@@ -1122,7 +1194,7 @@ mod tests {
         let dir = sample_dir("types-first");
         let mut h = Harness {
             ctx: egui::Context::default(),
-            app: ScanDiskApp::new(Some(dir.clone()), true),
+            app: ScanDiskApp::new(Some(dir.clone()), Tab::Types),
             time: 0.0,
         };
         // Pas d'image supplémentaire après la fin du scan : seule celle qui constate la
@@ -1171,14 +1243,15 @@ mod tests {
         let files: Vec<NodeId> = h
             .session()
             .types
-            .file_rects
+            .list
+            .rects
             .iter()
             .map(|(id, _)| *id)
             .collect();
         assert_eq!(files, [h.id_of("Boite.PST"), h.id_of("cache.ost")]);
 
         // Double-clic sur un fichier : retour à l'arborescence, dépliée jusqu'à lui.
-        let pst_rect = h.session().types.file_rects[0].1;
+        let pst_rect = h.session().types.list.rects[0].1;
         assert!(
             pst_rect.width() > 300.0,
             "ligne de fichier de largeur {}",

@@ -1,0 +1,228 @@
+//! Onglet « Recherche » : filtres combinables (nom, taille minimale, date, type), total
+//! des fichiers retenus et liste des plus gros.
+
+use eframe::egui;
+use scandisk_core::analysis::SizeKind;
+use scandisk_core::categories::Category;
+use scandisk_core::filter::{
+    DateFilter, FileFilter, MONTH_DAYS, NamePattern, SearchResult, YEAR_DAYS, now_secs, search,
+};
+use scandisk_core::units::{format_percent, parse_size};
+use scandisk_core::{NodeId, Tree, format_size, text};
+
+use crate::file_list::FileList;
+use crate::format;
+use crate::style;
+use crate::view::{DisplayOptions, ViewAction};
+
+/// Nombre de fichiers listés.
+const FILES_SHOWN: usize = 500;
+
+/// Choix de date proposés.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DatePreset {
+    #[default]
+    Any,
+    NewerMonth,
+    NewerSixMonths,
+    OlderSixMonths,
+    OlderYear,
+    OlderThreeYears,
+}
+
+impl DatePreset {
+    const ALL: [DatePreset; 6] = [
+        DatePreset::Any,
+        DatePreset::NewerMonth,
+        DatePreset::NewerSixMonths,
+        DatePreset::OlderSixMonths,
+        DatePreset::OlderYear,
+        DatePreset::OlderThreeYears,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            DatePreset::Any => text::GUI_DATE_ANY,
+            DatePreset::NewerMonth => text::GUI_DATE_NEWER_MONTH,
+            DatePreset::NewerSixMonths => text::GUI_DATE_NEWER_6M,
+            DatePreset::OlderSixMonths => text::GUI_DATE_OLDER_6M,
+            DatePreset::OlderYear => text::GUI_DATE_OLDER_1Y,
+            DatePreset::OlderThreeYears => text::GUI_DATE_OLDER_3Y,
+        }
+    }
+
+    fn filter(self) -> DateFilter {
+        match self {
+            DatePreset::Any => DateFilter::Any,
+            DatePreset::NewerMonth => DateFilter::NewerThan(MONTH_DAYS),
+            DatePreset::NewerSixMonths => DateFilter::NewerThan(6 * MONTH_DAYS),
+            DatePreset::OlderSixMonths => DateFilter::OlderThan(6 * MONTH_DAYS),
+            DatePreset::OlderYear => DateFilter::OlderThan(YEAR_DAYS),
+            DatePreset::OlderThreeYears => DateFilter::OlderThan(3 * YEAR_DAYS),
+        }
+    }
+}
+
+/// État de l'onglet : saisies de l'utilisateur et dernier résultat.
+#[derive(Default)]
+pub struct SearchView {
+    pub pattern: String,
+    pub min_size: String,
+    pub date: DatePreset,
+    pub category: Option<Category>,
+    /// Filtre et taille de référence du dernier résultat (`None` : à recalculer).
+    applied: Option<(FileFilter, SizeKind)>,
+    result: SearchResult,
+    pub list: FileList,
+}
+
+impl SearchView {
+    /// L'arbre a changé : la recherche sera relancée au prochain affichage.
+    pub fn invalidate(&mut self) {
+        self.applied = None;
+    }
+
+    /// Filtre correspondant aux saisies ; `Err` si la taille est illisible.
+    fn filter(&self) -> Result<FileFilter, ()> {
+        let min_size = if self.min_size.trim().is_empty() {
+            0
+        } else {
+            parse_size(&self.min_size).ok_or(())?
+        };
+        Ok(FileFilter {
+            pattern: NamePattern::parse(&self.pattern),
+            min_size,
+            date: self.date.filter(),
+            category: self.category,
+        })
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        tree: &Tree,
+        opts: DisplayOptions,
+        busy: bool,
+        actions: &mut Vec<ViewAction>,
+    ) {
+        let filter = self.filter_bar(ui);
+        ui.add_space(6.0);
+        if busy {
+            ui.label(text::GUI_SEARCH_WAIT);
+            return;
+        }
+        // Relance la recherche seulement si un critère a changé.
+        if let Ok(filter) = filter {
+            if self.applied.as_ref() != Some(&(filter.clone(), opts.basis)) {
+                self.result = search(
+                    tree,
+                    NodeId::ROOT,
+                    &filter,
+                    FILES_SHOWN,
+                    opts.basis,
+                    now_secs(),
+                );
+                self.applied = Some((filter, opts.basis));
+            }
+        }
+        let whole = opts.basis.of(tree.root());
+        let found = self.result.total.size(opts.basis);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} {} · {}",
+                    format::count(self.result.total.files),
+                    text::GUI_SEARCH_RESULT,
+                    format_size(found, opts.units),
+                ))
+                .strong()
+                .size(15.0),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "({} {}) — {} {}",
+                    format_percent(found, whole),
+                    text::GUI_SEARCH_OF_TOTAL,
+                    format::count(self.result.largest.len() as u64),
+                    text::GUI_SEARCH_SHOWN
+                ))
+                .weak(),
+            );
+        });
+        ui.add_space(4.0);
+        let files = self.result.largest.clone();
+        self.list
+            .show(ui, "search-files", tree, &files, opts, busy, actions);
+    }
+
+    /// Barre de filtres. Renvoie le filtre saisi (ou une erreur de taille).
+    fn filter_bar(&mut self, ui: &mut egui::Ui) -> Result<FileFilter, ()> {
+        // Chaque libellé reste collé à son champ quand la barre passe à la ligne.
+        ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(text::GUI_SEARCH_NAME);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.pattern)
+                        .hint_text(text::GUI_SEARCH_NAME_HINT)
+                        .desired_width(220.0),
+                )
+                .on_hover_text(text::GUI_SEARCH_NAME_TIP);
+            });
+            ui.add_space(8.0);
+
+            ui.horizontal(|ui| {
+                ui.label(text::GUI_SEARCH_MIN_SIZE);
+                let invalid = self.filter().is_err();
+                let mut edit = egui::TextEdit::singleline(&mut self.min_size)
+                    .hint_text(text::GUI_SEARCH_MIN_HINT)
+                    .desired_width(100.0);
+                if invalid {
+                    edit = edit.text_color(ui.visuals().error_fg_color);
+                }
+                let response = ui.add(edit);
+                if invalid {
+                    response.on_hover_text(text::GUI_SEARCH_SIZE_INVALID);
+                }
+            });
+            ui.add_space(8.0);
+
+            ui.horizontal(|ui| {
+                ui.label(text::GUI_SEARCH_DATE);
+                egui::ComboBox::from_id_salt("search-date")
+                    .selected_text(self.date.label())
+                    .show_ui(ui, |ui| {
+                        for preset in DatePreset::ALL {
+                            ui.selectable_value(&mut self.date, preset, preset.label());
+                        }
+                    });
+            });
+            ui.add_space(8.0);
+
+            ui.horizontal(|ui| {
+                ui.label(text::GUI_SEARCH_TYPE);
+                let current = self
+                    .category
+                    .map_or(text::GUI_SEARCH_ALL_TYPES, Category::label);
+                egui::ComboBox::from_id_salt("search-type")
+                    .selected_text(current)
+                    .width(220.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.category, None, text::GUI_SEARCH_ALL_TYPES);
+                        for category in Category::ALL {
+                            let label =
+                                format!("{}  {}", style::category_icon(category), category.label());
+                            ui.selectable_value(&mut self.category, Some(category), label);
+                        }
+                    });
+            });
+            ui.add_space(8.0);
+            if ui.button(text::GUI_SEARCH_CLEAR).clicked() {
+                self.pattern.clear();
+                self.min_size.clear();
+                self.date = DatePreset::Any;
+                self.category = None;
+            }
+        });
+        self.filter()
+    }
+}

@@ -1,0 +1,198 @@
+//! Onglet « Âge des fichiers » : place occupée selon la date de dernière modification
+//! (moins d'un mois… plus de 3 ans) et plus gros fichiers de la tranche sélectionnée.
+
+use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
+use scandisk_core::analysis::largest_files_where;
+use scandisk_core::categories::TypeTotal;
+use scandisk_core::filter::{AgeBucket, age_stats, now_secs};
+use scandisk_core::units::format_percent;
+use scandisk_core::{NodeId, Tree, format_size, text};
+
+use crate::file_list::{FileList, header, row_background};
+use crate::format;
+use crate::style;
+use crate::view::{DisplayOptions, ROW_HEIGHT, ViewAction, percent_bar};
+
+/// Nombre de fichiers listés pour la tranche sélectionnée.
+const FILES_SHOWN: usize = 200;
+/// Colonnes numériques : taille, allouée, %, fichiers.
+const COLUMNS: [f32; 4] = [86.0, 86.0, 130.0, 84.0];
+/// Largeur minimale du libellé de tranche.
+const LABEL_MIN: f32 = 200.0;
+
+/// État de l'onglet.
+#[derive(Default)]
+pub struct AgeView {
+    stats: Option<Vec<(AgeBucket, TypeTotal)>>,
+    pub selected: Option<AgeBucket>,
+    files: Option<Vec<NodeId>>,
+    pub list: FileList,
+    /// Rectangles des lignes au dernier affichage (tests).
+    pub(crate) bucket_rects: Vec<(AgeBucket, Rect)>,
+}
+
+impl AgeView {
+    /// L'arbre a changé : tout sera recalculé au prochain affichage.
+    pub fn invalidate(&mut self) {
+        self.stats = None;
+        self.files = None;
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        tree: &Tree,
+        opts: DisplayOptions,
+        busy: bool,
+        actions: &mut Vec<ViewAction>,
+    ) {
+        self.bucket_rects.clear();
+        if busy {
+            ui.add_space(12.0);
+            ui.label(text::GUI_AGES_WAIT);
+            return;
+        }
+        let now = now_secs();
+        let stats = self
+            .stats
+            .get_or_insert_with(|| age_stats(tree, NodeId::ROOT, now))
+            .clone();
+        if self.files.is_none() {
+            self.files = self.selected.map(|bucket| {
+                largest_files_where(tree, NodeId::ROOT, FILES_SHOWN, opts.basis, |node| {
+                    AgeBucket::of(node.modified_secs(), now) == bucket
+                })
+            });
+        }
+
+        let total_width = ui.available_width();
+        let table_min = LABEL_MIN + COLUMNS.iter().sum::<f32>();
+        let left = (total_width * 0.5)
+            .max(table_min)
+            .min((total_width - 360.0).max(table_min));
+        let height = ui.available_height();
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(left, height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(left);
+                    self.table(ui, &stats, opts);
+                },
+            );
+            ui.separator();
+            ui.vertical(|ui| match self.files.clone() {
+                None => {
+                    ui.add_space(12.0);
+                    ui.label(text::GUI_AGES_PICK);
+                }
+                Some(files) => {
+                    let label = self.selected.map(AgeBucket::label).unwrap_or_default();
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} : {label} ({})",
+                            text::GUI_TYPES_FILES_TITLE,
+                            format::count(files.len() as u64)
+                        ))
+                        .strong(),
+                    );
+                    if files.is_empty() {
+                        ui.label(text::GUI_TYPES_EMPTY);
+                    } else {
+                        self.list
+                            .show(ui, "ages-files", tree, &files, opts, busy, actions);
+                    }
+                }
+            });
+        });
+    }
+
+    fn table(&mut self, ui: &mut egui::Ui, stats: &[(AgeBucket, TypeTotal)], opts: DisplayOptions) {
+        let whole: u64 = stats.iter().map(|(_, t)| t.size(opts.basis)).sum();
+        let label_width = (ui.available_width() - COLUMNS.iter().sum::<f32>()).max(LABEL_MIN);
+        header(
+            ui,
+            label_width,
+            &[
+                text::GUI_COL_SIZE,
+                text::GUI_COL_ALLOCATED,
+                text::GUI_COL_SHARE,
+                text::GUI_COL_FILES,
+            ],
+            &COLUMNS,
+            text::GUI_COL_AGE,
+        );
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (index, &(bucket, total)) in stats.iter().enumerate() {
+            let (rect, response) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), Sense::click());
+            self.bucket_rects.push((bucket, rect));
+            let visuals = ui.visuals().clone();
+            let painter = ui.painter_at(rect);
+            let selected = self.selected == Some(bucket);
+            row_background(
+                &painter,
+                rect,
+                index,
+                selected,
+                response.hovered(),
+                &visuals,
+            );
+            let color = if selected {
+                visuals.selection.stroke.color
+            } else {
+                visuals.text_color()
+            };
+            let font = FontId::proportional(13.5);
+            let swatch = Rect::from_center_size(
+                Pos2::new(rect.left() + 14.0, rect.center().y),
+                Vec2::splat(10.0),
+            );
+            painter.rect_filled(swatch, 3.0, style::age_color(bucket));
+            painter.text(
+                Pos2::new(rect.left() + 28.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                bucket.label(),
+                font.clone(),
+                color,
+            );
+            let size = total.size(opts.basis);
+            let values = [
+                format_size(total.logical, opts.units),
+                format_size(total.allocated, opts.units),
+                format_percent(size, whole),
+                format::count(total.files),
+            ];
+            let mut x = rect.left() + label_width;
+            for (i, value) in values.iter().enumerate() {
+                let cell = Rect::from_min_size(
+                    Pos2::new(x, rect.top()),
+                    Vec2::new(COLUMNS[i], rect.height()),
+                );
+                x += COLUMNS[i];
+                if i == 2 {
+                    percent_bar(
+                        &painter,
+                        cell,
+                        size,
+                        whole,
+                        &visuals,
+                        style::age_color(bucket),
+                    );
+                }
+                painter.with_clip_rect(cell).text(
+                    Pos2::new(cell.right() - 6.0, cell.center().y),
+                    Align2::RIGHT_CENTER,
+                    value,
+                    font.clone(),
+                    color,
+                );
+            }
+            if response.clicked() && !selected {
+                self.selected = Some(bucket);
+                self.files = None;
+                self.list.selected = None;
+            }
+        }
+    }
+}

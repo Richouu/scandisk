@@ -6,6 +6,7 @@
 pub mod analysis;
 pub mod categories;
 pub mod export;
+pub mod filter;
 pub mod handle;
 pub mod model;
 pub mod platform;

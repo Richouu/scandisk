@@ -99,6 +99,19 @@ pub fn category_color(category: Category) -> Color32 {
     }
 }
 
+/// Couleur d'une tranche d'âge : du turquoise (récent) au rouge (très ancien).
+pub fn age_color(bucket: scandisk_core::filter::AgeBucket) -> Color32 {
+    use scandisk_core::filter::AgeBucket;
+    match bucket {
+        AgeBucket::LessThanMonth => ACCENT,
+        AgeBucket::OneToSixMonths => Color32::from_rgb(0x2f, 0x86, 0xe0),
+        AgeBucket::SixToTwelveMonths => Color32::from_rgb(0x8a, 0x6c, 0xe8),
+        AgeBucket::OneToThreeYears => Color32::from_rgb(0xf0, 0x9a, 0x2a),
+        AgeBucket::MoreThanThreeYears => Color32::from_rgb(0xe0, 0x4b, 0x3c),
+        AgeBucket::Unknown => Color32::from_rgb(0x9a, 0xa3, 0xad),
+    }
+}
+
 /// Icône d'une catégorie de fichiers.
 pub fn category_icon(category: Category) -> &'static str {
     match category {

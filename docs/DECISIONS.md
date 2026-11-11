@@ -196,6 +196,34 @@ Demandée explicitement avant la validation de la phase 2. Elle reprend le point
 - Survol : bulle avec le nom, le chemin, la taille et la part de la vue. Fil d'Ariane cliquable de la racine de l'analyse jusqu'au dossier affiché.
 - Testé sans fenêtre : clic → sélection dans l'arborescence, double-clic → entrée dans le dossier et dépliage de l'arborescence, fil d'Ariane → retour à la racine, carte masquée.
 
+## 2026-11-11 — Phase 4 : analyses (âge, recherche, filtres)
+
+La répartition par type avait été avancée le 2026-11-10 (section plus haut). Cette étape ajoute le reste de la phase 4.
+
+### Moteur (`filter.rs`)
+- **Tranches d'âge** de la dernière modification : moins d'un mois, 1–6 mois, 6–12 mois, 1–3 ans, plus de 3 ans, avec un mois compté pour 30 jours et une année pour 365. Les dates futures (horloge déréglée, fichiers copiés depuis un autre fuseau) comptent comme récentes. Une tranche « Date inconnue » n'apparaît que si elle n'est pas vide. Le total des tranches est égal à la taille du dossier (vérifié par un test sur des fichiers datés avec `File::set_modified`).
+- **Filtre combiné** `FileFilter` : motif de nom, taille minimale (selon la taille de référence choisie), ancienneté (« modifié il y a moins / plus de N jours » ; une date inconnue n'est jamais retenue par « plus de ») et catégorie. `search` renvoie le total de **tous** les fichiers retenus et les N plus gros.
+- **Motifs sans dépendance** (`globset` n'est pas dans la liste autorisée) :
+  - `*` et `?`, plusieurs motifs séparés par `;` ou `,`, sans tenir compte de la casse ;
+  - correspondance en temps linéaire (retour arrière sur la dernière étoile) ;
+  - **un motif sans joker cherche le texte n'importe où dans le nom** : « rapport » trouve « Rapport_2024.pdf ». C'est ce qu'attend quelqu'un qui tape un mot, plutôt qu'une correspondance exacte du nom entier.
+- **Tailles saisies** (`units::parse_size`) : virgule ou point décimal. `K`, `M`, `G`, `T` et `Kio`, `Mio`… sont binaires ; `Ko`, `Mo`, `Go`, `To` (et `KB`, `MB`…) sont décimaux, cohérents avec l'affichage.
+- La recherche des plus gros fichiers existait en deux exemplaires (tout l'arbre, et par type) ; elle est devenue une seule fonction à critère, `largest_files_where`.
+
+### CLI
+- `--ages` affiche la répartition par âge.
+- `--pattern`, `--min-size`, `--older-than JOURS` et `--newer-than JOURS` filtrent la liste `--top` et affichent le nombre et la taille totale des fichiers trouvés. Exemple réel : `--pattern '*.zip;*.rar' --min-size 1G` trouve 11 fichiers pour 94,7 Gio dans `/home/raphael`.
+
+### Interface
+- Onglet **« Âge des fichiers »** : tranches colorées du turquoise (récent) au rouge (très ancien) ; un clic sur une tranche liste ses 200 plus gros fichiers.
+- Onglet **« Recherche »** :
+  - filtres nom, taille minimale (en rouge, avec une explication au survol, si la saisie est illisible ; le dernier résultat valide reste alors affiché), date (préréglages) et type ;
+  - total des fichiers trouvés et part de l'analyse, puis les 500 plus gros ;
+  - la recherche n'est relancée que si un critère change.
+- La liste de fichiers (colonnes, sélection, double-clic vers l'arborescence, menu contextuel) est un composant partagé par les onglets Types, Âge et Recherche (`file_list.rs`).
+- Lancement direct sur un onglet : `scandisk --types | --ages | --search <dossier>`.
+- **À savoir** : le nombre de fichiers de la recherche (1 213 938 sur `/home/raphael`) est inférieur à celui du résumé (1 268 570). La recherche ne compte pas les doublons de liens durs ni les liens symboliques, comme les totaux de taille. Les tailles, elles, concordent (100 %).
+
 ## Benchmarks
 
 Machine : processeur x86-64 à 8 cœurs (16 threads), NVMe, btrfs avec compression.

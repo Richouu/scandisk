@@ -211,3 +211,49 @@ pub const GUI_TREEMAP_ZOOM: &str = "🔍 Entrer dans ce dossier";
 pub const GUI_TREEMAP_EMPTY: &str = "Rien à afficher : dossier vide.";
 pub const GUI_TREEMAP_OF_VIEW: &str = "de la vue";
 pub const GUI_TREEMAP_WAIT: &str = "La carte s'affichera à la fin de l'analyse.";
+
+// --- Âge des fichiers et recherche -----------------------------------------------------
+
+pub const AGE_LESS_MONTH: &str = "Moins d'un mois";
+pub const AGE_1_6_MONTHS: &str = "1 à 6 mois";
+pub const AGE_6_12_MONTHS: &str = "6 à 12 mois";
+pub const AGE_1_3_YEARS: &str = "1 à 3 ans";
+pub const AGE_MORE_3_YEARS: &str = "Plus de 3 ans";
+pub const AGE_UNKNOWN: &str = "Date inconnue";
+pub const CLI_ARG_AGES: &str = "Afficher la répartition par âge de dernière modification";
+pub const CLI_ARG_PATTERN: &str =
+    "Ne lister (--top) que les fichiers dont le nom correspond : *.log, IMG_????.jpg, *.pst;*.ost…";
+pub const CLI_ARG_MIN_SIZE: &str =
+    "Ne lister (--top) que les fichiers d'au moins cette taille : 100M, 2G, 500Ko…";
+pub const CLI_ARG_OLDER: &str =
+    "Ne lister (--top) que les fichiers non modifiés depuis au moins N jours";
+pub const CLI_ARG_NEWER: &str =
+    "Ne lister (--top) que les fichiers modifiés depuis moins de N jours";
+pub const CLI_AGES_TITLE: &str = "Répartition par âge de dernière modification";
+pub const CLI_FILTER_MATCHES: &str = "fichiers correspondent au filtre, pour";
+pub const CLI_ERR_SIZE: &str = "taille invalide (exemples : 100M, 2G, 500Ko)";
+pub const GUI_TAB_AGES: &str = "📅 Âge des fichiers";
+pub const GUI_TAB_SEARCH: &str = "🔎 Recherche";
+pub const GUI_COL_AGE: &str = "Dernière modification";
+pub const GUI_AGES_WAIT: &str = "La répartition par âge sera calculée à la fin de l'analyse.";
+pub const GUI_AGES_PICK: &str = "Sélectionnez une tranche d'âge pour voir ses plus gros fichiers.";
+pub const GUI_SEARCH_WAIT: &str = "La recherche sera disponible à la fin de l'analyse.";
+pub const GUI_SEARCH_NAME: &str = "Nom :";
+pub const GUI_SEARCH_NAME_HINT: &str = "*.log ; *.pst ; rapport…";
+pub const GUI_SEARCH_NAME_TIP: &str = "* = n'importe quelle suite, ? = un caractère, plusieurs motifs séparés par ; — sans joker, le texte est cherché n'importe où dans le nom. Majuscules ignorées.";
+pub const GUI_SEARCH_MIN_SIZE: &str = "Taille min. :";
+pub const GUI_SEARCH_MIN_HINT: &str = "ex. 100 Mio";
+pub const GUI_SEARCH_SIZE_INVALID: &str = "Taille invalide (exemples : 100 Mio, 2G, 500 Ko)";
+pub const GUI_SEARCH_DATE: &str = "Modifié :";
+pub const GUI_SEARCH_TYPE: &str = "Type :";
+pub const GUI_SEARCH_ALL_TYPES: &str = "Tous les types";
+pub const GUI_SEARCH_CLEAR: &str = "✖ Effacer les filtres";
+pub const GUI_SEARCH_RESULT: &str = "fichiers correspondent";
+pub const GUI_SEARCH_OF_TOTAL: &str = "de l'analyse";
+pub const GUI_SEARCH_SHOWN: &str = "plus gros affichés";
+pub const GUI_DATE_ANY: &str = "N'importe quand";
+pub const GUI_DATE_NEWER_MONTH: &str = "Il y a moins d'un mois";
+pub const GUI_DATE_NEWER_6M: &str = "Il y a moins de 6 mois";
+pub const GUI_DATE_OLDER_6M: &str = "Il y a plus de 6 mois";
+pub const GUI_DATE_OLDER_1Y: &str = "Il y a plus d'un an";
+pub const GUI_DATE_OLDER_3Y: &str = "Il y a plus de 3 ans";

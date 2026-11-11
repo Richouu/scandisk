@@ -444,3 +444,58 @@ fn type_statistics_match_folder_totals() {
     );
     assert_eq!(zips.len(), 1, "le doublon de lien dur n'est pas listé");
 }
+
+#[test]
+fn ages_and_filtered_search() {
+    use scandisk_core::SizeKind;
+    use scandisk_core::filter::{
+        AgeBucket, DateFilter, FileFilter, NamePattern, age_stats, now_secs, search,
+    };
+    use std::time::{Duration as D, SystemTime};
+
+    let tmp = TempDir::new();
+    let day = 86_400;
+    let set_age = |name: &str, len: usize, days: u64| {
+        let path = tmp.path().join(name);
+        write_file(&path, len);
+        let when = SystemTime::now() - D::from_secs(days * day);
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+    };
+    set_age("logs/recent.log", 1_000, 2);
+    set_age("logs/vieux.log", 50_000, 500);
+    set_age("logs/tres_vieux.log", 200_000, 2_000);
+    set_age("photos/IMG_0001.jpg", 80_000, 100);
+
+    let out = run_default(tmp.path());
+    let now = now_secs();
+    let ages = age_stats(&out.tree, NodeId::ROOT, now);
+    let by = |b: AgeBucket| ages.iter().find(|(x, _)| *x == b).map(|(_, t)| *t).unwrap();
+    assert_eq!(by(AgeBucket::LessThanMonth).logical, 1_000);
+    assert_eq!(by(AgeBucket::OneToSixMonths).logical, 80_000);
+    assert_eq!(by(AgeBucket::OneToThreeYears).logical, 50_000);
+    assert_eq!(by(AgeBucket::MoreThanThreeYears).logical, 200_000);
+    let all: u64 = ages.iter().map(|(_, t)| t.logical).sum();
+    assert_eq!(all, out.tree.root().logical);
+
+    // Journaux de plus de 10 Kio non modifiés depuis plus d'un an.
+    let filter = FileFilter {
+        pattern: NamePattern::parse("*.LOG"),
+        min_size: 10_000,
+        date: DateFilter::OlderThan(365),
+        category: None,
+    };
+    let result = search(&out.tree, NodeId::ROOT, &filter, 10, SizeKind::Logical, now);
+    assert_eq!(result.total.files, 2);
+    assert_eq!(result.total.logical, 250_000);
+    let names: Vec<_> = result
+        .largest
+        .iter()
+        .map(|&id| out.tree.get(id).name().to_owned())
+        .collect();
+    assert_eq!(names, ["tres_vieux.log", "vieux.log"]);
+}

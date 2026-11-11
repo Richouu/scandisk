@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use scandisk_core::analysis::{error_nodes, largest_files, sorted_children};
+use scandisk_core::analysis::{error_nodes, sorted_children};
 use scandisk_core::categories::type_stats;
 use scandisk_core::export::{self, ExportMeta, flag_labels};
-use scandisk_core::units::format_percent;
+use scandisk_core::filter::{DateFilter, FileFilter, NamePattern, age_stats, now_secs, search};
+use scandisk_core::units::{format_percent, parse_size};
 use scandisk_core::{
     NodeId, ProgressSnapshot, ScanEvent, ScanOptions, SizeKind, Tree, UnitSystem, format_size,
     spawn_scan, text,
@@ -51,6 +52,16 @@ struct Args {
     show_errors: bool,
     #[arg(long, help = text::CLI_ARG_TYPES)]
     types: bool,
+    #[arg(long, help = text::CLI_ARG_AGES)]
+    ages: bool,
+    #[arg(long, value_name = "MOTIF", help = text::CLI_ARG_PATTERN)]
+    pattern: Option<String>,
+    #[arg(long, value_name = "TAILLE", value_parser = parse_size_arg, help = text::CLI_ARG_MIN_SIZE)]
+    min_size: Option<u64>,
+    #[arg(long, value_name = "JOURS", help = text::CLI_ARG_OLDER, conflicts_with = "newer_than")]
+    older_than: Option<u32>,
+    #[arg(long, value_name = "JOURS", help = text::CLI_ARG_NEWER)]
+    newer_than: Option<u32>,
     #[arg(long, short, help = text::CLI_ARG_QUIET)]
     quiet: bool,
 }
@@ -238,8 +249,11 @@ fn print_report(
     if args.types {
         print_types(&mut out, tree, view)?;
     }
+    if args.ages {
+        print_ages(&mut out, tree, view)?;
+    }
     if args.top > 0 {
-        print_top(&mut out, tree, args.top, view)?;
+        print_top(&mut out, tree, args.top, &file_filter(args), view)?;
     }
     if args.show_errors && progress.errors > 0 {
         writeln!(out, "\n{}", text::CLI_ERRORS_TITLE)?;
@@ -349,8 +363,63 @@ fn print_types(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()>
     Ok(())
 }
 
-fn print_top(out: &mut impl Write, tree: &Tree, n: usize, view: &View) -> io::Result<()> {
-    let top = largest_files(tree, n, view.sort);
+/// Lecture d'une taille en argument (« 100M », « 2 Go »…).
+fn parse_size_arg(input: &str) -> Result<u64, String> {
+    parse_size(input).ok_or_else(|| text::CLI_ERR_SIZE.to_string())
+}
+
+/// Filtre des fichiers listés par `--top`, d'après les arguments.
+fn file_filter(args: &Args) -> FileFilter {
+    let date = match (args.older_than, args.newer_than) {
+        (Some(days), _) => DateFilter::OlderThan(days),
+        (None, Some(days)) => DateFilter::NewerThan(days),
+        (None, None) => DateFilter::Any,
+    };
+    FileFilter {
+        pattern: args.pattern.as_deref().and_then(NamePattern::parse),
+        min_size: args.min_size.unwrap_or(0),
+        date,
+        category: None,
+    }
+}
+
+fn print_ages(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> {
+    let ages = age_stats(tree, NodeId::ROOT, now_secs());
+    let whole: u64 = ages.iter().map(|(_, t)| t.size(view.sort)).sum();
+    writeln!(out, "\n{}", text::CLI_AGES_TITLE)?;
+    for (bucket, total) in ages {
+        writeln!(
+            out,
+            "{:>11} {:>11} {:>8} {:>10}  {}",
+            view.size(total.logical),
+            view.size(total.allocated),
+            format_percent(total.size(view.sort), whole),
+            total.files,
+            bucket.label()
+        )?;
+    }
+    Ok(())
+}
+
+fn print_top(
+    out: &mut impl Write,
+    tree: &Tree,
+    n: usize,
+    filter: &FileFilter,
+    view: &View,
+) -> io::Result<()> {
+    let filtered = *filter != FileFilter::default();
+    let result = search(tree, NodeId::ROOT, filter, n, view.sort, now_secs());
+    let top = result.largest;
+    if filtered {
+        writeln!(
+            out,
+            "\n{} {} {}",
+            result.total.files,
+            text::CLI_FILTER_MATCHES,
+            view.size(result.total.size(view.sort))
+        )?;
+    }
     if top.is_empty() {
         return Ok(());
     }

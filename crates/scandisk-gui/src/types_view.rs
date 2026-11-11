@@ -10,11 +10,10 @@ use scandisk_core::categories::{
 use scandisk_core::units::format_percent;
 use scandisk_core::{NodeId, Tree, format_size, text};
 
+use crate::file_list::{FileList, header, row_background};
 use crate::format;
 use crate::style;
-use crate::view::{
-    DisplayOptions, INDENT, ROW_HEIGHT, ViewAction, context_menu, percent_bar, triangle,
-};
+use crate::view::{DisplayOptions, INDENT, ROW_HEIGHT, ViewAction, percent_bar, triangle};
 
 /// Nombre de fichiers listés pour le type sélectionné.
 const FILES_SHOWN: usize = 200;
@@ -24,8 +23,6 @@ const TYPE_COLUMNS: [f32; 4] = [86.0, 86.0, 130.0, 84.0];
 const TYPE_NAME_MIN: f32 = 300.0;
 /// Largeur minimale laissée à la liste des fichiers.
 const FILES_MIN_WIDTH: f32 = 360.0;
-/// Largeurs des colonnes de la liste des fichiers : taille, allouée, date.
-const FILE_COLUMNS: [f32; 3] = [92.0, 92.0, 128.0];
 
 /// Une ligne du tableau des types.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,10 +44,10 @@ pub struct TypesView {
     expanded: HashSet<Category>,
     pub selected: Option<TypeFilter>,
     files: Option<Vec<NodeId>>,
-    pub selected_file: Option<NodeId>,
+    /// Liste des plus gros fichiers du type sélectionné.
+    pub list: FileList,
     /// Rectangles du dernier affichage (tests) : lignes de types, lignes de fichiers.
     pub(crate) type_rects: Vec<(TypeFilter, Rect)>,
-    pub(crate) file_rects: Vec<(NodeId, Rect)>,
 }
 
 impl Default for TypesView {
@@ -61,9 +58,8 @@ impl Default for TypesView {
             expanded: HashSet::new(),
             selected: None,
             files: None,
-            selected_file: None,
+            list: FileList::default(),
             type_rects: Vec::new(),
-            file_rects: Vec::new(),
         }
     }
 }
@@ -80,7 +76,7 @@ impl TypesView {
     pub fn set_scope(&mut self, scope: NodeId) {
         self.scope = scope;
         self.selected = None;
-        self.selected_file = None;
+        self.list.selected = None;
         self.invalidate();
     }
 
@@ -139,7 +135,6 @@ impl TypesView {
         actions: &mut Vec<ViewAction>,
     ) {
         self.type_rects.clear();
-        self.file_rects.clear();
         if busy {
             ui.add_space(12.0);
             ui.label(text::GUI_TYPES_WAIT);
@@ -226,7 +221,7 @@ impl TypesView {
             );
             if response.clicked() {
                 self.selected = Some(TypeFilter::Category(category));
-                self.selected_file = None;
+                self.list.selected = None;
                 self.files = None;
             }
             response.on_hover_text(format!(
@@ -375,7 +370,7 @@ impl TypesView {
             .is_some_and(|p| p.x >= arrow_x - 2.0 && p.x < arrow_x + INDENT);
         if response.clicked() && !selected {
             self.selected = Some(row.filter.clone());
-            self.selected_file = None;
+            self.list.selected = None;
             self.files = None;
         }
         if let TypeFilter::Category(category) = row.filter {
@@ -417,167 +412,7 @@ impl TypesView {
             ui.label(text::GUI_TYPES_EMPTY);
             return;
         }
-        let path_width = (ui.available_width() - FILE_COLUMNS.iter().sum::<f32>()).max(160.0);
-        let mut widths = FILE_COLUMNS.to_vec();
-        widths.push(path_width);
-        header(
-            ui,
-            0.0,
-            &[
-                text::GUI_COL_SIZE,
-                text::GUI_COL_ALLOCATED,
-                text::GUI_COL_MODIFIED,
-                text::GUI_COL_PATH,
-            ],
-            &widths,
-            "",
-        );
-        ui.spacing_mut().item_spacing.y = 0.0;
-        egui::ScrollArea::vertical()
-            .id_salt("types-files")
-            .auto_shrink([false, false])
-            .show_rows(ui, ROW_HEIGHT, files.len(), |ui, range| {
-                for index in range {
-                    if let Some(&id) = files.get(index) {
-                        self.file_row(ui, tree, index, id, &widths, opts, busy, actions);
-                    }
-                }
-            });
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn file_row(
-        &mut self,
-        ui: &mut egui::Ui,
-        tree: &Tree,
-        index: usize,
-        id: NodeId,
-        widths: &[f32],
-        opts: DisplayOptions,
-        busy: bool,
-        actions: &mut Vec<ViewAction>,
-    ) {
-        let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), Sense::click());
-        self.file_rects.push((id, rect));
-        let node = tree.get(id);
-        let visuals = ui.visuals().clone();
-        let painter = ui.painter_at(rect);
-        let selected = self.selected_file == Some(id);
-        row_background(
-            &painter,
-            rect,
-            index,
-            selected,
-            response.hovered(),
-            &visuals,
-        );
-        let color = if selected {
-            visuals.selection.stroke.color
-        } else {
-            visuals.text_color()
-        };
-        let font = FontId::proportional(13.5);
-        let values = [
-            format_size(node.logical, opts.units),
-            format_size(node.allocated, opts.units),
-            format::date(node.modified_secs()),
-            tree.path(id).to_string_lossy().into_owned(),
-        ];
-        let mut x = rect.left();
-        for (i, value) in values.iter().enumerate() {
-            let cell = Rect::from_min_size(
-                Pos2::new(x, rect.top()),
-                Vec2::new(widths[i], rect.height()),
-            );
-            x += widths[i];
-            let (pos, align) = if i == 3 {
-                (
-                    Pos2::new(cell.left() + 8.0, cell.center().y),
-                    Align2::LEFT_CENTER,
-                )
-            } else {
-                (
-                    Pos2::new(cell.right() - 6.0, cell.center().y),
-                    Align2::RIGHT_CENTER,
-                )
-            };
-            painter
-                .with_clip_rect(cell)
-                .text(pos, align, value, font.clone(), color);
-        }
-        if response.clicked() || response.secondary_clicked() {
-            self.selected_file = Some(id);
-        }
-        if response.double_clicked() {
-            actions.push(ViewAction::ShowInTree(id));
-        }
-        response.context_menu(|ui| {
-            self.selected_file = Some(id);
-            context_menu(ui, id, false, false, busy, actions);
-        });
-    }
-}
-
-/// En-tête simple (non triable) : une colonne de libellé optionnelle puis des colonnes
-/// alignées à droite, sauf la dernière quand `first_width` vaut 0 (liste des fichiers).
-fn header(ui: &mut egui::Ui, first_width: f32, labels: &[&str], widths: &[f32], first: &str) {
-    let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), ROW_HEIGHT + 2.0),
-        Sense::hover(),
-    );
-    let visuals = ui.visuals().clone();
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
-    let font = FontId::proportional(13.0);
-    let color = visuals.strong_text_color();
-    if first_width > 0.0 {
-        painter.text(
-            Pos2::new(rect.left() + 8.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            first,
-            font.clone(),
-            color,
-        );
-    }
-    let mut x = rect.left() + first_width;
-    for (i, label) in labels.iter().enumerate() {
-        let cell = Rect::from_min_size(
-            Pos2::new(x, rect.top()),
-            Vec2::new(widths[i], rect.height()),
-        );
-        x += widths[i];
-        let last_text_column = first_width == 0.0 && i == labels.len() - 1;
-        let (pos, align) = if last_text_column {
-            (
-                Pos2::new(cell.left() + 8.0, cell.center().y),
-                Align2::LEFT_CENTER,
-            )
-        } else {
-            (
-                Pos2::new(cell.right() - 6.0, cell.center().y),
-                Align2::RIGHT_CENTER,
-            )
-        };
-        painter
-            .with_clip_rect(cell)
-            .text(pos, align, *label, font.clone(), color);
-    }
-}
-
-fn row_background(
-    painter: &egui::Painter,
-    rect: Rect,
-    index: usize,
-    selected: bool,
-    hovered: bool,
-    visuals: &egui::Visuals,
-) {
-    if selected {
-        painter.rect_filled(rect, 0.0, visuals.selection.bg_fill);
-    } else if hovered {
-        painter.rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
-    } else if index % 2 == 1 {
-        painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
+        self.list
+            .show(ui, "types-files", tree, &files, opts, busy, actions);
     }
 }

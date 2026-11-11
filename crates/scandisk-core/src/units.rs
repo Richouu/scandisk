@@ -60,6 +60,37 @@ pub fn format_percent(part: u64, whole: u64) -> String {
     format!("{pct:.1} %").replacen('.', ",", 1)
 }
 
+/// Lit une taille saisie : nombre (virgule ou point) suivi d'une unité facultative.
+/// `K`, `M`, `G`, `T` et `Kio`, `Mio`… sont binaires (1 Mio = 1 048 576 octets) ;
+/// `Ko`, `Mo`, `Go`, `To` (et `KB`, `MB`…) sont décimaux, comme à l'affichage.
+/// Sans unité : octets. `None` si la saisie est invalide.
+pub fn parse_size(input: &str) -> Option<u64> {
+    let input = input.trim().replace(',', ".").replace(' ', "");
+    if input.is_empty() {
+        return None;
+    }
+    let split = input
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(input.len());
+    let (number, unit) = input.split_at(split);
+    let value: f64 = number.parse().ok()?;
+    let unit = unit.to_lowercase();
+    let multiplier: f64 = match unit.as_str() {
+        "" | "o" | "b" => 1.0,
+        "k" | "kio" | "kib" => 1024.0,
+        "m" | "mio" | "mib" => 1024.0_f64.powi(2),
+        "g" | "gio" | "gib" => 1024.0_f64.powi(3),
+        "t" | "tio" | "tib" => 1024.0_f64.powi(4),
+        "ko" | "kb" => 1e3,
+        "mo" | "mb" => 1e6,
+        "go" | "gb" => 1e9,
+        "to" | "tb" => 1e12,
+        _ => return None,
+    };
+    let bytes = value * multiplier;
+    (bytes.is_finite() && bytes >= 0.0 && bytes < u64::MAX as f64).then_some(bytes.round() as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,6 +113,19 @@ mod tests {
         assert_eq!(format_size(999, UnitSystem::Decimal), "999 o");
         assert_eq!(format_size(1000, UnitSystem::Decimal), "1,0 Ko");
         assert_eq!(format_size(2_500_000_000, UnitSystem::Decimal), "2,5 Go");
+    }
+
+    #[test]
+    fn size_input() {
+        assert_eq!(parse_size("1500"), Some(1500));
+        assert_eq!(parse_size("100 Mio"), Some(100 << 20));
+        assert_eq!(parse_size("100M"), Some(100 << 20));
+        assert_eq!(parse_size("1,5 G"), Some(3 << 29));
+        assert_eq!(parse_size("2 Go"), Some(2_000_000_000));
+        assert_eq!(parse_size("500kb"), Some(500_000));
+        assert_eq!(parse_size(""), None);
+        assert_eq!(parse_size("douze"), None);
+        assert_eq!(parse_size("12 Xo"), None);
     }
 
     #[test]

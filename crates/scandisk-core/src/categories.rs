@@ -1,12 +1,11 @@
 //! Classement des fichiers par type : extension, puis catégorie (vidéos, archives,
 //! messagerie Outlook…), avec les totaux et les plus gros fichiers de chaque type.
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::Path;
 
-use crate::analysis::SizeKind;
+use crate::analysis::{SizeKind, counted_file, largest_files_where};
 use crate::model::{Node, NodeId, Tree};
 use crate::text;
 
@@ -246,12 +245,6 @@ pub struct TypeStats {
     pub total: TypeTotal,
 }
 
-/// Fichier pris en compte : pas un dossier, pas un doublon de lien dur (cohérent avec
-/// les totaux des dossiers).
-fn counted_file(node: &Node) -> bool {
-    !node.is_dir() && node.counts_toward_totals()
-}
-
 /// Répartition par type des fichiers sous `root`, triée selon `kind`.
 pub fn type_stats(tree: &Tree, root: NodeId, kind: SizeKind) -> TypeStats {
     let mut by_ext: HashMap<Option<String>, TypeTotal> = HashMap::new();
@@ -329,23 +322,7 @@ pub fn largest_files_of_type(
     n: usize,
     kind: SizeKind,
 ) -> Vec<NodeId> {
-    if n == 0 {
-        return Vec::new();
-    }
-    let mut heap = BinaryHeap::with_capacity(n + 1);
-    for id in tree.descendants(root) {
-        let node = tree.get(id);
-        if !counted_file(node) || !filter.matches(node.name()) {
-            continue;
-        }
-        heap.push(Reverse((kind.of(node), id)));
-        if heap.len() > n {
-            heap.pop();
-        }
-    }
-    let mut result: Vec<(u64, NodeId)> = heap.into_iter().map(|Reverse(item)| item).collect();
-    result.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    result.into_iter().map(|(_, id)| id).collect()
+    largest_files_where(tree, root, n, kind, |node| filter.matches(node.name()))
 }
 
 #[cfg(test)]

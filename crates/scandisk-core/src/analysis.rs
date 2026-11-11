@@ -34,16 +34,27 @@ pub fn sorted_children(tree: &Tree, id: NodeId, kind: SizeKind) -> Vec<NodeId> {
     children
 }
 
-/// Les `n` plus gros fichiers (hors dossiers et doublons de liens durs), du plus gros
-/// au plus petit. Tas de taille `n` : O(entrées × log n), mémoire O(n).
-pub fn largest_files(tree: &Tree, n: usize, kind: SizeKind) -> Vec<NodeId> {
+/// Fichier pris en compte dans les totaux : pas un dossier, pas un doublon de lien dur.
+pub fn counted_file(node: &Node) -> bool {
+    !node.is_dir() && node.counts_toward_totals()
+}
+
+/// Les `n` plus gros fichiers comptés sous `root` qui vérifient `pred`, du plus gros au
+/// plus petit. Tas de taille `n` : O(entrées × log n), mémoire O(n).
+pub fn largest_files_where(
+    tree: &Tree,
+    root: NodeId,
+    n: usize,
+    kind: SizeKind,
+    mut pred: impl FnMut(&Node) -> bool,
+) -> Vec<NodeId> {
     if n == 0 {
         return Vec::new();
     }
     let mut heap = BinaryHeap::with_capacity(n + 1);
-    for id in tree.descendants(NodeId::ROOT) {
+    for id in tree.descendants(root) {
         let node = tree.get(id);
-        if node.is_dir() || !node.counts_toward_totals() {
+        if !counted_file(node) || !pred(node) {
             continue;
         }
         heap.push(Reverse((kind.of(node), id)));
@@ -54,6 +65,11 @@ pub fn largest_files(tree: &Tree, n: usize, kind: SizeKind) -> Vec<NodeId> {
     let mut result: Vec<(u64, NodeId)> = heap.into_iter().map(|Reverse(item)| item).collect();
     result.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     result.into_iter().map(|(_, id)| id).collect()
+}
+
+/// Les `n` plus gros fichiers de tout l'arbre (hors dossiers et doublons de liens durs).
+pub fn largest_files(tree: &Tree, n: usize, kind: SizeKind) -> Vec<NodeId> {
+    largest_files_where(tree, NodeId::ROOT, n, kind, |_| true)
 }
 
 /// Nœuds marqués en erreur d'accès.

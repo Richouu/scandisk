@@ -1,16 +1,19 @@
 //! ScanDisk : analyse graphique de l'occupation disque (Linux et Windows).
 //!
-//! Usage : `scandisk [--types] [dossier]` — sans dossier, affiche la liste des lecteurs ;
-//! `--types` ouvre directement la répartition par type de fichiers.
+//! Usage : `scandisk [--types|--ages|--search] [dossier]` — sans dossier, affiche la liste
+//! des lecteurs ; les options ouvrent directement l'onglet correspondant.
 
 // Sous Windows, pas de console qui s'ouvre avec la fenêtre.
 #![windows_subsystem = "windows"]
 
 mod actions;
+mod age_view;
 mod app;
+mod file_list;
 mod format;
 mod home;
 mod icon;
+mod search_view;
 mod style;
 mod treemap_view;
 mod types_view;
@@ -22,13 +25,14 @@ use scandisk_core::text;
 const ICON_SIZE: u32 = 64;
 
 fn main() -> eframe::Result {
-    let mut types_first = false;
+    let mut start_tab = app::Tab::Tree;
     let mut initial = None;
     for arg in std::env::args_os().skip(1) {
-        if arg == "--types" {
-            types_first = true;
-        } else {
-            initial = Some(std::path::PathBuf::from(arg));
+        match arg.to_str() {
+            Some("--types") => start_tab = app::Tab::Types,
+            Some("--ages") => start_tab = app::Tab::Ages,
+            Some("--search") => start_tab = app::Tab::Search,
+            _ => initial = Some(std::path::PathBuf::from(arg)),
         }
     }
     let icon = egui::IconData {
@@ -50,7 +54,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             style::apply(&cc.egui_ctx);
-            Ok(Box::new(app::ScanDiskApp::new(initial, types_first)))
+            Ok(Box::new(app::ScanDiskApp::new(initial, start_tab)))
         }),
     )
 }
