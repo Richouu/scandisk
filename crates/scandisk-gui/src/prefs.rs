@@ -34,7 +34,12 @@ pub struct Prefs {
     pub follow_links: bool,
     pub cross_mounts: bool,
     pub fast_ntfs: bool,
-    pub show_treemap: bool,
+    /// Carte des tailles sous l'arborescence (masquée par défaut). Nommée
+    /// `show_treemap` jusqu'à la 0.1.0, quand elle était affichée par défaut : l'ancienne
+    /// clé est ignorée, pour que la carte disparaisse aussi chez qui l'avait.
+    pub show_size_map: bool,
+    /// Diagramme circulaire à droite de l'arborescence.
+    pub show_chart: bool,
     pub treemap_ratio: f32,
     pub duplicates_min_size: String,
 }
@@ -49,7 +54,8 @@ impl Default for Prefs {
             follow_links: false,
             cross_mounts: false,
             fast_ntfs: true,
-            show_treemap: true,
+            show_size_map: false,
+            show_chart: true,
             treemap_ratio: 0.5,
             duplicates_min_size: "1 Mio".to_string(),
         }
@@ -138,7 +144,8 @@ mod tests {
             theme: ThemeChoice::Light,
             zoom: 1.4,
             decimal_units: true,
-            show_treemap: false,
+            show_size_map: true,
+            show_chart: false,
             duplicates_min_size: "10 Mio".into(),
             ..Prefs::default()
         };
@@ -161,7 +168,13 @@ mod tests {
             crate::style::ZOOM_MAX,
             "zoom ramené dans les bornes"
         );
-        assert!(prefs.show_treemap, "valeur manquante : défaut");
+        assert!(!prefs.show_size_map, "valeur manquante : défaut");
+        assert!(prefs.show_chart, "valeur manquante : défaut");
+        std::fs::write(&path, br#"{ "show_treemap": true }"#).expect("écriture");
+        assert!(
+            !Prefs::load_from(&path).show_size_map,
+            "ancienne clé ignorée : carte masquée"
+        );
         let _ = std::fs::remove_dir_all(path.parent().expect("dossier"));
     }
 }

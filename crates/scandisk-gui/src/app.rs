@@ -25,6 +25,8 @@ use std::io::{BufReader, BufWriter, Write};
 use crate::actions;
 use crate::age_view::AgeView;
 use crate::changes_view::{ChangesView, Comparison};
+use crate::chart_view::{ChartEvent, ChartView};
+use crate::disk::{self, DiskInfo};
 use crate::duplicates_view::DuplicatesView;
 use crate::format;
 use crate::home::{self, HomeAction};
@@ -34,6 +36,7 @@ use crate::style;
 use crate::treemap_view::{TreemapEvent, TreemapView};
 use crate::types_view::TypesView;
 use crate::view::{DisplayOptions, TreeView, ViewAction};
+use scandisk_core::chart::DiskShare;
 
 /// Délai avant d'enregistrer des préférences modifiées.
 const PREFS_DELAY: Duration = Duration::from_secs(1);
@@ -71,8 +74,14 @@ struct Session {
     search: SearchView,
     duplicates: DuplicatesView,
     treemap: TreemapView,
+    chart: ChartView,
     /// Carte des tailles affichée sous l'arborescence.
     show_treemap: bool,
+    /// Diagramme circulaire affiché à droite de l'arborescence.
+    show_chart: bool,
+    /// Disque contenant le dossier analysé (`None` : analyse rouverte d'un fichier, ou
+    /// espace illisible).
+    disk: Option<DiskInfo>,
     /// Part de la hauteur occupée par la carte (réglable avec le séparateur).
     treemap_ratio: f32,
     job: Option<Job>,
@@ -91,6 +100,11 @@ struct Session {
 impl Session {
     /// Nouvelle session sur `tree`, avec les réglages d'affichage des préférences.
     fn new(tree: Arc<Mutex<Tree>>, job: Option<Job>, prefs: &Prefs) -> Session {
+        let root = tree
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .root_path()
+            .to_path_buf();
         Session {
             tree,
             tab: Tab::Tree,
@@ -101,7 +115,10 @@ impl Session {
             search: SearchView::default(),
             duplicates: DuplicatesView::with_min_size(prefs.duplicates_min_size.clone()),
             treemap: TreemapView::default(),
-            show_treemap: prefs.show_treemap,
+            chart: ChartView::default(),
+            show_treemap: prefs.show_size_map,
+            show_chart: prefs.show_chart,
+            disk: DiskInfo::of(&root),
             treemap_ratio: prefs.treemap_ratio,
             job,
             summary: None,
@@ -340,6 +357,9 @@ impl ScanDiskApp {
             None => {
                 session.summary = Some(summary);
                 session.scanned_at = now_secs();
+                // L'espace libre a pu changer pendant le scan.
+                let root = session.lock().root_path().to_path_buf();
+                session.disk = DiskInfo::of(&root);
             }
             Some(_) if summary.cancelled => {}
             Some(id) => {
@@ -374,7 +394,8 @@ impl ScanDiskApp {
             ..self.prefs.clone()
         };
         if let Some(session) = &self.session {
-            prefs.show_treemap = session.show_treemap;
+            prefs.show_size_map = session.show_treemap;
+            prefs.show_chart = session.show_chart;
             prefs.treemap_ratio = session.treemap_ratio;
             prefs.duplicates_min_size = session.duplicates.min_size.clone();
         }
@@ -495,6 +516,9 @@ impl ScanDiskApp {
                 });
                 session.scanned_at = meta.scanned_at;
                 session.loaded_from = Some(path);
+                // Analyse d'une autre date, voire d'une autre machine : l'espace actuel du
+                // disque n'aurait pas de sens à côté.
+                session.disk = None;
                 self.session = Some(session);
                 self.message = None;
             }
@@ -976,6 +1000,7 @@ impl ScanDiskApp {
                     }
                     if session.tab == Tab::Tree {
                         ui.add_space(16.0);
+                        ui.toggle_value(&mut session.show_chart, text::GUI_CHART_TOGGLE);
                         ui.toggle_value(&mut session.show_treemap, text::GUI_TREEMAP_TOGGLE);
                     }
                 });
@@ -985,33 +1010,89 @@ impl ScanDiskApp {
                 match session.tab {
                     Tab::Tree => {
                         session.view.refresh(&tree, busy, self.display.basis);
-                        if !session.show_treemap {
-                            session
-                                .view
-                                .show(ui, &tree, self.display, busy, &mut view_actions);
-                        } else {
-                            // Arborescence en haut, séparateur déplaçable, carte en bas.
-                            // La hauteur suit une proportion : elle s'adapte à la fenêtre.
-                            let total = ui.available_height();
-                            let width = ui.available_width();
-                            let tree_height = (total * (1.0 - session.treemap_ratio)).clamp(
+                        // Arborescence à gauche, diagramme à droite ; carte des tailles en
+                        // dessous (séparateur déplaçable) si elle est affichée.
+                        let total = ui.available_height();
+                        let width = ui.available_width();
+                        let top_height = if session.show_treemap {
+                            (total * (1.0 - session.treemap_ratio)).clamp(
                                 TREE_MIN_HEIGHT,
                                 (total - TREEMAP_MIN_HEIGHT).max(TREE_MIN_HEIGHT),
-                            );
-                            ui.allocate_ui_with_layout(
-                                egui::Vec2::new(width, tree_height),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_height(tree_height);
-                                    session.view.show(
-                                        ui,
-                                        &tree,
-                                        self.display,
-                                        busy,
-                                        &mut view_actions,
+                            )
+                        } else {
+                            total
+                        };
+                        let chart_width = if session.show_chart {
+                            chart_width(width)
+                        } else {
+                            0.0
+                        };
+                        let tree_width = if session.show_chart {
+                            width - chart_width - CHART_GAP
+                        } else {
+                            width
+                        };
+                        let mut chart_events = Vec::new();
+                        ui.allocate_ui_with_layout(
+                            egui::Vec2::new(width, top_height),
+                            egui::Layout::left_to_right(egui::Align::Min),
+                            |ui| {
+                                ui.set_height(top_height);
+                                ui.allocate_ui_with_layout(
+                                    egui::Vec2::new(tree_width, top_height),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(tree_width);
+                                        ui.set_height(top_height);
+                                        session.view.show(
+                                            ui,
+                                            &tree,
+                                            self.display,
+                                            busy,
+                                            &mut view_actions,
+                                        );
+                                    },
+                                );
+                                if session.show_chart {
+                                    ui.separator();
+                                    ui.allocate_ui_with_layout(
+                                        egui::Vec2::new(chart_width, top_height),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            ui.set_width(chart_width);
+                                            ui.set_height(top_height);
+                                            let folder = chart_folder(&tree, session.view.selected);
+                                            let disk = session
+                                                .disk
+                                                .as_ref()
+                                                .filter(|d| d.whole && folder == NodeId::ROOT)
+                                                .map(|d| DiskShare {
+                                                    // Place réelle sur le disque : taille
+                                                    // allouée, quel que soit l'affichage.
+                                                    unscanned: d
+                                                        .used()
+                                                        .saturating_sub(tree.root().allocated),
+                                                    free: d.space.free,
+                                                });
+                                            session.chart.show(
+                                                ui,
+                                                &tree,
+                                                self.display,
+                                                folder,
+                                                disk,
+                                                busy,
+                                                &mut view_actions,
+                                                &mut chart_events,
+                                            );
+                                        },
                                     );
-                                },
-                            );
+                                }
+                            },
+                        );
+                        for ChartEvent::Select(id) in chart_events {
+                            session.view.focus(&tree, id);
+                        }
+                        if session.show_treemap {
                             splitter(ui, &mut session.treemap_ratio, total);
                             let mut events = Vec::new();
                             session.treemap.show(
@@ -1188,6 +1269,26 @@ fn write_export(
 
 /// Hauteurs minimales de l'arborescence et de la carte quand les deux sont affichées.
 const TREE_MIN_HEIGHT: f32 = 120.0;
+/// Espace entre l'arborescence et le diagramme (trait de séparation compris).
+const CHART_GAP: f32 = 16.0;
+
+/// Largeur du diagramme : un peu moins de la moitié de la fenêtre.
+fn chart_width(width: f32) -> f32 {
+    (width * 0.42).clamp(320.0, 760.0).min(width * 0.5)
+}
+
+/// Dossier détaillé par le diagramme : la sélection si c'est un dossier, sinon le dossier
+/// qui la contient, sinon la racine.
+fn chart_folder(tree: &Tree, selected: Option<NodeId>) -> NodeId {
+    let Some(id) = selected.filter(|&id| tree.is_attached(id)) else {
+        return NodeId::ROOT;
+    };
+    if tree.get(id).is_dir() {
+        id
+    } else {
+        tree.get(id).parent().unwrap_or(NodeId::ROOT)
+    }
+}
 const TREEMAP_MIN_HEIGHT: f32 = 140.0;
 
 /// Séparateur horizontal déplaçable entre l'arborescence et la carte.
@@ -1316,6 +1417,10 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
             });
         }
     });
+    if let Some(disk) = &session.disk {
+        ui.add_space(6.0);
+        disk::bar(ui, disk, display.units);
+    }
 }
 
 /// Une carte de chiffre clé : grande valeur, libellé discret en dessous.
@@ -1356,6 +1461,8 @@ mod tests {
         ctx: egui::Context,
         app: ScanDiskApp,
         time: f64,
+        /// Taille de la fenêtre simulée.
+        size: Vec2,
     }
 
     impl Harness {
@@ -1370,6 +1477,7 @@ mod tests {
                     false,
                 ),
                 time: 0.0,
+                size: Vec2::new(1200.0, 800.0),
             };
             h.wait_idle();
             h
@@ -1378,7 +1486,7 @@ mod tests {
         fn frame(&mut self, events: Vec<Event>) {
             self.time += 0.05;
             let raw = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
                 time: Some(self.time),
                 events,
                 ..Default::default()
@@ -1544,7 +1652,9 @@ mod tests {
     fn treemap_selection_zoom_and_breadcrumb() {
         let dir = sample_dir("treemap");
         let mut h = Harness::new(&dir);
-        assert!(h.session().show_treemap);
+        assert!(!h.session().show_treemap, "carte masquée par défaut");
+        h.app.session.as_mut().expect("session").show_treemap = true;
+        h.frame(vec![]);
         assert!(h.session().treemap.tile_count() > 0, "carte vide");
 
         // Clic sur un fichier de la carte : il est sélectionné dans l'arborescence.
@@ -1592,6 +1702,97 @@ mod tests {
                 .iter()
                 .all(|(_, r)| r.height() > 0.0)
         );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn pie_chart_drills_down_and_shows_free_space() {
+        use scandisk_core::chart::SliceKind;
+        use scandisk_core::platform::Space;
+        let dir = sample_dir("chart");
+        let mut h = Harness::new(&dir);
+        assert!(h.session().show_chart, "diagramme affiché par défaut");
+        let kinds = |h: &Harness| -> Vec<SliceKind> {
+            h.session()
+                .chart
+                .placed
+                .iter()
+                .map(|p| p.slice.kind)
+                .collect()
+        };
+        // Racine : Beta (5 000), fichiers directs (100), alpha (10) : alpha reste seul
+        // dans « Autres », donc garde sa propre part.
+        assert_eq!(
+            kinds(&h),
+            [
+                SliceKind::Node(h.id_of("Beta")),
+                SliceKind::Files { count: 1 },
+                SliceKind::Node(h.id_of("alpha")),
+            ]
+        );
+        // L'arborescence garde une largeur confortable à côté du diagramme.
+        let tree_right = h.row_rect("Beta").right();
+        assert!(tree_right > 500.0 && tree_right < h.session().chart.center.x - 100.0);
+        // Dossier temporaire, pas un disque entier : bandeau du disque, sans espace libre.
+        let disk = h.session().disk.clone().expect("disque lu");
+        assert!(!disk.whole);
+
+        // Clic sur la part de Beta : Beta sélectionné et détaillé, puis inner.
+        let point = h.session().chart.slice_point(0);
+        h.click(point, PointerButton::Primary);
+        assert_eq!(h.session().view.selected, Some(h.id_of("Beta")));
+        assert_eq!(kinds(&h), [SliceKind::Node(h.id_of("inner"))]);
+        let point = h.session().chart.slice_point(0);
+        h.click(point, PointerButton::Primary);
+        assert_eq!(h.session().view.selected, Some(h.id_of("inner")));
+        assert_eq!(kinds(&h), [SliceKind::Files { count: 1 }]);
+        // Fichier sélectionné : le diagramme montre son dossier.
+        let big = h.id_of("big.bin");
+        h.app.session.as_mut().expect("session").view.selected = Some(big);
+        h.frame(vec![]);
+        assert_eq!(kinds(&h), [SliceKind::Files { count: 1 }]);
+
+        // Disque entier : l'espace libre s'ajoute à la racine, et peut être masqué.
+        {
+            let session = h.app.session.as_mut().expect("session");
+            session.view.selected = None;
+            session.disk = Some(DiskInfo {
+                mount: dir.clone(),
+                space: Space {
+                    total: 100_000,
+                    free: 40_000,
+                },
+                whole: true,
+            });
+        }
+        h.frame(vec![]);
+        assert_eq!(kinds(&h).last(), Some(&SliceKind::Free));
+        assert!(
+            kinds(&h).contains(&SliceKind::Unscanned),
+            "occupé mais hors analyse"
+        );
+        h.app.session.as_mut().expect("session").chart.show_free = false;
+        h.frame(vec![]);
+        assert!(!kinds(&h).contains(&SliceKind::Free));
+        assert!(!kinds(&h).contains(&SliceKind::Unscanned));
+
+        // « Tout le disque » : tailles allouées, pour que les parts fassent le disque.
+        h.app.session.as_mut().expect("session").chart.show_free = true;
+        h.frame(vec![]);
+        let sum: u64 = h.session().chart.placed.iter().map(|p| p.slice.size).sum();
+        assert_eq!(sum, 100_000, "les parts font la capacité du disque");
+
+        // Fenêtre étroite : légende sous le cercle au lieu des étiquettes extérieures.
+        h.size = Vec2::new(700.0, 800.0);
+        h.frame(vec![]);
+        let chart = &h.session().chart;
+        assert!(chart.radius >= 40.0, "cercle trop petit : {}", chart.radius);
+        h.size = Vec2::new(1200.0, 800.0);
+
+        // Diagramme masqué : l'arborescence reprend toute la largeur.
+        h.app.session.as_mut().expect("session").show_chart = false;
+        h.frame(vec![]);
+        assert!(h.row_rect("Beta").right() > 1100.0);
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
@@ -1848,6 +2049,7 @@ mod tests {
                 false,
             ),
             time: 0.0,
+            size: Vec2::new(1200.0, 800.0),
         };
         // Pas d'image supplémentaire après la fin du scan : seule celle qui constate la
         // fin est dessinée (comme dans l'application, qui ne redessine que sur demande).

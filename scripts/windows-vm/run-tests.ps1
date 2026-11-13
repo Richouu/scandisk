@@ -257,7 +257,7 @@ function Save-Screen([string]$Name) {
     $bmp.Save((Join-Path $Results $Name), [System.Drawing.Imaging.ImageFormat]::Png)
     $graphics.Dispose(); $bmp.Dispose()
 }
-foreach ($case in @(@('gui.png', @('C:\Windows')), @('gui-types.png', @('--types', 'C:\Windows')), @('gui-search.png', @('--search', 'C:\Windows')), @('gui-duplicates.png', @('--duplicates', 'C:\Windows')))) {
+foreach ($case in @(@('gui.png', @('C:\Windows')), @('gui-disk.png', @('C:\')), @('gui-types.png', @('--types', 'C:\Windows')), @('gui-search.png', @('--search', 'C:\Windows')), @('gui-duplicates.png', @('--duplicates', 'C:\Windows')))) {
     $gui = Start-Process -FilePath "$Work\bin\scandisk.exe" -ArgumentList $case[1] -PassThru
     Start-Sleep -Seconds 20
     $alive = -not $gui.HasExited

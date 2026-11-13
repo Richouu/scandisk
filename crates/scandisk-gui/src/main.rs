@@ -11,6 +11,8 @@ mod actions;
 mod age_view;
 mod app;
 mod changes_view;
+mod chart_view;
+mod disk;
 mod duplicates_view;
 mod file_list;
 mod format;

@@ -5,6 +5,7 @@
 
 pub mod analysis;
 pub mod categories;
+pub mod chart;
 pub mod compare;
 pub mod duplicates;
 pub mod export;

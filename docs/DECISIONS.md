@@ -378,6 +378,17 @@ Décisions :
 
 Non couvert : l'interface graphique n'a pas été affichée depuis les paquets Linux (conteneurs sans écran) ; c'est le même binaire que celui testé sous KDE, seules les dépendances changent, et elles sont vérifiées par `ldd` et la présence des bibliothèques ouvertes à l'exécution.
 
+## 2026-11-13 — Affichage simplifié : disque et diagramme circulaire
+
+Demande : une vue plus simple, façon TreeSize, avec le disque (capacité, utilisé, libre), les sous-dossiers en dessous, et un diagramme « où est stocké quoi ».
+
+- **Carte des tailles masquée par défaut** (bouton « ▦ Carte des tailles » pour la réafficher). La préférence change de nom (`show_treemap` → `show_size_map`) : l'ancienne valeur, `true` chez tous ceux qui avaient lancé la 0.1.0, est ignorée, sinon la carte serait restée affichée.
+- **Bandeau du disque** sous les chiffres clés : point de montage ou lecteur, barre d'occupation (couleurs d'alerte de l'accueil), utilisé / libre / total. Le disque est le volume dont le point de montage est le plus long préfixe du dossier analysé. Si l'analyse porte sur un dossier, le bandeau le précise. Il est absent pour une analyse rouverte d'un fichier : l'espace actuel du disque ne correspondrait pas à cette date, voire à cette machine.
+- **Diagramme circulaire** à droite de l'arborescence (bouton « ◔ Diagramme », affiché par défaut). Il détaille le dossier sélectionné, ou le dossier du fichier sélectionné. Ses parts : les sous-dossiers, les fichiers directs regroupés (« [N fichiers] »), les éléments sous 1 % ou au-delà de 10 parts dans « Autres ». Un clic sur une part sélectionne ce dossier dans l'arborescence, et le diagramme le détaille à son tour ; le bouton ⬆ remonte. Le calcul est dans `scandisk-core/src/chart.rs` (testé seul), le dessin dans `chart_view.rs`.
+- **Disque entier** : à la racine, le diagramme ajoute l'espace libre **et une part « Non analysé »**, l'espace occupé que l'analyse n'a pas vu. Les parts font alors la taille du disque (case « Tout le disque »). Sans cette part, `/` sur btrfs montrait 85 % d'espace libre pour un disque plein à 83 % : `/home` et les autres sous-volumes sont des montages que le scan ne traverse pas. Sous Windows, cette part regroupe les fichiers système (MFT, fichier d'échange) et les dossiers inaccessibles.
+- **Dessin** : chaque part est un éventail de triangles, car une part de plus d'un demi-cercle n'est pas convexe. Les étiquettes sont placées à l'extérieur, de part et d'autre du cercle, reliées par un trait coudé et espacées pour ne pas se chevaucher. Si la place manque, on n'affiche que le disque, avec les infobulles. Le diagramme est calculé à chaque image, mais il ne parcourt que les enfants d'un dossier : il reste à jour pendant le scan, contrairement à la carte.
+- Écarté : un diagramme en anneau ou en barres. Le camembert est ce que montrait la capture de TreeSize demandée, et les parts restent lisibles grâce au regroupement dans « Autres ».
+
 ## Benchmarks
 
 Machine : processeur x86-64 à 8 cœurs (16 threads), NVMe, btrfs avec compression.

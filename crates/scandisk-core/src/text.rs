@@ -212,6 +212,27 @@ pub const GUI_TREEMAP_EMPTY: &str = "Rien à afficher : dossier vide.";
 pub const GUI_TREEMAP_OF_VIEW: &str = "de la vue";
 pub const GUI_TREEMAP_WAIT: &str = "La carte s'affichera à la fin de l'analyse.";
 
+// --- Diagramme circulaire et disque ---------------------------------------------------
+
+pub const GUI_CHART_TOGGLE: &str = "◔ Diagramme";
+pub const GUI_CHART_LOGICAL: &str = "(taille)";
+pub const GUI_CHART_ALLOCATED: &str = "(taille allouée)";
+pub const GUI_CHART_SHOW_FREE: &str = "Tout le disque";
+pub const GUI_CHART_UNSCANNED: &str = "Non analysé";
+pub const GUI_CHART_UNSCANNED_HINT: &str = "Espace occupé que l'analyse n'a pas parcouru : autres points de montage\nou sous-volumes, dossiers inaccessibles, fichiers système du disque.";
+pub const GUI_CHART_FREE: &str = "Espace libre";
+pub const GUI_CHART_OTHERS: &str = "Autres";
+pub const GUI_CHART_ITEMS: &str = "éléments";
+pub const GUI_CHART_FILES: &str = "fichiers";
+pub const GUI_CHART_PARENT: &str = "⬆";
+pub const GUI_CHART_PARENT_HINT: &str = "Remonter au dossier parent";
+pub const GUI_CHART_HINT: &str = "Clic : détailler ce dossier · Clic droit : actions";
+pub const GUI_CHART_EMPTY: &str = "Rien à afficher : dossier vide.";
+pub const GUI_DISK_USED: &str = "utilisés";
+pub const GUI_DISK_FREE: &str = "libres";
+pub const GUI_DISK_TOTAL: &str = "au total";
+pub const GUI_DISK_CONTAINING: &str = "(disque contenant le dossier analysé)";
+
 // --- Âge des fichiers et recherche -----------------------------------------------------
 
 pub const AGE_LESS_MONTH: &str = "Moins d'un mois";
