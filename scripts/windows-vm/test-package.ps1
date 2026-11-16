@@ -90,6 +90,7 @@ foreach ($m in $modes) {
     $shot = "package-open-$($m.Switch.TrimStart('/').ToLower()).png"
     Save-Screen $shot
     $path = if ($gui) { $gui.Path } else { '' }
+    Check 'Version installée : pas en mode portable' ($null -ne $gui -and $gui.MainWindowTitle -notlike '*(portable)*') "titre : $($gui.MainWindowTitle)"
     Check 'Double-clic sur .scandisk ouvre ScanDisk installé' ($null -ne $gui -and $path -like "$($m.Dir)*") "processus : $path, capture $shot"
     Get-Process scandisk -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Seconds 2
@@ -115,7 +116,7 @@ Log '--- Archive portable ---'
 Expand-Archive -LiteralPath $Zip.FullName -DestinationPath "$Work\portable" -Force
 $dir = Get-ChildItem "$Work\portable" -Directory | Select-Object -First 1
 $listed = @(Get-ChildItem $dir.FullName | ForEach-Object Name)
-Check 'Contenu de l''archive' ($listed.Count -eq 5) ($listed -join ', ')
+Check 'Contenu de l''archive' (($listed.Count -eq 6) -and ($listed -contains 'portable.txt')) ($listed -join ', ')
 $readme = Get-Content -LiteralPath (Join-Path $dir.FullName 'LISEZMOI.txt') -Raw -Encoding UTF8
 Check 'LISEZMOI en CRLF et accents lisibles' (($readme -match "`r`n") -and ($readme -match 'occupation disque')) "$($readme.Length) caractères"
 $out = & (Join-Path $dir.FullName 'scandisk-cli.exe') 'C:\Windows\Web' --no-mft --depth 0 2>&1 | Out-String
@@ -123,7 +124,9 @@ Check 'CLI portable' ($LASTEXITCODE -eq 0) ($out.Trim() -split "`n" | Select-Obj
 $gui = Start-Process -FilePath (Join-Path $dir.FullName 'scandisk.exe') -ArgumentList 'C:\Windows\Web' -PassThru
 Start-Sleep -Seconds 15
 $alive = -not $gui.HasExited
+$title = if ($alive) { (Get-Process -Id $gui.Id).MainWindowTitle } else { '' }
 Save-Screen 'package-portable.png'
+Check 'Mode portable reconnu (titre)' ($title -like '*(portable)*') "titre : $title"
 Check 'Interface portable démarrée' $alive $(if ($alive) { 'processus actif après 15 s, capture package-portable.png' } else { "arrêtée, code $($gui.ExitCode)" })
 if ($alive) { Stop-Process -Id $gui.Id -Force }
 Log ''

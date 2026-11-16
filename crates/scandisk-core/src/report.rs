@@ -20,6 +20,16 @@ const TOP_FILES: usize = 30;
 const TOP_DUPLICATES: usize = 20;
 const MAX_ERRORS: usize = 50;
 
+/// Contenu de la section des dossiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Listing {
+    /// Arborescence complète (tous les sous-dossiers, à toutes les profondeurs) au lieu
+    /// des seuls dossiers les plus volumineux.
+    pub full: bool,
+    /// Avec l'arborescence complète : lister aussi les fichiers.
+    pub files: bool,
+}
+
 /// Données du rapport.
 pub struct ReportInput<'a> {
     pub tree: &'a Tree,
@@ -32,6 +42,52 @@ pub struct ReportInput<'a> {
     pub volume: Option<Space>,
     /// Résultat d'une recherche de doublons, si elle a été faite.
     pub duplicates: Option<&'a DuplicateReport>,
+    pub listing: Listing,
+}
+
+/// Lignes de la section des dossiers, dans l'ordre d'affichage, avec leur profondeur
+/// (1 pour les enfants directs de la racine).
+///
+/// - Arborescence complète : parcours en profondeur, frères triés par taille
+///   décroissante ; fichiers inclus seulement si `listing.files`.
+/// - Sinon : les plus gros éléments de la racine, et les plus gros sous-éléments des
+///   premiers d'entre eux.
+pub fn listing_rows(tree: &Tree, kind: SizeKind, listing: Listing) -> Vec<(NodeId, usize)> {
+    let mut rows = Vec::new();
+    if !listing.full {
+        for (rank, id) in sorted_children(tree, NodeId::ROOT, kind)
+            .into_iter()
+            .take(TOP_FOLDERS)
+            .enumerate()
+        {
+            rows.push((id, 1));
+            if rank < SUBFOLDERS && tree.get(id).is_dir() {
+                rows.extend(
+                    sorted_children(tree, id, kind)
+                        .into_iter()
+                        .take(SUBFOLDERS)
+                        .map(|sub| (sub, 2)),
+                );
+            }
+        }
+        return rows;
+    }
+    let mut stack: Vec<(NodeId, usize)> = Vec::new();
+    let push_children = |stack: &mut Vec<(NodeId, usize)>, id: NodeId, depth: usize| {
+        let children: Vec<NodeId> = sorted_children(tree, id, kind)
+            .into_iter()
+            .filter(|&c| listing.files || tree.get(c).is_dir())
+            .collect();
+        stack.extend(children.into_iter().rev().map(|c| (c, depth)));
+    };
+    push_children(&mut stack, NodeId::ROOT, 1);
+    while let Some((id, depth)) = stack.pop() {
+        rows.push((id, depth));
+        if tree.get(id).is_dir() {
+            push_children(&mut stack, id, depth + 1);
+        }
+    }
+    rows
 }
 
 /// Échappe un texte pour l'insérer dans du HTML.
@@ -50,7 +106,7 @@ pub fn escape(text: &str) -> String {
     out
 }
 
-fn local_date(secs: i64) -> String {
+pub(crate) fn local_date(secs: i64) -> String {
     chrono::DateTime::from_timestamp(secs, 0)
         .map(|utc| {
             utc.with_timezone(&chrono::Local)
@@ -83,6 +139,8 @@ tr + tr td { border-top: 1px solid var(--line); }
 td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 td.name { word-break: break-all; }
 td.sub { padding-left: 30px; color: var(--weak); }
+td.file { color: var(--weak); }
+table.tree td { padding-top: 2px; padding-bottom: 2px; font-size: 13px; }
 .bar { width: 140px; }
 .bar div { height: 8px; border-radius: 4px; background: #e3e7ec; }
 .bar div i { display: block; height: 8px; border-radius: 4px; background: var(--accent); }
@@ -95,7 +153,7 @@ footer { margin-top: 40px; color: var(--weak); font-size: 12px; }
 "#;
 
 /// Couleur d'une tranche d'âge (même nuancier que l'interface).
-fn age_rgb(bucket: AgeBucket) -> &'static str {
+pub(crate) fn age_rgb(bucket: AgeBucket) -> &'static str {
     match bucket {
         AgeBucket::LessThanMonth => "#2ab7a9",
         AgeBucket::OneToSixMonths => "#2f86e0",
@@ -207,33 +265,25 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
         )?;
     }
 
-    // Dossiers principaux.
+    // Dossiers principaux, ou arborescence complète.
     let whole = input.kind.of(root);
-    writeln!(w, "<h2>{}</h2>", text::REPORT_FOLDERS)?;
-    writeln!(
-        w,
-        "<table><tr><th>{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th></th><th class=\"num\">%</th><th class=\"num\">{}</th></tr>",
-        text::GUI_COL_NAME,
-        text::GUI_COL_SIZE,
-        text::GUI_COL_ALLOCATED,
-        text::GUI_COL_FILES
-    )?;
-    for (rank, id) in sorted_children(tree, NodeId::ROOT, input.kind)
-        .into_iter()
-        .take(TOP_FOLDERS)
-        .enumerate()
-    {
-        write_folder_row(&mut w, input, id, whole, false)?;
-        if rank < SUBFOLDERS && tree.get(id).is_dir() {
-            for sub in sorted_children(tree, id, input.kind)
-                .into_iter()
-                .take(SUBFOLDERS)
-            {
-                write_folder_row(&mut w, input, sub, whole, true)?;
-            }
+    if input.listing.full {
+        write_full_tree(&mut w, input)?;
+    } else {
+        writeln!(w, "<h2>{}</h2>", text::REPORT_FOLDERS)?;
+        writeln!(
+            w,
+            "<table><tr><th>{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th></th><th class=\"num\">%</th><th class=\"num\">{}</th></tr>",
+            text::GUI_COL_NAME,
+            text::GUI_COL_SIZE,
+            text::GUI_COL_ALLOCATED,
+            text::GUI_COL_FILES
+        )?;
+        for (id, depth) in listing_rows(tree, input.kind, input.listing) {
+            write_folder_row(&mut w, input, id, whole, depth > 1)?;
         }
+        writeln!(w, "</table>")?;
     }
-    writeln!(w, "</table>")?;
 
     // Types de fichiers.
     let stats = type_stats(tree, NodeId::ROOT, input.kind);
@@ -400,6 +450,50 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     )?;
     writeln!(w, "</main>\n</body>\n</html>")?;
     w.flush()
+}
+
+/// Section « Arborescence complète » : une ligne par dossier (et par fichier si demandé),
+/// indentée selon la profondeur ; barre et pourcentage relatifs au dossier parent.
+fn write_full_tree(w: &mut impl Write, input: &ReportInput<'_>) -> io::Result<()> {
+    let tree = input.tree;
+    let note = if input.listing.files {
+        text::REPORT_TREE_FILES_NOTE
+    } else {
+        text::REPORT_TREE_NOTE
+    };
+    writeln!(w, "<h2>{}</h2>", text::REPORT_TREE)?;
+    writeln!(w, "<p class=\"weak\">{note}</p>")?;
+    writeln!(
+        w,
+        "<table class=\"tree\"><tr><th>{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th></th><th class=\"num\">%</th><th class=\"num\">{}</th></tr>",
+        text::GUI_COL_NAME,
+        text::GUI_COL_SIZE,
+        text::GUI_COL_ALLOCATED,
+        text::GUI_COL_FILES
+    )?;
+    for (id, depth) in listing_rows(tree, input.kind, input.listing) {
+        let node = tree.get(id);
+        let parent = node.parent().map_or(0, |p| input.kind.of(tree.get(p)));
+        let mut name = node.name().to_string_lossy().into_owned();
+        let (class, files) = if node.is_dir() {
+            name.push(std::path::MAIN_SEPARATOR);
+            ("name", format_count(u64::from(node.files)))
+        } else {
+            ("name file", String::new())
+        };
+        writeln!(
+            w,
+            "<tr><td class=\"{class}\" style=\"padding-left:{}px\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td>{}<td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+            6 + 14 * (depth - 1).min(30),
+            escape(&name),
+            escape(&format_size(node.logical, input.units)),
+            escape(&format_size(node.allocated, input.units)),
+            bar(input.kind.of(node), parent, "#2ab7a9"),
+            escape(&format_percent(input.kind.of(node), parent)),
+            files
+        )?;
+    }
+    writeln!(w, "</table>")
 }
 
 fn write_folder_row(

@@ -2,7 +2,7 @@
 # Construit ScanDisk pour Windows (64 bits) depuis Linux : exécutables allégés et archive
 # portable dist/scandisk-<version>-windows-x64.zip (à copier sur une clé USB). Avec
 # --installer, compile aussi l'installateur Inno Setup (ISCC.exe sous Wine : chemin dans
-# $ISCC, sinon l'emplacement par défaut ; un préfixe Wine à part se donne par $WINEPREFIX).
+# $ISCC, sinon ~/.cache/scandisk-innosetup, sinon l'emplacement par défaut de $WINEPREFIX).
 #
 # Prérequis : rustup avec la cible x86_64-pc-windows-gnu, mingw-w64-gcc, python3.
 set -eu
@@ -26,6 +26,9 @@ cp "$icon" "$root/dist/scandisk.ico"
 # Fichiers texte en CRLF, pour le Bloc-notes et les anciens éditeurs Windows.
 crlf() { sed 's/\r*$/\r/' "$1" > "$2"; }
 crlf "$root/packaging/windows/LISEZMOI.txt" "$stage/LISEZMOI.txt"
+# Archive portable seulement (l'installateur ne le copie pas) : préférences à côté de
+# l'exécutable, rien d'écrit sur l'ordinateur.
+crlf "$root/packaging/portable.txt" "$stage/portable.txt"
 crlf "$root/LICENSE" "$stage/LICENSE.txt"
 (cd "$root" && cargo metadata --locked --format-version 1 --filter-platform "$target") | python3 -I -c '
 import json, sys
@@ -47,6 +50,13 @@ print(archive)
 PY
 
 if [ "${1:-}" = "--installer" ]; then
+    # Inno Setup : $ISCC, sinon le préfixe Wine dédié (~/.cache/scandisk-innosetup, voir
+    # docs/DECISIONS.md), sinon l'installation par défaut du préfixe Wine courant.
+    cache="$HOME/.cache/scandisk-innosetup/wine"
+    if [ -z "${ISCC:-}" ] && [ -z "${WINEPREFIX:-}" ] && [ -f "$cache/drive_c/InnoSetup6/ISCC.exe" ]; then
+        export WINEPREFIX="$cache"
+        ISCC="$cache/drive_c/InnoSetup6/ISCC.exe"
+    fi
     iscc=${ISCC:-"${WINEPREFIX:-$HOME/.wine}/drive_c/Program Files (x86)/Inno Setup 6/ISCC.exe"}
     if [ ! -f "$iscc" ]; then
         echo "ISCC.exe introuvable : installez Inno Setup sous Wine ou indiquez son chemin dans ISCC." >&2

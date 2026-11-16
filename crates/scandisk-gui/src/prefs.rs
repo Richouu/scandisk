@@ -1,7 +1,10 @@
 //! Préférences mémorisées entre deux lancements, dans le dossier de configuration
 //! standard du système :
 //! - Linux : `$XDG_CONFIG_HOME/scandisk/preferences.json` (par défaut `~/.config/…`) ;
-//! - Windows : `%APPDATA%\ScanDisk\preferences.json`.
+//! - Windows : `%APPDATA%\ScanDisk\preferences.json` ;
+//! - **mode portable** : si un fichier `portable.txt` se trouve à côté de l'exécutable
+//!   (archive portable, clé USB), les préférences sont enregistrées dans ce même dossier
+//!   et rien n'est écrit sur l'ordinateur.
 //!
 //! Format JSON lisible. Un fichier absent, illisible ou incomplet ne bloque jamais le
 //! démarrage : les valeurs manquantes reprennent leur valeur par défaut.
@@ -38,10 +41,15 @@ pub struct Prefs {
     /// `show_treemap` jusqu'à la 0.1.0, quand elle était affichée par défaut : l'ancienne
     /// clé est ignorée, pour que la carte disparaisse aussi chez qui l'avait.
     pub show_size_map: bool,
-    /// Diagramme circulaire à droite de l'arborescence.
+    /// Diagramme circulaire à droite de l'arborescence, et son mode (types de fichiers
+    /// plutôt que dossiers).
     pub show_chart: bool,
+    pub chart_types: bool,
     pub treemap_ratio: f32,
     pub duplicates_min_size: String,
+    /// Rapports HTML et PDF : arborescence complète, et avec les fichiers.
+    pub export_full_tree: bool,
+    pub export_with_files: bool,
 }
 
 impl Default for Prefs {
@@ -56,14 +64,34 @@ impl Default for Prefs {
             fast_ntfs: true,
             show_size_map: false,
             show_chart: true,
+            chart_types: false,
             treemap_ratio: 0.5,
             duplicates_min_size: "1 Mio".to_string(),
+            export_full_tree: true,
+            export_with_files: false,
         }
     }
 }
 
-/// Dossier de configuration de ScanDisk (sans le créer).
+/// Fichier qui active le mode portable quand il est à côté de l'exécutable.
+pub const PORTABLE_MARKER: &str = "portable.txt";
+
+/// Dossier de l'exécutable s'il contient le marqueur du mode portable.
+pub fn portable_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    dir.join(PORTABLE_MARKER)
+        .is_file()
+        .then(|| dir.to_path_buf())
+}
+
+/// Dossier de configuration de ScanDisk (sans le créer) : celui de l'exécutable en mode
+/// portable, sinon le dossier standard du système.
 pub fn config_dir() -> Option<PathBuf> {
+    portable_dir().or_else(standard_config_dir)
+}
+
+fn standard_config_dir() -> Option<PathBuf> {
     if cfg!(windows) {
         std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ScanDisk"))
     } else {

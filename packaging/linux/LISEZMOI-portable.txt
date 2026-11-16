@@ -1,0 +1,26 @@
+ScanDisk — version portable pour Linux (x86-64)
+================================================
+
+Aucune installation : extrayez l'archive où vous voulez (clé USB comprise) et lancez
+./scandisk (interface) ou ./scandisk-cli (ligne de commande).
+
+Contenu
+-------
+  scandisk                   l'application (Wayland ou X11)
+  scandisk-cli               la version en ligne de commande (SSH, serveurs)
+  portable.txt               active le mode portable (préférences gardées dans ce dossier)
+  LICENSE                    licence de ScanDisk (GPL version 3 ou ultérieure)
+  LICENSE.dependencies.txt   licences des composants intégrés
+
+Prérequis
+---------
+glibc 2.35 ou plus récente : Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à
+jour, ou plus récent. L'interface utilise les bibliothèques graphiques déjà présentes sur un
+bureau : Wayland ou X11, libxkbcommon, et Vulkan ou OpenGL.
+
+Exemples en ligne de commande
+-----------------------------
+  ./scandisk-cli / --depth 1 --top 20
+  ./scandisk-cli /home --pdf rapport.pdf --full-tree
+  ./scandisk-cli /srv --duplicates --html rapport.html
+  ./scandisk-cli --help

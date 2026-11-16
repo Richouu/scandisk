@@ -16,7 +16,8 @@ use scandisk_core::duplicates::{
 };
 use scandisk_core::export::{self, ExportMeta, flag_labels};
 use scandisk_core::filter::{DateFilter, FileFilter, NamePattern, age_stats, now_secs, search};
-use scandisk_core::report::{ReportInput, write_html};
+use scandisk_core::pdf_report::write_pdf;
+use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::units::{format_delta, format_percent, parse_size};
 use scandisk_core::{
@@ -44,6 +45,12 @@ struct Args {
     csv: Option<PathBuf>,
     #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_HTML)]
     html: Option<PathBuf>,
+    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_PDF)]
+    pdf: Option<PathBuf>,
+    #[arg(long, help = text::CLI_ARG_FULL_TREE)]
+    full_tree: bool,
+    #[arg(long, help = text::CLI_ARG_WITH_FILES, requires = "full_tree")]
+    with_files: bool,
     #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_SAVE)]
     save: Option<PathBuf>,
     #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_COMPARE)]
@@ -160,7 +167,7 @@ fn main() -> Result<()> {
         };
         export_to(path, |w| snapshot::save(&tree, snap, w).map_err(Into::into))?;
     }
-    if let Some(path) = &args.html {
+    if args.html.is_some() || args.pdf.is_some() {
         let input = ReportInput {
             tree: &tree,
             scanned_at,
@@ -169,8 +176,17 @@ fn main() -> Result<()> {
             kind: view.sort,
             volume: platform::space_of_path(tree.root_path()),
             duplicates: duplicates.as_ref(),
+            listing: Listing {
+                full: args.full_tree,
+                files: args.with_files,
+            },
         };
-        export_to(path, |w| write_html(&input, w).map_err(Into::into))?;
+        if let Some(path) = &args.html {
+            export_to(path, |w| write_html(&input, w).map_err(Into::into))?;
+        }
+        if let Some(path) = &args.pdf {
+            export_to(path, |w| write_pdf(&input, w).map_err(Into::into))?;
+        }
     }
     if let Some(path) = &args.json {
         export_to(path, |w| {

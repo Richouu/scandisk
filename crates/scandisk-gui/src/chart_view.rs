@@ -1,20 +1,53 @@
-//! Diagramme circulaire « où est stocké quoi » : les parts du dossier choisi dans
-//! l'arborescence (sous-dossiers, fichiers directs, autres) et, pour un disque entier,
-//! l'espace libre. Étiquettes à l'extérieur, reliées à leur part par un trait.
+//! Diagramme circulaire « où est stocké quoi » pour le dossier choisi dans
+//! l'arborescence, en deux modes :
+//! - **Dossiers** : sous-dossiers, fichiers directs, autres et, pour un disque entier,
+//!   l'espace non analysé et l'espace libre. Clic sur la part d'un dossier : il est
+//!   sélectionné et détaillé à son tour ; clic droit : actions de l'arborescence.
+//! - **Types de fichiers** : place de chaque catégorie (vidéos, images, archives…) dans
+//!   tout le dossier. Clic : ouvre l'onglet Types sur ce dossier.
 //!
-//! Clic sur la part d'un dossier : ce dossier est sélectionné dans l'arborescence, et le
-//! diagramme le détaille à son tour. Clic droit : mêmes actions que dans l'arborescence.
+//! Étiquettes à l'extérieur, reliées à leur part par un trait (légende dessous si la
+//! place manque).
 
 use std::f32::consts::{FRAC_PI_2, TAU};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Sense, Stroke, Vec2};
 use scandisk_core::analysis::SizeKind;
-use scandisk_core::chart::{DiskShare, Slice, SliceKind, breakdown};
+use scandisk_core::categories::{Category, type_stats};
+use scandisk_core::chart::{DiskShare, MAX_SLICES, MIN_FRACTION, SliceKind, breakdown};
 use scandisk_core::units::format_percent;
 use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::format;
+use crate::style;
 use crate::view::{DisplayOptions, ViewAction, context_menu};
+
+/// Pendant un scan, délai minimal entre deux calculs de la répartition par type (elle
+/// parcourt tout le dossier).
+const LIVE_TYPES_REFRESH: Duration = Duration::from_secs(1);
+
+/// Ce que détaille le diagramme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChartMode {
+    #[default]
+    Folders,
+    Types,
+}
+
+/// Ce que représente une part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Item {
+    Folder(SliceKind),
+    Type(Category),
+    /// Petites catégories regroupées.
+    OtherTypes {
+        count: u64,
+    },
+}
+
+/// Répartition par type mise en cache : (dossier, taille de référence, calcul, parts).
+type TypesCache = (NodeId, SizeKind, Instant, Vec<(Category, u64)>);
 
 /// Couleurs des parts (sous-dossiers et fichiers), dans l'ordre des tailles.
 const PALETTE: [Color32; 9] = [
@@ -46,12 +79,14 @@ pub enum ChartEvent {
 /// Une part placée : angle de départ et ouverture, en radians depuis midi, sens horaire.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Placed {
-    pub slice: Slice,
+    pub item: Item,
+    pub size: u64,
     pub start: f32,
     pub sweep: f32,
 }
 
 pub struct ChartView {
+    pub mode: ChartMode,
     /// Ajoute l'espace non analysé et l'espace libre du disque quand le dossier affiché
     /// en est la racine.
     pub show_free: bool,
@@ -60,11 +95,17 @@ pub struct ChartView {
     pub(crate) placed: Vec<Placed>,
     pub(crate) center: Pos2,
     pub(crate) radius: f32,
+    types_cache: Option<TypesCache>,
+    /// L'arbre a changé depuis le dernier calcul par type.
+    types_stale: bool,
 }
 
 impl Default for ChartView {
     fn default() -> ChartView {
         ChartView {
+            mode: ChartMode::Folders,
+            types_cache: None,
+            types_stale: true,
             show_free: true,
             menu_target: None,
             placed: Vec::new(),
@@ -75,6 +116,62 @@ impl Default for ChartView {
 }
 
 impl ChartView {
+    pub fn with_mode(mode: ChartMode) -> ChartView {
+        ChartView {
+            mode,
+            ..ChartView::default()
+        }
+    }
+
+    /// L'arbre ou la taille de référence ont changé : répartition par type à refaire.
+    pub fn invalidate(&mut self) {
+        self.types_stale = true;
+    }
+
+    /// Parts par type du dossier `folder` (cache, recalcul au plus toutes les secondes
+    /// pendant un scan).
+    fn type_items(
+        &mut self,
+        tree: &Tree,
+        folder: NodeId,
+        basis: SizeKind,
+        live: bool,
+    ) -> Vec<(Item, u64)> {
+        let fresh = self.types_cache.as_ref().is_some_and(|(id, kind, at, _)| {
+            *id == folder
+                && *kind == basis
+                && (!self.types_stale || (live && at.elapsed() < LIVE_TYPES_REFRESH))
+        });
+        if !fresh {
+            let stats = type_stats(tree, folder, basis);
+            let sizes = stats
+                .categories
+                .iter()
+                .map(|c| (c.category, c.total.size(basis)))
+                .filter(|&(_, size)| size > 0)
+                .collect();
+            self.types_cache = Some((folder, basis, Instant::now(), sizes));
+            self.types_stale = false;
+        }
+        let sizes = self.types_cache.as_ref().map_or(&[][..], |(_, _, _, s)| s);
+        let total: u64 = sizes.iter().map(|(_, s)| s).sum();
+        let mut items = Vec::new();
+        let (mut rest, mut rest_count) = (0u64, 0u64);
+        for &(category, size) in sizes {
+            let big = size as f64 / total.max(1) as f64 >= MIN_FRACTION;
+            if big && items.len() < MAX_SLICES - 1 {
+                items.push((Item::Type(category), size));
+            } else {
+                rest += size;
+                rest_count += 1;
+            }
+        }
+        if rest > 0 {
+            items.push((Item::OtherTypes { count: rest_count }, rest));
+        }
+        items
+    }
+
     /// Affiche le diagramme de `folder`. `disk` : espace du disque si `folder` est la
     /// racine d'un disque entier (sinon `None`).
     #[allow(clippy::too_many_arguments)]
@@ -89,10 +186,11 @@ impl ChartView {
         actions: &mut Vec<ViewAction>,
         events: &mut Vec<ChartEvent>,
     ) {
-        let can_show_free = disk.is_some();
+        let can_show_free = disk.is_some() && self.mode == ChartMode::Folders;
         let disk = disk.filter(|_| self.show_free);
         // Tout le disque : tailles allouées, seules comparables à l'espace du disque (les
         // parts font alors exactement sa capacité).
+        let disk = disk.filter(|_| self.mode == ChartMode::Folders);
         let opts = if disk.is_some() {
             DisplayOptions {
                 basis: SizeKind::Allocated,
@@ -104,8 +202,14 @@ impl ChartView {
         self.header(ui, tree, opts, folder, can_show_free, events);
         ui.add_space(4.0);
 
-        let slices = breakdown(tree, folder, opts.basis, disk);
-        let total: u64 = slices.iter().map(|s| s.size).sum();
+        let items: Vec<(Item, u64)> = match self.mode {
+            ChartMode::Folders => breakdown(tree, folder, opts.basis, disk)
+                .into_iter()
+                .map(|s| (Item::Folder(s.kind), s.size))
+                .collect(),
+            ChartMode::Types => self.type_items(tree, folder, opts.basis, busy),
+        };
+        let total: u64 = items.iter().map(|(_, size)| size).sum();
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         self.placed.clear();
         if total == 0 {
@@ -119,10 +223,11 @@ impl ChartView {
             return;
         }
         let mut start = 0.0;
-        for slice in slices {
-            let sweep = (slice.size as f64 / total as f64) as f32 * TAU;
+        for (item, size) in items {
+            let sweep = (size as f64 / total as f64) as f32 * TAU;
             self.placed.push(Placed {
-                slice,
+                item,
+                size,
                 start,
                 sweep,
             });
@@ -132,7 +237,7 @@ impl ChartView {
         let labels: Vec<[String; 2]> = self
             .placed
             .iter()
-            .map(|p| label_lines(tree, p.slice, total, opts))
+            .map(|p| label_lines(tree, p, total, opts))
             .collect();
         let font = FontId::proportional(13.0);
         let label_width = labels
@@ -178,7 +283,7 @@ impl ChartView {
             } else {
                 0.0
             };
-            let color = slice_color(placed.slice.kind, i, dark);
+            let color = slice_color(placed.item, i, dark);
             draw_slice(&painter, self.center, radius + grow, placed, color);
         }
         // Séparateurs entre parts et bord adouci (le maillage n'est pas anticrénelé).
@@ -196,7 +301,9 @@ impl ChartView {
             let top = self.center.y + radius + HOVER_GROW + 12.0;
             self.draw_legend(ui, &painter, &labels, &font, area.left() + 8.0, top, row);
         }
-        self.interactions(tree, &response, hovered, total, opts, busy, actions, events);
+        self.interactions(
+            tree, folder, &response, hovered, total, opts, busy, actions, events,
+        );
     }
 
     fn header(
@@ -217,6 +324,13 @@ impl ChartView {
             {
                 events.push(ChartEvent::Select(parent));
             }
+            ui.selectable_value(
+                &mut self.mode,
+                ChartMode::Folders,
+                text::GUI_CHART_MODE_FOLDERS,
+            );
+            ui.selectable_value(&mut self.mode, ChartMode::Types, text::GUI_CHART_MODE_TYPES);
+            ui.add_space(6.0);
             ui.label(egui::RichText::new(tree.path(folder).to_string_lossy()).strong());
             let basis = match opts.basis {
                 SizeKind::Logical => text::GUI_CHART_LOGICAL,
@@ -324,7 +438,7 @@ impl ChartView {
         for (i, (placed, [name, value])) in self.placed.iter().zip(labels).enumerate() {
             let y = top + i as f32 * row + row / 2.0;
             let swatch = egui::Rect::from_center_size(Pos2::new(left + 6.0, y), Vec2::splat(11.0));
-            painter.rect_filled(swatch, 2.0, slice_color(placed.slice.kind, i, dark));
+            painter.rect_filled(swatch, 2.0, slice_color(placed.item, i, dark));
             let name_rect = painter.text(
                 Pos2::new(left + 18.0, y),
                 Align2::LEFT_CENTER,
@@ -346,6 +460,7 @@ impl ChartView {
     fn interactions(
         &mut self,
         tree: &Tree,
+        folder: NodeId,
         response: &egui::Response,
         hovered: Option<(usize, Placed)>,
         total: u64,
@@ -355,26 +470,40 @@ impl ChartView {
         events: &mut Vec<ChartEvent>,
     ) {
         if let Some((_, placed)) = hovered {
-            let slice = placed.slice;
-            if let SliceKind::Node(id) = slice.kind {
-                if response.clicked() {
-                    events.push(ChartEvent::Select(id));
+            match placed.item {
+                Item::Folder(SliceKind::Node(id)) => {
+                    if response.clicked() {
+                        events.push(ChartEvent::Select(id));
+                    }
+                    if response.secondary_clicked() {
+                        self.menu_target = Some(id);
+                    }
                 }
-                if response.secondary_clicked() {
-                    self.menu_target = Some(id);
+                Item::Type(_) | Item::OtherTypes { .. } if response.clicked() && !busy => {
+                    actions.push(ViewAction::TypesOf(folder));
                 }
-            } else if response.secondary_clicked() {
-                self.menu_target = None;
+                _ if response.secondary_clicked() => self.menu_target = None,
+                _ => {}
             }
             response.clone().on_hover_ui_at_pointer(|ui| {
-                let [name, value] = label_lines(tree, slice, total, opts);
+                let [name, value] = label_lines(tree, &placed, total, opts);
                 ui.label(egui::RichText::new(name).strong());
-                if let SliceKind::Node(id) = slice.kind {
-                    ui.label(egui::RichText::new(tree.path(id).to_string_lossy()).weak());
-                    ui.label(egui::RichText::new(text::GUI_CHART_HINT).small().weak());
-                }
-                if slice.kind == SliceKind::Unscanned {
-                    ui.label(egui::RichText::new(text::GUI_CHART_UNSCANNED_HINT).weak());
+                match placed.item {
+                    Item::Folder(SliceKind::Node(id)) => {
+                        ui.label(egui::RichText::new(tree.path(id).to_string_lossy()).weak());
+                        ui.label(egui::RichText::new(text::GUI_CHART_HINT).small().weak());
+                    }
+                    Item::Folder(SliceKind::Unscanned) => {
+                        ui.label(egui::RichText::new(text::GUI_CHART_UNSCANNED_HINT).weak());
+                    }
+                    Item::Type(_) | Item::OtherTypes { .. } => {
+                        ui.label(
+                            egui::RichText::new(text::GUI_CHART_TYPE_HINT)
+                                .small()
+                                .weak(),
+                        );
+                    }
+                    _ => {}
                 }
                 ui.label(value);
             });
@@ -406,39 +535,47 @@ fn spread(items: &mut [(usize, f32, f32)], gap: f32, min: f32, max: f32) {
 }
 
 /// Nom et « taille · pourcentage » d'une part.
-fn label_lines(tree: &Tree, slice: Slice, total: u64, opts: DisplayOptions) -> [String; 2] {
-    let name = match slice.kind {
-        SliceKind::Node(id) => tree.get(id).name().to_string_lossy().into_owned(),
-        SliceKind::Files { count } => {
+fn label_lines(tree: &Tree, placed: &Placed, total: u64, opts: DisplayOptions) -> [String; 2] {
+    let name = match placed.item {
+        Item::Folder(SliceKind::Node(id)) => tree.get(id).name().to_string_lossy().into_owned(),
+        Item::Folder(SliceKind::Files { count }) => {
             format!("[{} {}]", format::count(count), text::GUI_CHART_FILES)
         }
-        SliceKind::Others { count } => {
-            format!(
-                "{} ({} {})",
-                text::GUI_CHART_OTHERS,
-                format::count(count),
-                text::GUI_CHART_ITEMS
-            )
-        }
-        SliceKind::Unscanned => text::GUI_CHART_UNSCANNED.to_string(),
-        SliceKind::Free => text::GUI_CHART_FREE.to_string(),
+        Item::Folder(SliceKind::Others { count }) => format!(
+            "{} ({} {})",
+            text::GUI_CHART_OTHERS,
+            format::count(count),
+            text::GUI_CHART_ITEMS
+        ),
+        Item::Folder(SliceKind::Unscanned) => text::GUI_CHART_UNSCANNED.to_string(),
+        Item::Folder(SliceKind::Free) => text::GUI_CHART_FREE.to_string(),
+        Item::Type(category) => format!("{} {}", style::category_icon(category), category.label()),
+        Item::OtherTypes { count } => format!(
+            "{} ({} {})",
+            text::GUI_CHART_OTHER_TYPES,
+            format::count(count),
+            text::GUI_CHART_TYPES_WORD
+        ),
     };
     let value = format!(
         "{} · {}",
-        format_size(slice.size, opts.units),
-        format_percent(slice.size, total)
+        format_size(placed.size, opts.units),
+        format_percent(placed.size, total)
     );
     [name, value]
 }
 
-fn slice_color(kind: SliceKind, index: usize, dark: bool) -> Color32 {
-    match kind {
-        SliceKind::Free if dark => Color32::from_gray(0x4a),
-        SliceKind::Free => Color32::from_gray(0xd6),
-        SliceKind::Others { .. } => Color32::from_gray(0x8c),
-        SliceKind::Unscanned => Color32::from_rgb(0x6b, 0x72, 0x8e),
-        SliceKind::Files { .. } => Color32::from_rgb(0xe8, 0xc9, 0x7a),
-        SliceKind::Node(_) => PALETTE[index % PALETTE.len()],
+fn slice_color(item: Item, index: usize, dark: bool) -> Color32 {
+    match item {
+        Item::Folder(SliceKind::Free) if dark => Color32::from_gray(0x4a),
+        Item::Folder(SliceKind::Free) => Color32::from_gray(0xd6),
+        Item::Folder(SliceKind::Others { .. }) | Item::OtherTypes { .. } => {
+            Color32::from_gray(0x8c)
+        }
+        Item::Folder(SliceKind::Unscanned) => Color32::from_rgb(0x6b, 0x72, 0x8e),
+        Item::Folder(SliceKind::Files { .. }) => Color32::from_rgb(0xe8, 0xc9, 0x7a),
+        Item::Folder(SliceKind::Node(_)) => PALETTE[index % PALETTE.len()],
+        Item::Type(category) => style::category_color(category),
     }
 }
 

@@ -228,6 +228,11 @@ pub const GUI_CHART_PARENT: &str = "⬆";
 pub const GUI_CHART_PARENT_HINT: &str = "Remonter au dossier parent";
 pub const GUI_CHART_HINT: &str = "Clic : détailler ce dossier · Clic droit : actions";
 pub const GUI_CHART_EMPTY: &str = "Rien à afficher : dossier vide.";
+pub const GUI_CHART_MODE_FOLDERS: &str = "◔ Dossiers";
+pub const GUI_CHART_MODE_TYPES: &str = "🏷 Types";
+pub const GUI_CHART_OTHER_TYPES: &str = "Autres types";
+pub const GUI_CHART_TYPES_WORD: &str = "types";
+pub const GUI_CHART_TYPE_HINT: &str = "Clic : détail par extension dans l'onglet Types";
 pub const GUI_DISK_USED: &str = "utilisés";
 pub const GUI_DISK_FREE: &str = "libres";
 pub const GUI_DISK_TOTAL: &str = "au total";
@@ -331,6 +336,12 @@ pub const REPORT_VOLUME: &str = "Occupation du disque";
 pub const REPORT_USED_OF: &str = "utilisés sur";
 pub const REPORT_FREE: &str = "libres";
 pub const REPORT_FOLDERS: &str = "Dossiers et fichiers les plus volumineux";
+pub const REPORT_TREE: &str = "Arborescence complète";
+pub const REPORT_TREE_NOTE: &str =
+    "Tous les sous-dossiers, triés par taille ; pourcentages du dossier parent.";
+pub const REPORT_TREE_FILES_NOTE: &str =
+    "Tous les sous-dossiers et fichiers, triés par taille ; pourcentages du dossier parent.";
+pub const REPORT_PAGE: &str = "Page";
 pub const REPORT_TYPES: &str = "Répartition par type de fichiers";
 pub const REPORT_MAIN_EXTENSIONS: &str = "Principales extensions";
 pub const REPORT_AGES: &str = "Âge des fichiers (dernière modification)";
@@ -349,6 +360,11 @@ pub const CLI_ARG_COMPARE: &str =
     "Comparer avec une analyse enregistrée (.scandisk) : ce qui a grossi ou diminué";
 pub const CLI_ARG_HTML: &str =
     "Écrire un rapport HTML autonome dans ce fichier (doublons inclus avec --duplicates)";
+pub const CLI_ARG_PDF: &str =
+    "Écrire un rapport PDF (A4) dans ce fichier (doublons inclus avec --duplicates)";
+pub const CLI_ARG_FULL_TREE: &str =
+    "Rapports HTML et PDF : arborescence complète (tous les sous-dossiers) au lieu des plus gros";
+pub const CLI_ARG_WITH_FILES: &str = "Avec --full-tree : lister aussi les fichiers";
 pub const CLI_COMPARE_TITLE: &str = "Évolution depuis l'analyse du";
 pub const CLI_COMPARE_FAILED: &str = "Impossible de lire l'analyse à comparer";
 pub const DIFF_ADDED: &str = "nouveau";
@@ -369,6 +385,13 @@ pub const GUI_EXPORT_FAILED: &str = "Échec de l'écriture";
 pub const GUI_OPEN_FAILED: &str = "Impossible d'ouvrir l'analyse";
 pub const GUI_LOADED_FROM: &str = "Analyse enregistrée du";
 pub const GUI_FILTER_HTML: &str = "Rapport HTML";
+pub const GUI_FILTER_PDF: &str = "Rapport PDF";
+pub const GUI_EXPORT_PDF: &str = "📕 Rapport PDF (à imprimer ou envoyer)…";
+pub const GUI_MENU_EXPORT_TREE: &str = "💾 Exporter cette arborescence";
+pub const GUI_EXPORT_FORMAT_PDF: &str = "📕 PDF";
+pub const GUI_EXPORT_FORMAT_HTML: &str = "📄 HTML";
+pub const GUI_EXPORT_FORMAT_CSV: &str = "📊 CSV (Excel)";
+pub const GUI_EXPORT_FORMAT_JSON: &str = "🧾 JSON";
 pub const GUI_FILTER_CSV: &str = "Tableau CSV";
 pub const GUI_FILTER_JSON: &str = "Données JSON";
 pub const GUI_FILTER_SCAN: &str = "Analyse ScanDisk";
@@ -388,3 +411,60 @@ pub const CLI_ARG_NO_MFT: &str =
 pub const CLI_FAST_NTFS: &str = "lecture directe NTFS";
 pub const GUI_OPT_FAST_NTFS: &str =
     "Lecture directe NTFS en administrateur (Windows, beaucoup plus rapide)";
+
+// --- Bandeau (onglets et groupes) -------------------------------------------------------
+
+pub const GUI_RIBBON_HOME: &str = "Accueil";
+pub const GUI_PORTABLE: &str = "(portable)";
+pub const GUI_RIBBON_VIEW: &str = "Affichage";
+pub const GUI_RIBBON_EXPORT: &str = "Exporter";
+pub const GUI_RIBBON_OPTIONS: &str = "Options";
+pub const GUI_GROUP_SCAN: &str = "Analyse";
+pub const GUI_GROUP_SAVED: &str = "Analyses enregistrées";
+pub const GUI_GROUP_SELECTION: &str = "Élément sélectionné";
+pub const GUI_GROUP_VIEWS: &str = "Vue";
+pub const GUI_GROUP_PANEL: &str = "Panneau de droite";
+pub const GUI_GROUP_SIZES: &str = "Tailles";
+pub const GUI_GROUP_REPORT: &str = "Rapport";
+pub const GUI_GROUP_DATA: &str = "Données";
+pub const GUI_GROUP_SCOPE: &str = "Portée";
+pub const GUI_GROUP_CONTENT: &str = "Contenu du rapport";
+pub const GUI_GROUP_THEME: &str = "Thème";
+pub const GUI_GROUP_SCAN_OPTIONS: &str = "Analyse (appliqué au prochain scan)";
+pub const GUI_RB_FOLDER: &str = "Dossier…";
+pub const GUI_RB_DRIVES: &str = "Lecteurs";
+pub const GUI_RB_RESCAN: &str = "Réanalyser";
+pub const GUI_RB_STOP: &str = "Arrêter";
+pub const GUI_RB_OPEN: &str = "Ouvrir…";
+pub const GUI_RB_SAVE: &str = "Enregistrer…";
+pub const GUI_RB_COMPARE: &str = "Comparer…";
+pub const GUI_RB_REVEAL: &str = "Ouvrir le dossier";
+pub const GUI_RB_COPY: &str = "Copier le chemin";
+pub const GUI_RB_TRASH: &str = "Corbeille…";
+pub const GUI_RB_TREE: &str = "Arborescence";
+pub const GUI_RB_TYPES: &str = "Types";
+pub const GUI_RB_AGES: &str = "Âge";
+pub const GUI_RB_SEARCH: &str = "Recherche";
+pub const GUI_RB_DUPLICATES: &str = "Doublons";
+pub const GUI_RB_CHANGES: &str = "Évolution";
+pub const GUI_RB_CHART_FOLDERS: &str = "Diagramme";
+pub const GUI_RB_CHART_TYPES: &str = "Types de fichiers";
+pub const GUI_RB_SIZE_MAP: &str = "Carte des tailles";
+pub const GUI_RB_LOGICAL: &str = "Taille";
+pub const GUI_RB_ALLOCATED: &str = "Taille allouée";
+pub const GUI_RB_BINARY: &str = "Kio, Mio, Gio";
+pub const GUI_RB_DECIMAL: &str = "Ko, Mo, Go";
+pub const GUI_RB_PDF: &str = "PDF";
+pub const GUI_RB_HTML: &str = "HTML";
+pub const GUI_RB_CSV: &str = "CSV (Excel)";
+pub const GUI_RB_JSON: &str = "JSON";
+pub const GUI_RB_THEME_SYSTEM: &str = "Système";
+pub const GUI_RB_THEME_LIGHT: &str = "Clair";
+pub const GUI_RB_THEME_DARK: &str = "Sombre";
+pub const GUI_EXPORT_SCOPE_ALL: &str = "Toute l'analyse";
+pub const GUI_EXPORT_SCOPE_SELECTION: &str = "Dossier sélectionné";
+pub const GUI_EXPORT_SCOPE_HINT: &str =
+    "N'exporter que ce dossier et tout son contenu (clic droit sur un dossier : même chose)";
+pub const GUI_EXPORT_FULL_TREE: &str = "Arborescence complète";
+pub const GUI_EXPORT_FULL_TREE_HINT: &str = "PDF et HTML : tous les sous-dossiers, à toutes les profondeurs (sinon les plus gros seulement)";
+pub const GUI_EXPORT_WITH_FILES: &str = "Avec les fichiers";

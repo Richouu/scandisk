@@ -709,7 +709,7 @@ fn html_report_is_self_contained_and_escaped() {
     use scandisk_core::duplicates::{
         DuplicateOptions, DuplicateProgress, collect_candidates, find_duplicates,
     };
-    use scandisk_core::report::{ReportInput, write_html};
+    use scandisk_core::report::{Listing, ReportInput, write_html};
     use scandisk_core::units::UnitSystem;
     let tmp = TempDir::new();
     // Windows interdit < > " dans les noms : on y vérifie l'échappement de & et '.
@@ -737,6 +737,7 @@ fn html_report_is_self_contained_and_escaped() {
         kind: SizeKind::Logical,
         volume: scandisk_core::platform::space_of_path(tmp.path()),
         duplicates: Some(&dups),
+        listing: Listing::default(),
     };
     let mut html = Vec::new();
     write_html(&input, &mut html).unwrap();
@@ -749,4 +750,69 @@ fn html_report_is_self_contained_and_escaped() {
     assert!(html.contains("copie2.bin"), "section doublons");
     // Autonome : aucune ressource externe.
     assert!(!html.contains("http://") && !html.contains("https://") && !html.contains("<link"));
+}
+
+#[test]
+fn subtree_export_lists_the_whole_branch_in_html_and_pdf() {
+    use scandisk_core::SizeKind;
+    use scandisk_core::pdf_report::write_pdf;
+    use scandisk_core::report::{Listing, ReportInput, write_html};
+    use scandisk_core::units::UnitSystem;
+    let tmp = TempDir::new();
+    write_file(
+        &tmp.path().join("Users/alice/Documents/Rapport été.docx"),
+        3000,
+    );
+    write_file(&tmp.path().join("Users/alice/Images/photo.jpg"), 5000);
+    write_file(&tmp.path().join("Users/bob/notes.txt"), 100);
+    write_file(&tmp.path().join("Windows/system.dll"), 9000);
+    let out = run_default(tmp.path());
+    let users = out
+        .tree
+        .children(NodeId::ROOT)
+        .find(|&c| out.tree.get(c).name() == "Users")
+        .expect("Users");
+    let sub = out.tree.subtree(users);
+    assert_eq!(sub.root_path(), tmp.path().join("Users"));
+    assert_eq!(sub.root().logical, 8100);
+
+    let input = |files| ReportInput {
+        tree: &sub,
+        scanned_at: 1_700_000_000,
+        errors: 0,
+        units: UnitSystem::Binary,
+        kind: SizeKind::Logical,
+        volume: None,
+        duplicates: None,
+        listing: Listing { full: true, files },
+    };
+    let mut html = Vec::new();
+    write_html(&input(false), &mut html).unwrap();
+    let html = String::from_utf8(html).unwrap();
+    // Toute la profondeur, mais rien hors de Users.
+    for name in ["alice", "Documents", "Images", "bob"] {
+        assert!(html.contains(name), "{name} absent");
+    }
+    assert!(!html.contains("system.dll") && !html.contains("Windows"));
+    // Sans les fichiers, photo.jpg n'apparaît que dans « Plus gros fichiers » ; avec, aussi
+    // dans l'arborescence.
+    assert_eq!(html.matches("photo.jpg").count(), 1);
+    let mut html = Vec::new();
+    write_html(&input(true), &mut html).unwrap();
+    assert_eq!(
+        String::from_utf8(html)
+            .unwrap()
+            .matches("photo.jpg")
+            .count(),
+        2
+    );
+
+    let mut pdf = Vec::new();
+    write_pdf(&input(true), &mut pdf).unwrap();
+    assert!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
+    let contains = |needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+    // Nom accentué encodé en WinAnsi dans le flux de la page.
+    assert!(contains(b"(Rapport \xe9t\xe9.docx) Tj"));
+    assert!(contains(b"(Documents"));
+    assert!(!contains(b"system.dll"));
 }

@@ -2,12 +2,14 @@ ScanDisk — analyse de l'occupation disque
 =========================================
 
 Version portable : aucune installation nécessaire. Copiez le dossier sur une clé USB
-et lancez scandisk.exe.
+et lancez scandisk.exe. Grâce au fichier portable.txt, les préférences restent dans ce
+dossier : rien n'est écrit sur l'ordinateur du client.
 
 Contenu
 -------
   scandisk.exe       l'application (interface graphique)
   scandisk-cli.exe   la version en ligne de commande (scripts, accès à distance)
+  portable.txt       active le mode portable (préférences gardées dans ce dossier)
   LICENSE.txt        licence de ScanDisk (GPL version 3 ou ultérieure)
   LICENSE.dependencies.txt   licences des composants intégrés
 
@@ -20,17 +22,22 @@ Conseils
 - Rien n'est jamais supprimé définitivement : « Envoyer à la corbeille » demande toujours
   une confirmation.
 - Les fichiers OneDrive « en ligne uniquement » ne sont jamais téléchargés.
-- Menu « Exporter » : rapport HTML à remettre au client (un seul fichier, lisible dans
-  n'importe quel navigateur), tableau CSV pour Excel, données JSON, ou enregistrement de
-  l'analyse (.scandisk) pour la comparer plus tard et voir ce qui a grossi.
+- Onglet « Exporter » : rapport PDF ou HTML à remettre au client, tableau CSV pour
+  Excel, données JSON. « Dossier sélectionné » n'exporte qu'une arborescence (par
+  exemple C:\Users) ; clic droit sur un dossier : « Exporter cette arborescence ».
+  « Arborescence complète » liste tous les sous-dossiers, à toutes les profondeurs.
+- Onglet « Accueil » : enregistrer l'analyse (.scandisk) pour la comparer plus tard et
+  voir ce qui a grossi.
 
 Ligne de commande (exemples)
 ----------------------------
   scandisk-cli C:\ --depth 1 --top 20
   scandisk-cli C:\Users --types --ages
   scandisk-cli D:\ --duplicates --html rapport.html
+  scandisk-cli C:\Users --pdf rapport.pdf --full-tree
   scandisk-cli C:\ --save avant.scandisk
   scandisk-cli C:\ --compare avant.scandisk
   scandisk-cli --help
 
-Préférences : %APPDATA%\ScanDisk\preferences.json (gardées à la désinstallation).
+Préférences : à côté de scandisk.exe en version portable (portable.txt présent),
+sinon %APPDATA%\ScanDisk\preferences.json (gardées à la désinstallation).

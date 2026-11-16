@@ -12,8 +12,9 @@ use scandisk_core::compare::{CompareOptions, compare};
 use scandisk_core::duplicates::DuplicateReport;
 use scandisk_core::export::{self, ExportMeta};
 use scandisk_core::filter::now_secs;
+use scandisk_core::pdf_report::write_pdf;
 use scandisk_core::platform::{self, Volume};
-use scandisk_core::report::{ReportInput, write_html};
+use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::{
     NodeId, ProgressSnapshot, ScanEvent, ScanHandle, ScanOptions, ScanSummary, Tree, UnitSystem,
@@ -22,10 +23,14 @@ use scandisk_core::{
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 
+mod ribbon;
+
+use ribbon::RibbonTab;
+
 use crate::actions;
 use crate::age_view::AgeView;
 use crate::changes_view::{ChangesView, Comparison};
-use crate::chart_view::{ChartEvent, ChartView};
+use crate::chart_view::{ChartEvent, ChartMode, ChartView};
 use crate::disk::{self, DiskInfo};
 use crate::duplicates_view::DuplicatesView;
 use crate::format;
@@ -35,7 +40,7 @@ use crate::search_view::SearchView;
 use crate::style;
 use crate::treemap_view::{TreemapEvent, TreemapView};
 use crate::types_view::TypesView;
-use crate::view::{DisplayOptions, TreeView, ViewAction};
+use crate::view::{DisplayOptions, ReportFormat, TreeView, ViewAction};
 use scandisk_core::chart::DiskShare;
 
 /// Délai avant d'enregistrer des préférences modifiées.
@@ -115,7 +120,11 @@ impl Session {
             search: SearchView::default(),
             duplicates: DuplicatesView::with_min_size(prefs.duplicates_min_size.clone()),
             treemap: TreemapView::default(),
-            chart: ChartView::default(),
+            chart: ChartView::with_mode(if prefs.chart_types {
+                ChartMode::Types
+            } else {
+                ChartMode::Folders
+            }),
             show_treemap: prefs.show_size_map,
             show_chart: prefs.show_chart,
             disk: DiskInfo::of(&root),
@@ -139,6 +148,7 @@ impl Session {
         self.ages.invalidate();
         self.search.invalidate();
         self.treemap.invalidate();
+        self.chart.invalidate();
         self.error_paths = None;
     }
 }
@@ -173,6 +183,14 @@ pub struct ScanDiskApp {
     export_rx: Option<Receiver<Result<PathBuf, String>>>,
     /// Analyse enregistrée à comparer dès la fin du scan (`--compare`).
     pub auto_compare: Option<PathBuf>,
+    /// Contenu des rapports HTML et PDF (arborescence complète, fichiers).
+    export_listing: Listing,
+    /// Bandeau « Exporter » : exporter seulement le dossier sélectionné.
+    export_selection: bool,
+    /// Onglet affiché du bandeau.
+    ribbon_tab: RibbonTab,
+    /// Mode portable : préférences à côté de l'exécutable (voir `prefs`).
+    portable: bool,
 }
 
 impl ScanDiskApp {
@@ -198,6 +216,10 @@ impl ScanDiskApp {
         };
         ctx.set_theme(theme);
         style::set_zoom(ctx, prefs.zoom);
+        let export_listing = Listing {
+            full: prefs.export_full_tree,
+            files: prefs.export_with_files,
+        };
         let mut app = ScanDiskApp {
             volumes: None,
             volumes_rx: None,
@@ -230,6 +252,10 @@ impl ScanDiskApp {
             prefs_dirty_since: None,
             export_rx: None,
             auto_compare: None,
+            export_listing,
+            export_selection: false,
+            ribbon_tab: RibbonTab::default(),
+            portable: crate::prefs::portable_dir().is_some(),
         };
         app.refresh_volumes();
         let is_snapshot = initial
@@ -391,11 +417,14 @@ impl ScanDiskApp {
             follow_links: self.options.follow_links,
             cross_mounts: self.options.cross_mounts,
             fast_ntfs: self.options.fast_ntfs,
+            export_full_tree: self.export_listing.full,
+            export_with_files: self.export_listing.files,
             ..self.prefs.clone()
         };
         if let Some(session) = &self.session {
             prefs.show_size_map = session.show_treemap;
             prefs.show_chart = session.show_chart;
+            prefs.chart_types = session.chart.mode == ChartMode::Types;
             prefs.treemap_ratio = session.treemap_ratio;
             prefs.duplicates_min_size = session.duplicates.min_size.clone();
         }
@@ -425,17 +454,15 @@ impl ScanDiskApp {
 
     /// Exporte l'analyse affichée. L'arbre est copié sous le verrou (rapide), puis écrit
     /// dans un autre thread : un gros export (centaines de Mio) ne fige pas l'interface.
-    fn export(&mut self, kind: ExportKind) {
+    /// Exporte l'analyse entière (`scope` = `None`) ou la seule arborescence `scope`,
+    /// après le choix du fichier.
+    fn export(&mut self, kind: ExportKind, scope: Option<NodeId>) {
         let Some(session) = self.session.as_ref() else {
             return;
         };
         let (label, extension) = kind.filter();
-        let default_name = default_file_name(
-            &session.lock(),
-            kind.prefix(),
-            extension,
-            session.scanned_at,
-        );
+        let tree = export_tree(session, scope);
+        let default_name = default_file_name(&tree, kind.prefix(), extension, session.scanned_at);
         let Some(path) = rfd::FileDialog::new()
             .add_filter(label, &[extension])
             .set_file_name(default_name)
@@ -443,32 +470,54 @@ impl ScanDiskApp {
         else {
             return;
         };
-        self.export_to(kind, path);
+        self.export_to(kind, path, scope);
+    }
+
+    /// Dossier exporté par le bandeau : la sélection si l'option « dossier sélectionné »
+    /// est cochée (dossier de la sélection pour un fichier), sinon l'analyse entière.
+    fn ribbon_export_scope(&self) -> Option<NodeId> {
+        if !self.export_selection {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let tree = session.lock();
+        Some(chart_folder(&tree, session.view.selected)).filter(|&id| id != NodeId::ROOT)
     }
 
     /// Lance l'export vers `path` (sans boîte de dialogue).
-    fn export_to(&mut self, kind: ExportKind, path: PathBuf) {
+    fn export_to(&mut self, kind: ExportKind, path: PathBuf, scope: Option<NodeId>) {
         let Some(session) = self.session.as_ref() else {
             return;
         };
-        let tree = session.lock().clone();
-        let duplicates = session.duplicates.current_report().cloned();
-        let (scanned_at, errors) = (session.scanned_at, session_errors(session));
+        let whole = scope.is_none_or(|id| id == NodeId::ROOT);
+        let tree = export_tree(session, scope);
+        // Doublons : seulement pour l'analyse entière (leurs identifiants désignent les
+        // nœuds de l'arbre complet). Erreurs : celles de l'arborescence exportée.
+        let duplicates = if whole {
+            session.duplicates.current_report().cloned()
+        } else {
+            None
+        };
+        let errors = if whole {
+            session_errors(session)
+        } else {
+            error_nodes(&tree).len() as u64
+        };
+        let scanned_at = session.scanned_at;
         let (units, kind_size) = (self.display.units, self.display.basis);
+        let listing = self.export_listing;
         let (tx, rx) = crossbeam_channel::bounded(1);
         std::thread::spawn(move || {
-            let result = write_export(
-                kind,
-                &tree,
-                &path,
+            let options = ExportOptions {
                 scanned_at,
                 errors,
                 units,
-                kind_size,
-                duplicates.as_ref(),
-            )
-            .map(|()| path.clone())
-            .map_err(|e| format!("{} {} : {e}", text::GUI_EXPORT_FAILED, path.display()));
+                size_kind: kind_size,
+                listing,
+            };
+            let result = write_export(kind, &tree, &path, options, duplicates.as_ref())
+                .map(|()| path.clone())
+                .map_err(|e| format!("{} {} : {e}", text::GUI_EXPORT_FAILED, path.display()));
             let _ = tx.send(result);
         });
         self.export_rx = Some(rx);
@@ -613,6 +662,7 @@ impl ScanDiskApp {
                     session.tab = Tab::Tree;
                 }
             }
+            ViewAction::Export(id, format) => self.export(format.into(), Some(id)),
             ViewAction::TypesOf(id) => {
                 if let Some(session) = self.session.as_mut() {
                     session.types.set_scope(id);
@@ -647,13 +697,14 @@ impl ScanDiskApp {
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
+        let app = if self.portable {
+            format!("{} {}", text::GUI_APP_TITLE, text::GUI_PORTABLE)
+        } else {
+            text::GUI_APP_TITLE.to_string()
+        };
         let title = match &self.session {
-            Some(s) => format!(
-                "{} — {}",
-                text::GUI_APP_TITLE,
-                s.lock().root_path().display()
-            ),
-            None => text::GUI_APP_TITLE.to_string(),
+            Some(s) => format!("{app} — {}", s.lock().root_path().display()),
+            None => app,
         };
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -661,134 +712,14 @@ impl ScanDiskApp {
         }
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
-        let busy = self.busy();
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!busy, egui::Button::new(text::GUI_PICK_FOLDER))
-                .clicked()
-            {
-                self.pick_folder();
-            }
-            if ui
-                .add_enabled(!busy, egui::Button::new(text::GUI_DRIVES))
-                .clicked()
-            {
-                self.session = None;
-                self.refresh_volumes();
-            }
-            let root = self
-                .session
-                .as_ref()
-                .map(|s| s.lock().root_path().to_path_buf());
-            if let Some(root) = root {
-                if ui
-                    .add_enabled(!busy, egui::Button::new(text::GUI_RESCAN_ALL))
-                    .clicked()
-                {
-                    self.start_scan(&root);
-                }
-            }
-            if busy && ui.button(text::GUI_CANCEL).clicked() {
-                if let Some(job) = self.session.as_ref().and_then(|s| s.job.as_ref()) {
-                    job.handle.cancel();
-                }
-            }
-            if ui
-                .add_enabled(!busy, egui::Button::new(text::GUI_OPEN_SCAN))
-                .clicked()
-            {
-                self.open_snapshot();
-            }
-            let has_session = self.session.is_some();
-            ui.add_enabled_ui(has_session && !busy, |ui| {
-                ui.menu_button(text::GUI_MENU_EXPORT, |ui| {
-                    for (kind, label) in [
-                        (ExportKind::Html, text::GUI_EXPORT_HTML),
-                        (ExportKind::Csv, text::GUI_EXPORT_CSV),
-                        (ExportKind::Json, text::GUI_EXPORT_JSON),
-                    ] {
-                        if ui.button(label).clicked() {
-                            ui.close();
-                            self.export(kind);
-                        }
-                    }
-                    ui.separator();
-                    if ui.button(text::GUI_SAVE_SCAN).clicked() {
-                        ui.close();
-                        self.export(ExportKind::Snapshot);
-                    }
-                    if ui.button(text::GUI_COMPARE_SCAN).clicked() {
-                        ui.close();
-                        self.compare_snapshot();
-                    }
-                });
-            });
-            ui.menu_button(text::GUI_MENU_OPTIONS, |ui| self.options_menu(ui));
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                zoom_controls,
-            );
-        });
-    }
-
-    fn options_menu(&mut self, ui: &mut egui::Ui) {
-        let mut theme_changed = false;
-        for (pref, label) in [
-            (egui::ThemePreference::System, text::GUI_OPT_THEME_SYSTEM),
-            (egui::ThemePreference::Light, text::GUI_OPT_THEME_LIGHT),
-            (egui::ThemePreference::Dark, text::GUI_OPT_THEME_DARK),
-        ] {
-            theme_changed |= ui.radio_value(&mut self.theme, pref, label).changed();
-        }
-        if theme_changed {
-            ui.ctx().set_theme(self.theme);
-        }
-        ui.separator();
-        let mut changed = false;
-        changed |= ui
-            .radio_value(
-                &mut self.display.units,
-                UnitSystem::Binary,
-                text::GUI_OPT_BINARY,
-            )
-            .changed();
-        changed |= ui
-            .radio_value(
-                &mut self.display.units,
-                UnitSystem::Decimal,
-                text::GUI_OPT_DECIMAL,
-            )
-            .changed();
-        ui.separator();
-        changed |= ui
-            .radio_value(
-                &mut self.display.basis,
-                SizeKind::Logical,
-                text::GUI_OPT_BASIS_LOGICAL,
-            )
-            .changed();
-        changed |= ui
-            .radio_value(
-                &mut self.display.basis,
-                SizeKind::Allocated,
-                text::GUI_OPT_BASIS_ALLOCATED,
-            )
-            .changed();
-        ui.separator();
-        ui.checkbox(&mut self.options.follow_links, text::GUI_OPT_FOLLOW);
-        ui.checkbox(&mut self.options.cross_mounts, text::GUI_OPT_CROSS);
-        if cfg!(windows) {
-            ui.checkbox(&mut self.options.fast_ntfs, text::GUI_OPT_FAST_NTFS);
-        }
-        ui.label(egui::RichText::new(text::GUI_OPT_SCAN_NOTE).weak().small());
-        if changed {
-            if let Some(s) = self.session.as_mut() {
-                s.view.invalidate();
-                s.types.invalidate();
-                s.ages.invalidate();
-                s.search.invalidate();
-            }
+    /// Unités ou taille de référence changées : vues à recalculer.
+    fn display_changed(&mut self) {
+        if let Some(s) = self.session.as_mut() {
+            s.view.invalidate();
+            s.types.invalidate();
+            s.ages.invalidate();
+            s.search.invalidate();
+            s.chart.invalidate();
         }
     }
 
@@ -960,10 +891,11 @@ impl ScanDiskApp {
         }
         self.update_title(&ctx);
 
-        egui::Panel::top("toolbar").show(ui, |ui| {
+        let mut ribbon_actions = Vec::new();
+        egui::Panel::top("ribbon").show(ui, |ui| {
             ui.add_space(4.0);
-            self.toolbar(ui);
-            ui.add_space(2.0);
+            ribbon_actions = self.ribbon(ui);
+            ui.add_space(4.0);
         });
         if self.message.is_some() {
             egui::Panel::top("message").show(ui, |ui| self.message_bar(ui));
@@ -997,11 +929,6 @@ impl ScanDiskApp {
                         ui.selectable_value(&mut session.tab, Tab::Changes, text::GUI_TAB_CHANGES);
                     } else if session.tab == Tab::Changes {
                         session.tab = Tab::Tree;
-                    }
-                    if session.tab == Tab::Tree {
-                        ui.add_space(16.0);
-                        ui.toggle_value(&mut session.show_chart, text::GUI_CHART_TOGGLE);
-                        ui.toggle_value(&mut session.show_treemap, text::GUI_TREEMAP_TOGGLE);
                     }
                 });
                 ui.add_space(4.0);
@@ -1145,7 +1072,7 @@ impl ScanDiskApp {
             }
         });
 
-        for action in view_actions {
+        for action in ribbon_actions.into_iter().chain(view_actions) {
             self.handle_action(&ctx, action);
         }
         match home_action {
@@ -1160,6 +1087,7 @@ impl ScanDiskApp {
 /// Formats d'export proposés par le menu « Exporter ».
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExportKind {
+    Pdf,
     Html,
     Csv,
     Json,
@@ -1170,6 +1098,7 @@ impl ExportKind {
     /// Libellé du filtre de la boîte d'enregistrement et extension.
     fn filter(self) -> (&'static str, &'static str) {
         match self {
+            ExportKind::Pdf => (text::GUI_FILTER_PDF, "pdf"),
             ExportKind::Html => (text::GUI_FILTER_HTML, "html"),
             ExportKind::Csv => (text::GUI_FILTER_CSV, "csv"),
             ExportKind::Json => (text::GUI_FILTER_JSON, "json"),
@@ -1180,7 +1109,7 @@ impl ExportKind {
     /// Début du nom de fichier proposé.
     fn prefix(self) -> &'static str {
         match self {
-            ExportKind::Html => "rapport-scandisk",
+            ExportKind::Pdf | ExportKind::Html => "rapport-scandisk",
             ExportKind::Csv | ExportKind::Json => "scandisk",
             ExportKind::Snapshot => "analyse",
         }
@@ -1229,42 +1158,74 @@ fn write_export(
     kind: ExportKind,
     tree: &Tree,
     path: &Path,
-    scanned_at: i64,
-    errors: u64,
-    units: UnitSystem,
-    size_kind: SizeKind,
+    options: ExportOptions,
     duplicates: Option<&DuplicateReport>,
 ) -> std::io::Result<()> {
     let mut out = BufWriter::new(File::create(path)?);
+    let report = || ReportInput {
+        tree,
+        scanned_at: options.scanned_at,
+        errors: options.errors,
+        units: options.units,
+        kind: options.size_kind,
+        volume: platform::space_of_path(tree.root_path()),
+        duplicates,
+        listing: options.listing,
+    };
     match kind {
-        ExportKind::Html => {
-            let input = ReportInput {
-                tree,
-                scanned_at,
-                errors,
-                units,
-                kind: size_kind,
-                volume: platform::space_of_path(tree.root_path()),
-                duplicates,
-            };
-            write_html(&input, &mut out)?;
-        }
+        ExportKind::Pdf => write_pdf(&report(), &mut out)?,
+        ExportKind::Html => write_html(&report(), &mut out)?,
         ExportKind::Csv => {
             export::write_csv(tree, None, &mut out).map_err(std::io::Error::other)?
         }
         ExportKind::Json => {
             let meta = ExportMeta {
-                errors,
+                errors: options.errors,
                 cancelled: false,
-                scanned_at,
+                scanned_at: options.scanned_at,
             };
             export::write_json(tree, meta, None, &mut out).map_err(std::io::Error::other)?;
         }
-        ExportKind::Snapshot => {
-            snapshot::save(tree, SnapshotMeta { scanned_at, errors }, &mut out)?
-        }
+        ExportKind::Snapshot => snapshot::save(
+            tree,
+            SnapshotMeta {
+                scanned_at: options.scanned_at,
+                errors: options.errors,
+            },
+            &mut out,
+        )?,
     }
     out.flush()
+}
+
+/// Réglages d'un export, passés au thread d'écriture.
+#[derive(Debug, Clone, Copy)]
+struct ExportOptions {
+    scanned_at: i64,
+    errors: u64,
+    units: UnitSystem,
+    size_kind: SizeKind,
+    listing: Listing,
+}
+
+/// Arbre à exporter : copie de l'analyse entière, ou de la seule arborescence `scope`.
+fn export_tree(session: &Session, scope: Option<NodeId>) -> Tree {
+    let tree = session.lock();
+    match scope.filter(|&id| id != NodeId::ROOT && tree.is_attached(id)) {
+        Some(id) => tree.subtree(id),
+        None => tree.clone(),
+    }
+}
+
+impl From<ReportFormat> for ExportKind {
+    fn from(format: ReportFormat) -> ExportKind {
+        match format {
+            ReportFormat::Pdf => ExportKind::Pdf,
+            ReportFormat::Html => ExportKind::Html,
+            ReportFormat::Csv => ExportKind::Csv,
+            ReportFormat::Json => ExportKind::Json,
+        }
+    }
 }
 
 /// Hauteurs minimales de l'arborescence et de la carte quand les deux sont affichées.
@@ -1707,6 +1668,7 @@ mod tests {
 
     #[test]
     fn pie_chart_drills_down_and_shows_free_space() {
+        use crate::chart_view::Item;
         use scandisk_core::chart::SliceKind;
         use scandisk_core::platform::Space;
         let dir = sample_dir("chart");
@@ -1717,7 +1679,10 @@ mod tests {
                 .chart
                 .placed
                 .iter()
-                .map(|p| p.slice.kind)
+                .filter_map(|p| match p.item {
+                    Item::Folder(kind) => Some(kind),
+                    _ => None,
+                })
                 .collect()
         };
         // Racine : Beta (5 000), fichiers directs (100), alpha (10) : alpha reste seul
@@ -1779,7 +1744,7 @@ mod tests {
         // « Tout le disque » : tailles allouées, pour que les parts fassent le disque.
         h.app.session.as_mut().expect("session").chart.show_free = true;
         h.frame(vec![]);
-        let sum: u64 = h.session().chart.placed.iter().map(|p| p.slice.size).sum();
+        let sum: u64 = h.session().chart.placed.iter().map(|p| p.size).sum();
         assert_eq!(sum, 100_000, "les parts font la capacité du disque");
 
         // Fenêtre étroite : légende sous le cercle au lieu des étiquettes extérieures.
@@ -1788,6 +1753,27 @@ mod tests {
         let chart = &h.session().chart;
         assert!(chart.radius >= 40.0, "cercle trop petit : {}", chart.radius);
         h.size = Vec2::new(1200.0, 800.0);
+
+        // Mode « Types de fichiers » : une part par catégorie, sans l'espace du disque ;
+        // clic sur une part : onglet Types sur ce dossier.
+        h.app.session.as_mut().expect("session").chart.mode = ChartMode::Types;
+        h.frame(vec![]);
+        let placed = h.session().chart.placed.clone();
+        assert!(!placed.is_empty());
+        assert!(
+            placed
+                .iter()
+                .all(|p| matches!(p.item, Item::Type(_) | Item::OtherTypes { .. }))
+        );
+        assert_eq!(placed.iter().map(|p| p.size).sum::<u64>(), 5110);
+        let point = h.session().chart.slice_point(0);
+        h.click(point, PointerButton::Primary);
+        assert_eq!(h.session().tab, Tab::Types);
+        {
+            let session = h.app.session.as_mut().expect("session");
+            session.tab = Tab::Tree;
+            session.chart.mode = ChartMode::Folders;
+        }
 
         // Diagramme masqué : l'arborescence reprend toute la largeur.
         h.app.session.as_mut().expect("session").show_chart = false;
@@ -1934,7 +1920,7 @@ mod tests {
 
         // Enregistrement de l'analyse, puis modification du dossier et nouvelle analyse.
         let saved = out.join("avant.scandisk");
-        h.app.export_to(ExportKind::Snapshot, saved.clone());
+        h.app.export_to(ExportKind::Snapshot, saved.clone(), None);
         wait_export(&mut h);
         assert!(
             saved.exists(),
@@ -1957,11 +1943,35 @@ mod tests {
             (ExportKind::Csv, "t.csv"),
             (ExportKind::Json, "d.json"),
         ] {
-            h.app.export_to(kind, out.join(name));
+            h.app.export_to(kind, out.join(name), None);
             wait_export(&mut h);
             let written = fs::read_to_string(out.join(name)).expect("export absent");
             assert!(written.contains("big.bin"), "{name}");
         }
+
+        // Export d'une arborescence seule (clic droit ou « Dossier sélectionné ») : le
+        // PDF et le CSV ne contiennent que Beta et son contenu.
+        let beta = h.id_of("Beta");
+        for (kind, name) in [(ExportKind::Pdf, "beta.pdf"), (ExportKind::Csv, "beta.csv")] {
+            h.app.export_to(kind, out.join(name), Some(beta));
+            wait_export(&mut h);
+            let written = fs::read(out.join(name)).expect("export absent");
+            let has = |needle: &str| {
+                written
+                    .windows(needle.len())
+                    .any(|w| w == needle.as_bytes())
+            };
+            assert!(has("inner") && has("big.bin"), "{name} : contenu de Beta");
+            assert!(
+                !has("Gamma.txt") && !has("alpha"),
+                "{name} : rien hors de Beta"
+            );
+        }
+        // Bandeau : la portée suit l'option « Dossier sélectionné ».
+        h.app.session.as_mut().expect("session").view.selected = Some(h.id_of("big.bin"));
+        assert_eq!(h.app.ribbon_export_scope(), None);
+        h.app.export_selection = true;
+        assert_eq!(h.app.ribbon_export_scope(), Some(h.id_of("inner")));
 
         // Réouverture de l'analyse enregistrée : ancienne taille de big.bin.
         h.app.open_snapshot_file(saved);

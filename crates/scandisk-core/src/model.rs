@@ -262,6 +262,36 @@ impl Tree {
         depth
     }
 
+    /// Copie de la branche `id` en arbre autonome : sa racine est `id` (chemin complet,
+    /// tailles et compteurs inchangés), avec tout son contenu à toutes les profondeurs.
+    /// Sert à exporter un seul dossier (par exemple `C:\Users`) avec les mêmes
+    /// fonctions que l'analyse entière.
+    pub fn subtree(&self, id: NodeId) -> Tree {
+        let mut sub = Tree::new(self.path(id), None);
+        sub.set_root_data(self.get(id));
+        let mut queue = std::collections::VecDeque::from([(id, NodeId::ROOT)]);
+        while let Some((old, new)) = queue.pop_front() {
+            let old_children: Vec<NodeId> = self.children(old).collect();
+            let copies: Vec<Node> = old_children
+                .iter()
+                .map(|&c| {
+                    let mut node = self.get(c).clone();
+                    node.first_child = NONE;
+                    node
+                })
+                .collect();
+            let Some(first) = sub.push_children(new, copies) else {
+                continue;
+            };
+            for (offset, &child) in (0u32..).zip(&old_children) {
+                if self.get(child).first_child != NONE {
+                    queue.push_back((child, NodeId(first.0 + offset)));
+                }
+            }
+        }
+        sub
+    }
+
     /// Rattache un lot d'enfants à `parent` (qui ne doit pas encore en avoir) et
     /// renvoie l'identifiant du premier. Retourne `None` si l'arène est pleine.
     pub(crate) fn push_children(&mut self, parent: NodeId, children: Vec<Node>) -> Option<NodeId> {
@@ -520,6 +550,29 @@ mod tests {
         assert_eq!(tree.path(kids[1]), PathBuf::from("/racine/b"));
         assert_eq!(tree.depth(kids[1]), 1);
         assert_eq!(tree.path(NodeId::ROOT), PathBuf::from("/racine"));
+    }
+
+    #[test]
+    fn subtree_is_a_standalone_copy() {
+        let (tree, d, _) = sample();
+        let sub = tree.subtree(d);
+        assert_eq!(sub.root_path(), Path::new("/r/d"));
+        assert_eq!(sub.root().logical, 30);
+        assert_eq!(sub.root().files, 2);
+        let names: Vec<_> = sub
+            .children(NodeId::ROOT)
+            .map(|c| sub.get(c).name().to_owned())
+            .collect();
+        assert_eq!(names, ["x", "y"]);
+        let y = sub.children(NodeId::ROOT).nth(1).expect("y");
+        assert_eq!(sub.path(y), PathBuf::from("/r/d/y"));
+        assert_eq!(sub.descendants(NodeId::ROOT).count(), 3);
+        // La racine entière redonne le même arbre.
+        let whole = tree.subtree(NodeId::ROOT);
+        assert_eq!(
+            whole.descendants(NodeId::ROOT).count(),
+            tree.descendants(NodeId::ROOT).count()
+        );
     }
 
     /// Arbre : /r { d { x(10), y(20) }, z(5) }, totaux agrégés comme le ferait un scan.

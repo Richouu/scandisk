@@ -53,6 +53,24 @@ pub struct DisplayOptions {
     pub basis: SizeKind,
 }
 
+/// Format d'export proposé dans le menu contextuel et le bandeau.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportFormat {
+    Pdf,
+    Html,
+    Csv,
+    Json,
+}
+
+impl ReportFormat {
+    pub const ALL: [(ReportFormat, &'static str); 4] = [
+        (ReportFormat::Pdf, text::GUI_EXPORT_FORMAT_PDF),
+        (ReportFormat::Html, text::GUI_EXPORT_FORMAT_HTML),
+        (ReportFormat::Csv, text::GUI_EXPORT_FORMAT_CSV),
+        (ReportFormat::Json, text::GUI_EXPORT_FORMAT_JSON),
+    ];
+}
+
 /// Action demandée depuis le menu contextuel, traitée par l'application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewAction {
@@ -64,6 +82,8 @@ pub enum ViewAction {
     ShowInTree(NodeId),
     /// Affiche la répartition par type de ce dossier.
     TypesOf(NodeId),
+    /// Exporte cette arborescence seule (le dossier et tout son contenu).
+    Export(NodeId, ReportFormat),
 }
 
 /// Ligne affichée.
@@ -591,6 +611,18 @@ pub(crate) fn context_menu(
     {
         actions.push(ViewAction::Rescan(id));
         ui.close();
+    }
+    if is_dir {
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.menu_button(text::GUI_MENU_EXPORT_TREE, |ui| {
+                for (format, label) in ReportFormat::ALL {
+                    if ui.button(label).clicked() {
+                        actions.push(ViewAction::Export(id, format));
+                        ui.close();
+                    }
+                }
+            });
+        });
     }
     ui.separator();
     let can_trash = !busy && id != NodeId::ROOT;

@@ -242,6 +242,12 @@ $cmp = & $Cli 'C:\Windows' --depth 0 --top 0 -q --compare $snap | Out-String
 $snapOk = (Test-Path $snap) -and ((Get-Item $snap).Length -gt 100000)
 $htmlOk = (Test-Path $html) -and ((Get-Content -Raw -Encoding UTF8 $html) -match "Rapport d'occupation disque")
 Check 'Analyse enregistrée, comparée et rapport HTML' ($snapOk -and $htmlOk -and ($cmp -match 'Évolution depuis')) "analyse $((Get-Item $snap).Length) o, rapport $((Get-Item $html).Length) o"
+# Rapport PDF d'une arborescence seule, complète (comme « Exporter cette arborescence »).
+$pdf = Join-Path $Results 'rapport-users.pdf'
+& $Cli 'C:\Users' --top 0 -q --no-mft --pdf $pdf --full-tree 2>&1 | Out-Null
+$pdfOk = (Test-Path $pdf) -and ([IO.File]::ReadAllBytes($pdf).Length -gt 1000)
+$head = if ($pdfOk) { [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($pdf), 0, 8) } else { '' }
+Check 'Rapport PDF (C:\Users, arborescence complète)' ($pdfOk -and $head -eq '%PDF-1.4') "$((Get-Item $pdf -ErrorAction SilentlyContinue).Length) o, en-tête « $head »"
 Log ''
 
 # --- 3. Interface graphique ---------------------------------------------------------
