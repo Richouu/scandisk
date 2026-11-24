@@ -6,7 +6,7 @@ use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
 use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::format;
-use crate::view::{DisplayOptions, ROW_HEIGHT, ViewAction, context_menu};
+use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, context_menu};
 
 /// Largeurs des colonnes : taille, allouée, date (l'emplacement prend le reste).
 const FILE_COLUMNS: [f32; 3] = [92.0, 92.0, 128.0];
@@ -36,7 +36,7 @@ impl FileList {
         tree: &Tree,
         files: &[NodeId],
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         self.rects.clear();
@@ -62,7 +62,7 @@ impl FileList {
             .show_rows(ui, ROW_HEIGHT, files.len(), |ui, range| {
                 for index in range {
                     if let Some(&id) = files.get(index) {
-                        self.file_row(ui, tree, index, id, &widths, opts, busy, actions);
+                        self.file_row(ui, tree, index, id, &widths, opts, menu, actions);
                     }
                 }
             });
@@ -77,7 +77,7 @@ impl FileList {
         id: NodeId,
         widths: &[f32],
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         let (rect, response) =
@@ -137,7 +137,7 @@ impl FileList {
         }
         response.context_menu(|ui| {
             self.selected = Some(id);
-            context_menu(ui, id, false, false, busy, actions);
+            context_menu(ui, id, false, false, menu, actions);
         });
     }
 }

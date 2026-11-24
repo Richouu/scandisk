@@ -13,7 +13,9 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 use crate::file_list::{FileList, header, row_background};
 use crate::format;
 use crate::style;
-use crate::view::{DisplayOptions, INDENT, ROW_HEIGHT, ViewAction, percent_bar, triangle};
+use crate::view::{
+    DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, percent_bar, triangle,
+};
 
 /// Nombre de fichiers listés pour le type sélectionné.
 const FILES_SHOWN: usize = 200;
@@ -125,17 +127,17 @@ impl TypesView {
         rows
     }
 
-    /// Dessine l'onglet. Pendant un scan (`busy`), les statistiques ne sont pas calculées.
+    /// Dessine l'onglet. Pendant un scan (`menu.busy()`), les statistiques ne sont pas calculées.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         tree: &Tree,
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         self.type_rects.clear();
-        if busy {
+        if menu.busy() {
             ui.add_space(12.0);
             ui.label(text::GUI_TYPES_WAIT);
             return;
@@ -179,7 +181,7 @@ impl TypesView {
                 },
             );
             ui.separator();
-            ui.vertical(|ui| self.files_list(ui, tree, opts, busy, actions));
+            ui.vertical(|ui| self.files_list(ui, tree, opts, menu, actions));
         });
     }
 
@@ -387,7 +389,7 @@ impl TypesView {
         ui: &mut egui::Ui,
         tree: &Tree,
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         let Some(files) = self.files.clone() else {
@@ -413,6 +415,6 @@ impl TypesView {
             return;
         }
         self.list
-            .show(ui, "types-files", tree, &files, opts, busy, actions);
+            .show(ui, "types-files", tree, &files, opts, menu, actions);
     }
 }

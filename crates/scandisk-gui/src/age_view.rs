@@ -11,7 +11,7 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 use crate::file_list::{FileList, header, row_background};
 use crate::format;
 use crate::style;
-use crate::view::{DisplayOptions, ROW_HEIGHT, ViewAction, percent_bar};
+use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, percent_bar};
 
 /// Nombre de fichiers listés pour la tranche sélectionnée.
 const FILES_SHOWN: usize = 200;
@@ -43,11 +43,11 @@ impl AgeView {
         ui: &mut egui::Ui,
         tree: &Tree,
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         self.bucket_rects.clear();
-        if busy {
+        if menu.busy() {
             ui.add_space(12.0);
             ui.label(text::GUI_AGES_WAIT);
             return;
@@ -100,7 +100,7 @@ impl AgeView {
                         ui.label(text::GUI_TYPES_EMPTY);
                     } else {
                         self.list
-                            .show(ui, "ages-files", tree, &files, opts, busy, actions);
+                            .show(ui, "ages-files", tree, &files, opts, menu, actions);
                     }
                 }
             });

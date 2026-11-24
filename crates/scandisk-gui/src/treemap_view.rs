@@ -16,7 +16,7 @@ use scandisk_core::units::format_percent;
 use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::style;
-use crate::view::{DisplayOptions, ViewAction, context_menu};
+use crate::view::{DisplayOptions, MenuState, ViewAction, context_menu};
 
 /// Côté minimal d'un rectangle dessiné, en points.
 const MIN_TILE: f32 = 2.0;
@@ -119,7 +119,7 @@ impl TreemapView {
     }
 
     /// Dessine le fil d'Ariane et la carte. `selected` : élément sélectionné dans
-    /// l'arborescence (encadré dans la carte) ; `live` : scan en cours.
+    /// l'arborescence (encadré dans la carte).
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
@@ -127,8 +127,7 @@ impl TreemapView {
         tree: &Tree,
         opts: DisplayOptions,
         selected: Option<NodeId>,
-        live: bool,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
         events: &mut Vec<TreemapEvent>,
     ) {
@@ -137,7 +136,7 @@ impl TreemapView {
         ui.add_space(4.0);
 
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
-        if live {
+        if menu.busy() {
             // Pendant un scan, la carte n'est ni calculée ni dessinée : construire des
             // milliers de rectangles en tenant le verrou de l'arbre ralentissait nettement
             // le scan (mesuré dans la VM Windows). Elle apparaît à la fin de l'analyse.
@@ -210,7 +209,7 @@ impl TreemapView {
                 StrokeKind::Inside,
             );
         }
-        self.interactions(ui, tree, &response, hovered, opts, busy, actions, events);
+        self.interactions(ui, tree, &response, hovered, opts, menu, actions, events);
     }
 
     /// Rectangle le plus profond sous le pointeur (les enfants sont rangés après leur
@@ -231,7 +230,7 @@ impl TreemapView {
         response: &egui::Response,
         hovered: Option<Tile>,
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
         events: &mut Vec<TreemapEvent>,
     ) {
@@ -277,7 +276,7 @@ impl TreemapView {
                 events.push(TreemapEvent::Zoom(id));
                 ui.close();
             }
-            context_menu(ui, id, is_dir, false, busy, actions);
+            context_menu(ui, id, is_dir, false, menu, actions);
         });
         let _ = ui;
     }

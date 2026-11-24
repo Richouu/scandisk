@@ -13,7 +13,7 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 use crate::file_list::FileList;
 use crate::format;
 use crate::style;
-use crate::view::{DisplayOptions, ViewAction};
+use crate::view::{DisplayOptions, MenuState, ViewAction};
 
 /// Nombre de fichiers listés.
 const FILES_SHOWN: usize = 500;
@@ -102,12 +102,12 @@ impl SearchView {
         ui: &mut egui::Ui,
         tree: &Tree,
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         let filter = self.filter_bar(ui);
         ui.add_space(6.0);
-        if busy {
+        if menu.busy() {
             ui.label(text::GUI_SEARCH_WAIT);
             return;
         }
@@ -152,7 +152,7 @@ impl SearchView {
         ui.add_space(4.0);
         let files = self.result.largest.clone();
         self.list
-            .show(ui, "search-files", tree, &files, opts, busy, actions);
+            .show(ui, "search-files", tree, &files, opts, menu, actions);
     }
 
     /// Barre de filtres. Renvoie le filtre saisi (ou une erreur de taille).

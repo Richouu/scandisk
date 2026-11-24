@@ -40,7 +40,7 @@ use crate::search_view::SearchView;
 use crate::style;
 use crate::treemap_view::{TreemapEvent, TreemapView};
 use crate::types_view::TypesView;
-use crate::view::{DisplayOptions, ReportFormat, TreeView, ViewAction};
+use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction};
 use scandisk_core::chart::DiskShare;
 
 /// Délai avant d'enregistrer des préférences modifiées.
@@ -142,6 +142,16 @@ impl Session {
 
     fn lock(&self) -> MutexGuard<'_, Tree> {
         self.tree.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn menu_state(&self) -> MenuState {
+        if self.job.is_some() {
+            MenuState::Scanning
+        } else if self.loaded_from.is_some() {
+            MenuState::Snapshot
+        } else {
+            MenuState::Local
+        }
     }
 
     /// L'arbre a changé : vues et listes dérivées à recalculer.
@@ -316,6 +326,7 @@ impl ScanDiskApp {
                     progress: ProgressSnapshot::default(),
                 };
                 self.session = Some(Session::new(tree, Some(job), &self.prefs));
+                self.trash_request = None;
                 self.message = None;
             }
             Err(err) => self.error(format!("{} : {err}", text::GUI_SCAN_FAILED)),
@@ -589,6 +600,7 @@ impl ScanDiskApp {
                 // disque n'aurait pas de sens à côté.
                 session.disk = None;
                 self.session = Some(session);
+                self.trash_request = None;
                 self.message = None;
             }
             Err(e) => self.error(format!(
@@ -673,7 +685,11 @@ impl ScanDiskApp {
                 self.info(format!("{} {path}", text::GUI_COPIED));
             }
             ViewAction::Rescan(id) => self.start_rescan(id),
-            ViewAction::Trash(id) => self.trash_request = Some(id),
+            ViewAction::Trash(id) => {
+                if session.menu_state().can_trash(id) {
+                    self.trash_request = Some(id);
+                }
+            }
             ViewAction::ShowInTree(id) => {
                 if let Some(session) = self.session.as_mut() {
                     let tree = Arc::clone(&session.tree);
@@ -693,7 +709,11 @@ impl ScanDiskApp {
     }
 
     fn confirm_trash(&mut self, id: NodeId) {
-        let Some(session) = self.session.as_mut() else {
+        let Some(session) = self
+            .session
+            .as_mut()
+            .filter(|s| s.menu_state().can_trash(id))
+        else {
             return;
         };
         let path = session.lock().path(id);
@@ -828,7 +848,11 @@ impl ScanDiskApp {
 
     fn trash_dialog(&mut self, ctx: &egui::Context) {
         let Some(id) = self.trash_request else { return };
-        let Some(session) = &self.session else {
+        let Some(session) = self
+            .session
+            .as_ref()
+            .filter(|s| s.menu_state().can_trash(id))
+        else {
             self.trash_request = None;
             return;
         };
@@ -932,7 +956,8 @@ impl ScanDiskApp {
         let mut home_action = None;
         egui::CentralPanel::default().show(ui, |ui| match self.session.as_mut() {
             Some(session) => {
-                let busy = session.job.is_some();
+                let menu = session.menu_state();
+                let busy = menu.busy();
                 summary_bar(ui, session, self.display);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -995,7 +1020,7 @@ impl ScanDiskApp {
                                             ui,
                                             &tree,
                                             self.display,
-                                            busy,
+                                            menu,
                                             &mut view_actions,
                                         );
                                     },
@@ -1027,7 +1052,7 @@ impl ScanDiskApp {
                                                 self.display,
                                                 folder,
                                                 disk,
-                                                busy,
+                                                menu,
                                                 &mut view_actions,
                                                 &mut chart_events,
                                             );
@@ -1047,8 +1072,7 @@ impl ScanDiskApp {
                                 &tree,
                                 self.display,
                                 session.view.selected,
-                                busy,
-                                busy,
+                                menu,
                                 &mut view_actions,
                                 &mut events,
                             );
@@ -1063,7 +1087,7 @@ impl ScanDiskApp {
                     Tab::Ages => {
                         session
                             .ages
-                            .show(ui, &tree, self.display, busy, &mut view_actions);
+                            .show(ui, &tree, self.display, menu, &mut view_actions);
                     }
                     Tab::Changes => {
                         session
@@ -1073,17 +1097,17 @@ impl ScanDiskApp {
                     Tab::Duplicates => {
                         session
                             .duplicates
-                            .show(ui, &tree, self.display, busy, &mut view_actions);
+                            .show(ui, &tree, self.display, menu, &mut view_actions);
                     }
                     Tab::Search => {
                         session
                             .search
-                            .show(ui, &tree, self.display, busy, &mut view_actions);
+                            .show(ui, &tree, self.display, menu, &mut view_actions);
                     }
                     Tab::Types => {
                         session
                             .types
-                            .show(ui, &tree, self.display, busy, &mut view_actions);
+                            .show(ui, &tree, self.display, menu, &mut view_actions);
                     }
                 }
             }
@@ -2032,6 +2056,37 @@ mod tests {
         style::set_zoom(&h.ctx, 1.0);
         h.frame(vec![]);
         assert_eq!(h.ctx.zoom_factor(), 1.0);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn saved_scan_cannot_trash_current_files() {
+        let dir = sample_dir("snapshot-trash");
+        let saved = dir.join("ancien.scandisk");
+        let mut h = Harness::new(&dir);
+        snapshot::save(
+            &h.session().lock(),
+            SnapshotMeta::default(),
+            fs::File::create(&saved).expect("création"),
+        )
+        .expect("instantané");
+        let ctx = h.ctx.clone();
+        let gamma = h.id_of("Gamma.txt");
+        h.app.handle_action(&ctx, ViewAction::Trash(gamma));
+        assert_eq!(h.app.trash_request, Some(gamma));
+        let current = dir.join("Gamma.txt");
+        fs::write(&current, b"nouveau contenu").expect("écriture");
+        h.app.open_snapshot_file(saved);
+        assert_eq!(h.app.trash_request, None);
+
+        let gamma = h.id_of("Gamma.txt");
+        h.app.handle_action(&ctx, ViewAction::Trash(gamma));
+        assert_eq!(h.app.trash_request, None);
+        h.app.confirm_trash(gamma);
+        assert_eq!(
+            fs::read(current).expect("fichier conservé"),
+            b"nouveau contenu"
+        );
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

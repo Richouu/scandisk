@@ -21,7 +21,7 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::format;
 use crate::style;
-use crate::view::{DisplayOptions, ViewAction, context_menu};
+use crate::view::{DisplayOptions, MenuState, ViewAction, context_menu};
 
 /// Pendant un scan, délai minimal entre deux calculs de la répartition par type (elle
 /// parcourt tout le dossier).
@@ -182,7 +182,7 @@ impl ChartView {
         opts: DisplayOptions,
         folder: NodeId,
         disk: Option<DiskShare>,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
         events: &mut Vec<ChartEvent>,
     ) {
@@ -204,7 +204,7 @@ impl ChartView {
 
         // Répartition par type : elle parcourt tout le dossier en tenant l'arbre verrouillé,
         // ce qui ralentirait le scan ; elle attend donc la fin de l'analyse.
-        if self.mode == ChartMode::Types && busy {
+        if self.mode == ChartMode::Types && menu.busy() {
             self.placed.clear();
             let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
             ui.painter().text(
@@ -221,7 +221,7 @@ impl ChartView {
                 .into_iter()
                 .map(|s| (Item::Folder(s.kind), s.size))
                 .collect(),
-            ChartMode::Types => self.type_items(tree, folder, opts.basis, busy),
+            ChartMode::Types => self.type_items(tree, folder, opts.basis, menu.busy()),
         };
         let total: u64 = items.iter().map(|(_, size)| size).sum();
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
@@ -316,7 +316,7 @@ impl ChartView {
             self.draw_legend(ui, &painter, &labels, &font, area.left() + 8.0, top, row);
         }
         self.interactions(
-            tree, folder, &response, hovered, total, opts, busy, actions, events,
+            tree, folder, &response, hovered, total, opts, menu, actions, events,
         );
     }
 
@@ -479,7 +479,7 @@ impl ChartView {
         hovered: Option<(usize, Placed)>,
         total: u64,
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
         events: &mut Vec<ChartEvent>,
     ) {
@@ -493,7 +493,7 @@ impl ChartView {
                         self.menu_target = Some(id);
                     }
                 }
-                Item::Type(_) | Item::OtherTypes { .. } if response.clicked() && !busy => {
+                Item::Type(_) | Item::OtherTypes { .. } if response.clicked() && !menu.busy() => {
                     actions.push(ViewAction::TypesOf(folder));
                 }
                 _ if response.secondary_clicked() => self.menu_target = None,
@@ -528,7 +528,7 @@ impl ChartView {
                 ui.close();
                 return;
             };
-            context_menu(ui, id, true, false, busy, actions);
+            context_menu(ui, id, true, false, menu, actions);
         });
     }
 }

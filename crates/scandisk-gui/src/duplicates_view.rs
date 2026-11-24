@@ -17,7 +17,9 @@ use scandisk_core::{CancelToken, NodeId, Tree, format_size, text};
 use crate::file_list::row_background;
 use crate::format;
 use crate::style;
-use crate::view::{DisplayOptions, INDENT, ROW_HEIGHT, ViewAction, context_menu, triangle};
+use crate::view::{
+    DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, context_menu, triangle,
+};
 use scandisk_core::categories::category_of;
 
 /// Recherche en cours.
@@ -140,7 +142,7 @@ impl DuplicatesView {
         ui: &mut egui::Ui,
         tree: &Tree,
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         self.row_rects.clear();
@@ -148,7 +150,7 @@ impl DuplicatesView {
         ui.label(egui::RichText::new(text::GUI_DUP_INTRO).weak());
         ui.label(egui::RichText::new(text::GUI_DUP_NOTE).weak().small());
         ui.add_space(6.0);
-        if busy {
+        if menu.busy() {
             ui.label(text::GUI_DUP_WAIT);
             return;
         }
@@ -175,7 +177,7 @@ impl DuplicatesView {
             return;
         }
         if let Some(report) = self.report.clone() {
-            self.results(ui, tree, &report, opts, busy, actions);
+            self.results(ui, tree, &report, opts, menu, actions);
         }
     }
 
@@ -240,7 +242,7 @@ impl DuplicatesView {
         tree: &Tree,
         report: &DuplicateReport,
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         let (rows, groups, wasted) = self.rows(tree, report);
@@ -292,7 +294,7 @@ impl DuplicatesView {
             .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
                 for index in range {
                     if let Some(&row) = rows.get(index) {
-                        self.row(ui, tree, report, index, row, opts, busy, actions);
+                        self.row(ui, tree, report, index, row, opts, menu, actions);
                     }
                 }
             });
@@ -307,7 +309,7 @@ impl DuplicatesView {
         index: usize,
         row: DupRow,
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         let (rect, response) =
@@ -406,7 +408,7 @@ impl DuplicatesView {
                 }
                 response.context_menu(|ui| {
                     self.selected = Some(id);
-                    context_menu(ui, id, false, false, busy, actions);
+                    context_menu(ui, id, false, false, menu, actions);
                 });
             }
         }

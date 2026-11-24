@@ -53,6 +53,23 @@ pub struct DisplayOptions {
     pub basis: SizeKind,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum MenuState {
+    Scanning,
+    Snapshot,
+    Local,
+}
+
+impl MenuState {
+    pub(crate) fn busy(self) -> bool {
+        matches!(self, Self::Scanning)
+    }
+
+    pub(crate) fn can_trash(self, id: NodeId) -> bool {
+        matches!(self, Self::Local) && id != NodeId::ROOT
+    }
+}
+
 /// Format d'export proposé dans le menu contextuel et le bandeau.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReportFormat {
@@ -263,13 +280,13 @@ impl TreeView {
         self.dirty = true;
     }
 
-    /// Dessine l'en-tête et les lignes. `busy` : un scan tourne (pas de modification).
+    /// Dessine l'en-tête et les lignes. `menu.busy()` : un scan tourne (pas de modification).
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         tree: &Tree,
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         self.handle_keys(ui, tree);
@@ -295,7 +312,7 @@ impl TreeView {
         let output = area.show_rows(ui, ROW_HEIGHT, total, |ui, range| {
             for index in range {
                 if let Some(&row) = self.rows.get(index) {
-                    self.row(ui, tree, index, row, &widths, opts, busy, actions);
+                    self.row(ui, tree, index, row, &widths, opts, menu, actions);
                 }
             }
         });
@@ -375,7 +392,7 @@ impl TreeView {
         row: Row,
         widths: &[f32; 7],
         opts: DisplayOptions,
-        busy: bool,
+        menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         let (rect, response) =
@@ -528,7 +545,7 @@ impl TreeView {
         };
         response.context_menu(|ui| {
             self.selected = Some(row.id);
-            context_menu(ui, row.id, node.is_dir(), true, busy, actions);
+            context_menu(ui, row.id, node.is_dir(), true, menu, actions);
         });
     }
 
@@ -580,7 +597,7 @@ pub(crate) fn context_menu(
     id: NodeId,
     is_dir: bool,
     in_tree: bool,
-    busy: bool,
+    menu: MenuState,
     actions: &mut Vec<ViewAction>,
 ) {
     if !in_tree && ui.button(text::GUI_MENU_SHOW_IN_TREE).clicked() {
@@ -590,7 +607,7 @@ pub(crate) fn context_menu(
     if in_tree
         && is_dir
         && ui
-            .add_enabled(!busy, egui::Button::new(text::GUI_MENU_TYPES_OF))
+            .add_enabled(!menu.busy(), egui::Button::new(text::GUI_MENU_TYPES_OF))
             .clicked()
     {
         actions.push(ViewAction::TypesOf(id));
@@ -606,14 +623,14 @@ pub(crate) fn context_menu(
     }
     if is_dir
         && ui
-            .add_enabled(!busy, egui::Button::new(text::GUI_MENU_RESCAN))
+            .add_enabled(!menu.busy(), egui::Button::new(text::GUI_MENU_RESCAN))
             .clicked()
     {
         actions.push(ViewAction::Rescan(id));
         ui.close();
     }
     if is_dir {
-        ui.add_enabled_ui(!busy, |ui| {
+        ui.add_enabled_ui(!menu.busy(), |ui| {
             ui.menu_button(text::GUI_MENU_EXPORT_TREE, |ui| {
                 for (format, label) in ReportFormat::ALL {
                     if ui.button(label).clicked() {
@@ -625,7 +642,7 @@ pub(crate) fn context_menu(
         });
     }
     ui.separator();
-    let can_trash = !busy && id != NodeId::ROOT;
+    let can_trash = menu.can_trash(id);
     if ui
         .add_enabled(can_trash, egui::Button::new(text::GUI_MENU_TRASH))
         .clicked()

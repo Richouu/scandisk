@@ -257,7 +257,11 @@ impl ScanDiskApp {
             if big_button(ui, "📋", text::GUI_RB_COPY, some, false).clicked() {
                 actions.extend(selected.map(ViewAction::CopyPath));
             }
-            let can_trash = some && !busy && selected != Some(NodeId::ROOT);
+            let can_trash = self
+                .session
+                .as_ref()
+                .zip(selected)
+                .is_some_and(|(s, id)| s.menu_state().can_trash(id));
             if big_button(ui, "🗑", text::GUI_RB_TRASH, can_trash, false).clicked() {
                 actions.extend(selected.map(ViewAction::Trash));
             }
