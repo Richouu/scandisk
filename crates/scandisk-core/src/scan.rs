@@ -9,19 +9,19 @@
 use std::collections::HashSet;
 use std::fs::{self, DirEntry, Metadata};
 
-use rayon::prelude::*;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
+
+use rayon::prelude::*;
 
 use crate::model::{Node, NodeFlags, NodeId, Totals, Tree};
 use crate::platform::{self, FileId, MountTable, VolumeCtx};
 use crate::progress::{CancelToken, Progress};
 use crate::text;
 
-/// Fréquence de vérification de l'annulation pendant la lecture d'un gros dossier.
-const CANCEL_CHECK_EVERY: usize = 1024;
+const ENTRY_BATCH_SIZE: usize = 256;
 /// Au-delà de ce nombre d'entrées, les éléments d'un même dossier sont examinés en
 /// parallèle : sous Windows, chaque fichier demande une ouverture (identité, taille
 /// compressée), et un dossier de 20 000 fichiers ne doit pas reposer sur un seul thread.
@@ -266,27 +266,18 @@ fn scan_dir<'s>(
     };
 
     let mut batch = Batch::default();
-    let mut items = Vec::new();
-    for (i, entry) in entries.enumerate() {
-        if i % CANCEL_CHECK_EVERY == 0 && ctx.cancel.is_cancelled() {
-            break;
-        }
-        match entry {
-            Ok(entry) => items.push(entry),
-            Err(_) => {
-                ctx.progress.add_error();
-                batch.error = true;
+    for made in entry_batches(entries, ctx.cancel, |entry| {
+        entry.map(|entry| ctx.make_node(&entry, dev))
+    }) {
+        for entry in made {
+            match entry {
+                Ok((node, descend)) => batch.push(node, descend),
+                Err(_) => {
+                    ctx.progress.add_error();
+                    batch.error = true;
+                }
             }
         }
-    }
-    // Ordre conservé dans les deux cas (`collect` d'un itérateur parallèle indexé).
-    let made: Vec<_> = if items.len() >= PARALLEL_ENTRIES {
-        items.par_iter().map(|e| ctx.make_node(e, dev)).collect()
-    } else {
-        items.iter().map(|e| ctx.make_node(e, dev)).collect()
-    };
-    for (node, descend) in made {
-        batch.push(node, descend);
     }
 
     let first = ctx.insert(id, batch.nodes, batch.totals, batch.error);
@@ -299,6 +290,48 @@ fn scan_dir<'s>(
     for pending in batch.pending {
         let child = first.offset(pending.slot);
         s.spawn(move |s| scan_dir(s, ctx, child, pending.path, pending.dev));
+    }
+}
+
+fn entry_batches<'a, T: Send + 'a, U: Send + 'a>(
+    mut entries: impl Iterator<Item = T> + 'a,
+    cancel: &'a CancelToken,
+    make: impl Fn(T) -> U + Sync + 'a,
+) -> impl Iterator<Item = Vec<U>> + 'a {
+    std::iter::from_fn(move || {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let items: Vec<_> = entries.by_ref().take(ENTRY_BATCH_SIZE).collect();
+        if items.is_empty() || cancel.is_cancelled() {
+            return None;
+        }
+        Some(if items.len() >= PARALLEL_ENTRIES {
+            items.into_par_iter().map(&make).collect()
+        } else {
+            items.into_iter().map(&make).collect()
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_during_metadata_keeps_the_completed_batch_only() {
+        let cancel = CancelToken::new();
+        let total = 8192;
+        let completed: Vec<_> = entry_batches(0..total, &cancel, |i| {
+            if i == 0 {
+                cancel.cancel();
+            }
+            i
+        })
+        .flatten()
+        .collect();
+        assert_eq!(completed.len(), ENTRY_BATCH_SIZE, "annulation ignorée");
+        assert!(completed.iter().copied().eq(0..completed.len()));
     }
 }
 
