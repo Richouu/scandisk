@@ -12,6 +12,7 @@
 //! Format JSON lisible. Un fichier absent, illisible ou incomplet ne bloque jamais le
 //! démarrage : les valeurs manquantes reprennent leur valeur par défaut.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -196,13 +197,17 @@ impl Prefs {
 
     /// Écriture atomique : fichier temporaire puis renommage.
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
+        let dir = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
         let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, path)
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(&json)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(path).map_err(|error| error.error)?;
+        Ok(())
     }
 
     /// Ramène des valeurs aberrantes (fichier modifié à la main) dans des bornes sûres.
@@ -314,6 +319,32 @@ mod tests {
         prefs.save_to(&path).expect("écriture");
         assert_eq!(Prefs::load_from(&path), prefs);
         let _ = std::fs::remove_dir_all(path.parent().expect("dossier"));
+    }
+
+    #[test]
+    fn save_replaces_preferences_without_touching_an_existing_temporary_file() {
+        let path = temp_file("ecriture-exclusive");
+        let dir = path.parent().expect("dossier");
+        Prefs::default()
+            .save_to(&path)
+            .expect("première sauvegarde");
+        let existing = path.with_extension("json.tmp");
+        let original = b"fichier d'une autre instance";
+        std::fs::write(&existing, original).expect("écriture");
+
+        let updated = Prefs {
+            theme: ThemeChoice::Dark,
+            ..Prefs::default()
+        };
+        updated.save_to(&path).expect("seconde sauvegarde");
+
+        let current = Prefs::load_from(&path);
+        let preserved = std::fs::read(&existing);
+        let remaining = std::fs::read_dir(dir).expect("dossier").count();
+        std::fs::remove_dir_all(dir).expect("nettoyage");
+        assert_eq!(current, updated);
+        assert_eq!(preserved.expect("temporaire conservé"), original);
+        assert_eq!(remaining, 2);
     }
 
     #[test]

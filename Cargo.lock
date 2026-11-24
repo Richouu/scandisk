@@ -3116,6 +3116,7 @@ dependencies = [
  "scandisk-core",
  "serde",
  "serde_json",
+ "tempfile",
  "trash",
 ]
 
