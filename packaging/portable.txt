@@ -1,8 +1,0 @@
-ScanDisk — mode portable
-
-Ce fichier active le mode portable : tant qu'il se trouve à côté de l'exécutable
-(scandisk.exe ou scandisk), les préférences sont enregistrées dans ce dossier
-(preferences.json) et rien n'est écrit sur l'ordinateur. Pratique sur une clé USB.
-
-Supprimez-le pour revenir aux préférences habituelles du système
-(%APPDATA%\ScanDisk sous Windows, ~/.config/scandisk sous Linux).
