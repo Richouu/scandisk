@@ -334,6 +334,8 @@ pub const SNAP_ERR_VARINT: &str = "nombre mal codé";
 pub const SNAP_ERR_COUNTER: &str = "compteur invalide";
 pub const SNAP_ERR_NAME: &str = "nom trop long";
 pub const SNAP_ERR_END: &str = "fin de fichier absente";
+pub const SNAP_ERR_LIMIT: &str = "L’analyse dépasse la limite de chargement.";
+pub const SNAP_ERR_MEMORY: &str = "Mémoire insuffisante pour charger l’analyse.";
 
 // --- Rapport HTML ----------------------------------------------------------------------
 

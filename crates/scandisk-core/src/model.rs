@@ -312,6 +312,24 @@ impl Tree {
         Some(NodeId(first))
     }
 
+    pub(crate) fn try_append_child(
+        &mut self,
+        parent: NodeId,
+        previous: Option<NodeId>,
+        mut child: Node,
+    ) -> Result<NodeId, std::collections::TryReserveError> {
+        self.nodes.try_reserve(1)?;
+        let id = NodeId(self.nodes.len() as u32);
+        child.parent = parent.0;
+        self.nodes.push(child);
+        if let Some(previous) = previous {
+            self.get_mut(previous).next_sibling = id.0;
+        } else {
+            self.get_mut(parent).first_child = id.0;
+        }
+        Ok(id)
+    }
+
     /// Ajoute `totals` au nœud `from` et à tous ses ancêtres (agrégation au fil de l'eau).
     pub(crate) fn add_to_ancestors(&mut self, from: NodeId, totals: Totals) {
         let mut current = Some(from);

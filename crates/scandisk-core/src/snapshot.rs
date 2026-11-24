@@ -9,7 +9,7 @@
 //!
 //! Les entiers sont codés en LEB128 (et zigzag pour les dates) : environ 20 octets par
 //! entrée plus le nom. Le parcours en largeur reproduit les lots d'enfants de l'arène :
-//! le chargement reconstruit l'arbre directement, totaux compris. Seuls les nœuds
+//! le chargement reconstruit progressivement l'arbre, totaux compris. Seuls les nœuds
 //! encore attachés à la racine sont enregistrés.
 
 use std::collections::VecDeque;
@@ -25,9 +25,8 @@ const MAGIC: &[u8; 8] = b"SCANDISK";
 pub const VERSION: u16 = 1;
 /// Extension conseillée des fichiers d'analyse.
 pub const EXTENSION: &str = "scandisk";
-/// Garde-fou contre un fichier corrompu : nombre maximal d'enfants d'un dossier et
-/// longueur maximale d'un nom.
-const MAX_CHILDREN: u64 = 50_000_000;
+const MAX_NODES: usize = 8_000_000;
+const MAX_BYTES: usize = 1024 * 1024 * 1024;
 const MAX_NAME: u64 = 64 * 1024;
 
 /// Informations jointes à une analyse enregistrée.
@@ -53,6 +52,10 @@ pub enum SnapshotError {
     Version { found: u16 },
     #[error("{} : {reason}", text::SNAP_ERR_CORRUPT)]
     Corrupt { reason: &'static str },
+    #[error("{}", text::SNAP_ERR_LIMIT)]
+    Limit,
+    #[error("{}", text::SNAP_ERR_MEMORY)]
+    Allocation(#[from] std::collections::TryReserveError),
 }
 
 // --- Écriture ---------------------------------------------------------------------------
@@ -166,14 +169,26 @@ fn os_string(bytes: Vec<u8>) -> OsString {
     }
 }
 
-fn read_bytes(r: &mut impl Read) -> Result<Vec<u8>, SnapshotError> {
+fn read_bytes(
+    r: &mut impl Read,
+    bytes_left: &mut usize,
+    is_root: bool,
+) -> Result<Vec<u8>, SnapshotError> {
     let len = read_varint(r)?;
     if len > MAX_NAME {
         return Err(SnapshotError::Corrupt {
             reason: text::SNAP_ERR_NAME,
         });
     }
-    let mut bytes = vec![0u8; len as usize];
+    let len = len as usize;
+    let name_bytes = len * if cfg!(windows) { 3 } else { 1 };
+    let name_copies = if is_root { 2 } else { 1 };
+    *bytes_left = bytes_left
+        .checked_sub(2 * std::mem::size_of::<Node>() + name_copies * name_bytes)
+        .ok_or(SnapshotError::Limit)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(len)?;
+    bytes.resize(len, 0);
     r.read_exact(&mut bytes)?;
     Ok(bytes)
 }
@@ -189,7 +204,15 @@ fn read_node_data(r: &mut impl Read, node: &mut Node) -> Result<(), SnapshotErro
 }
 
 /// Recharge une analyse enregistrée par [`save`].
-pub fn load(mut r: impl BufRead) -> Result<(Tree, SnapshotMeta), SnapshotError> {
+pub fn load(r: impl BufRead) -> Result<(Tree, SnapshotMeta), SnapshotError> {
+    load_with_limits(r, MAX_NODES, MAX_BYTES)
+}
+
+fn load_with_limits(
+    mut r: impl BufRead,
+    max_nodes: usize,
+    mut bytes_left: usize,
+) -> Result<(Tree, SnapshotMeta), SnapshotError> {
     let mut magic = [0u8; 8];
     if r.read_exact(&mut magic).is_err() || &magic != MAGIC {
         return Err(SnapshotError::NotASnapshot);
@@ -205,36 +228,30 @@ pub fn load(mut r: impl BufRead) -> Result<(Tree, SnapshotMeta), SnapshotError> 
         scanned_at: unzigzag(read_varint(&mut r)?),
         errors: read_varint(&mut r)?,
     };
-    let root_path = PathBuf::from(os_string(read_bytes(&mut r)?));
+    if max_nodes == 0 {
+        return Err(SnapshotError::Limit);
+    }
+    let root_path = PathBuf::from(os_string(read_bytes(&mut r, &mut bytes_left, true)?));
     let mut tree = Tree::new(root_path, None);
     let mut root = Node::new(OsStr::new("").into(), NodeFlags::DIR);
     read_node_data(&mut r, &mut root)?;
     tree.set_root_data(&root);
 
-    let mut queue = VecDeque::from([NodeId::ROOT]);
-    while let Some(id) = queue.pop_front() {
+    let mut index = 0;
+    while index < tree.len() {
+        let id = NodeId::ROOT.offset(index);
+        index += 1;
         let count = read_varint(&mut r)?;
-        if count > MAX_CHILDREN {
-            return Err(SnapshotError::Corrupt {
-                reason: text::SNAP_ERR_COUNTER,
-            });
+        if count > (max_nodes - tree.len()) as u64 {
+            return Err(SnapshotError::Limit);
         }
-        if count == 0 {
-            continue;
-        }
-        let mut children = Vec::with_capacity(count as usize);
+        let mut previous = None;
         for _ in 0..count {
-            let name = os_string(read_bytes(&mut r)?).into_boxed_os_str();
+            let name = os_string(read_bytes(&mut r, &mut bytes_left, false)?).into_boxed_os_str();
             let mut node = Node::new(name, NodeFlags::empty());
             read_node_data(&mut r, &mut node)?;
-            children.push(node);
+            previous = Some(tree.try_append_child(id, previous, node)?);
         }
-        let first = tree
-            .push_children(id, children)
-            .ok_or(SnapshotError::Corrupt {
-                reason: text::SNAP_ERR_COUNTER,
-            })?;
-        queue.extend((0..count as usize).map(|i| first.offset(i)));
     }
     let mut end = [0u8; 3];
     r.read_exact(&mut end)?;
@@ -260,6 +277,53 @@ mod tests {
         for value in [0, -1, 1, i64::MIN, i64::MAX, 1_700_000_000] {
             assert_eq!(unzigzag(zigzag(value)), value);
         }
+    }
+
+    #[test]
+    fn rejects_total_node_or_name_budget_exceeded() {
+        let mut tree = Tree::new(PathBuf::from("/r"), None);
+        let children = tree
+            .push_children(
+                NodeId::ROOT,
+                ["a", "b"]
+                    .into_iter()
+                    .map(|name| Node::new(OsStr::new(name).into(), NodeFlags::DIR))
+                    .collect(),
+            )
+            .unwrap();
+        for parent in [children, children.offset(1)] {
+            tree.push_children(
+                parent,
+                vec![Node::new(
+                    OsStr::new(&"x".repeat(4096)).into(),
+                    NodeFlags::empty(),
+                )],
+            )
+            .unwrap();
+        }
+        let mut bytes = Vec::new();
+        save(&tree, SnapshotMeta::default(), &mut bytes).unwrap();
+        let name_budget = if cfg!(windows) { 21_000 } else { 7_000 };
+        for (nodes, bytes_budget) in [(4, usize::MAX), (5, name_budget)] {
+            let Err(error) = load_with_limits(bytes.as_slice(), nodes, bytes_budget) else {
+                panic!("une limite globale dépassée doit refuser le fichier");
+            };
+            assert!(error.to_string().contains("limite"));
+        }
+        assert_eq!(load(bytes.as_slice()).unwrap().0.len(), 5);
+    }
+
+    #[test]
+    fn truncated_children_do_not_fit_the_declared_count() {
+        let tree = Tree::new(PathBuf::from("/r"), None);
+        let mut bytes = Vec::new();
+        save(&tree, SnapshotMeta::default(), &mut bytes).unwrap();
+        bytes.truncate(bytes.len() - 4);
+        write_varint(&mut bytes, (MAX_NODES - 1) as u64).unwrap();
+        assert!(matches!(
+            load(bytes.as_slice()),
+            Err(SnapshotError::Io { source }) if source.kind() == io::ErrorKind::UnexpectedEof
+        ));
     }
 
     #[test]
