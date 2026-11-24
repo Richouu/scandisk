@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -97,10 +98,20 @@ fn is_installed(exe: &Path) -> bool {
 
 /// Le dossier `dir` accepte-t-il l'écriture ? (essai avec un fichier aussitôt effacé)
 fn writable(dir: &Path) -> bool {
-    let probe = dir.join(".scandisk-essai-ecriture");
-    let ok = std::fs::write(&probe, b"").is_ok();
-    let _ = std::fs::remove_file(&probe);
-    ok
+    static NEXT_PROBE: AtomicUsize = AtomicUsize::new(0);
+    for _ in 0..16 {
+        let id = NEXT_PROBE.fetch_add(1, Ordering::Relaxed);
+        let probe = dir.join(format!(".scandisk-essai-{}-{id}", std::process::id()));
+        match std::fs::File::create_new(&probe) {
+            Ok(file) => {
+                drop(file);
+                return std::fs::remove_file(probe).is_ok();
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 /// Fichier de préférences en mode portable : à côté de l'exécutable, si celui-ci n'est pas
@@ -226,6 +237,22 @@ mod tests {
             assert!(!is_installed(Path::new("/home/moi/scandisk")));
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_probe_preserves_existing_file() {
+        let path = temp_file("sonde");
+        let dir = path.parent().expect("dossier");
+        std::fs::create_dir_all(dir).expect("création");
+        let existing = dir.join(".scandisk-essai-ecriture");
+        std::fs::write(&existing, b"ne pas effacer").expect("écriture");
+        let can_write = writable(dir);
+        let contents = std::fs::read(&existing);
+        let remaining = std::fs::read_dir(dir).expect("dossier").count();
+        std::fs::remove_dir_all(dir).expect("nettoyage");
+        assert!(can_write);
+        assert_eq!(contents.expect("fichier conservé"), b"ne pas effacer");
+        assert_eq!(remaining, 1);
     }
 
     #[test]
