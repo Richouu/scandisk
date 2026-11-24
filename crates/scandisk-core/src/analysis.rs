@@ -46,7 +46,7 @@ pub fn largest_files_where(
     root: NodeId,
     n: usize,
     kind: SizeKind,
-    mut pred: impl FnMut(&Node) -> bool,
+    mut pred: impl FnMut(NodeId, &Node) -> bool,
 ) -> Vec<NodeId> {
     if n == 0 {
         return Vec::new();
@@ -54,7 +54,7 @@ pub fn largest_files_where(
     let mut heap = BinaryHeap::with_capacity(n + 1);
     for id in tree.descendants(root) {
         let node = tree.get(id);
-        if !counted_file(node) || !pred(node) {
+        if !counted_file(node) || !pred(id, node) {
             continue;
         }
         heap.push(Reverse((kind.of(node), id)));
@@ -69,7 +69,7 @@ pub fn largest_files_where(
 
 /// Les `n` plus gros fichiers de tout l'arbre (hors dossiers et doublons de liens durs).
 pub fn largest_files(tree: &Tree, n: usize, kind: SizeKind) -> Vec<NodeId> {
-    largest_files_where(tree, NodeId::ROOT, n, kind, |_| true)
+    largest_files_where(tree, NodeId::ROOT, n, kind, |_, _| true)
 }
 
 /// Nœuds marqués en erreur d'accès.

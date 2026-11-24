@@ -3,7 +3,7 @@
 ; fichiers) et IconFile (icône générée par build.rs).
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 #ifndef StageDir
   #error StageDir doit désigner le dossier préparé par build-windows.sh
@@ -54,6 +54,8 @@ Source: "{#StageDir}\scandisk-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\LISEZMOI.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
 Source: "{#StageDir}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\LICENSE.dependencies.txt"; DestDir: "{app}"; Flags: ignoreversion
+; Marque la copie installée : préférences dans %APPDATA% (sans lui, mode portable).
+Source: "scandisk-installe.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\ScanDisk"; Filename: "{app}\scandisk.exe"; Comment: "Analyse de l'occupation disque"
@@ -67,7 +69,9 @@ Root: HKA; Subkey: "Software\Classes\ScanDisk.Analyse\DefaultIcon"; ValueType: s
 Root: HKA; Subkey: "Software\Classes\ScanDisk.Analyse\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\scandisk.exe"" ""%1"""
 
 [Run]
-Filename: "{app}\scandisk.exe"; Description: "{cm:LaunchProgram,ScanDisk}"; Flags: nowait postinstall skipifsilent
+; shellexec : l'exécutable demande les droits administrateur (invite UAC), ce que
+; CreateProcess refuse depuis un installateur non élevé.
+Filename: "{app}\scandisk.exe"; Description: "{cm:LaunchProgram,ScanDisk}"; Flags: nowait postinstall skipifsilent shellexec
 
 ; Les préférences (%APPDATA%\ScanDisk) sont gardées à la désinstallation, comme le veut
 ; l'usage : une réinstallation les retrouve.

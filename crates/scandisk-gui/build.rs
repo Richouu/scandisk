@@ -16,12 +16,15 @@ use std::process::Command;
 
 const ICON_SIZES: [u32; 5] = [16, 24, 32, 48, 256];
 
+/// Manifeste Windows. `highestAvailable` : un administrateur reçoit l'invite du contrôle de
+/// compte au lancement (lecture directe de la MFT, 10 à 20 fois plus rapide) ; un compte
+/// standard lance ScanDisk sans droits particuliers (parcours classique). Rien n'est exigé.
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="ScanDisk" version="0.1.0.0" processorArchitecture="*"/>
+  <assemblyIdentity type="win32" name="ScanDisk" version="@VERSION@.0" processorArchitecture="*"/>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security><requestedPrivileges>
-      <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      <requestedExecutionLevel level="highestAvailable" uiAccess="false"/>
     </requestedPrivileges></security>
   </trustInfo>
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
@@ -41,6 +44,48 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 </assembly>
 "#;
 
+/// Ressource VERSIONINFO (texte ASCII : windres et rc.exe lisent sans souci).
+fn version_info(version: &str) -> String {
+    let mut numbers: Vec<u16> = version
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .collect();
+    numbers.resize(4, 0);
+    let commas = numbers
+        .iter()
+        .map(u16::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        r#"1 VERSIONINFO
+FILEVERSION {commas}
+PRODUCTVERSION {commas}
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040C04B0"
+    BEGIN
+      VALUE "CompanyName", "ScanDisk"
+      VALUE "FileDescription", "ScanDisk - analyse de l'occupation disque"
+      VALUE "FileVersion", "{version}"
+      VALUE "InternalName", "scandisk"
+      VALUE "LegalCopyright", "GPL-3.0-or-later"
+      VALUE "OriginalFilename", "scandisk.exe"
+      VALUE "ProductName", "ScanDisk"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x40C, 1200
+  END
+END
+"#
+    )
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=src/icon.rs");
     println!("cargo:rerun-if-changed=build.rs");
@@ -55,9 +100,20 @@ fn main() {
 fn embed_resources() -> io::Result<()> {
     let out = PathBuf::from(env::var("OUT_DIR").map_err(io::Error::other)?);
     fs::write(out.join("scandisk.ico"), ico())?;
-    fs::write(out.join("scandisk.manifest"), MANIFEST)?;
+    // Version de Cargo.toml : manifeste et informations de version (Propriétés › Détails).
+    let version = env::var("CARGO_PKG_VERSION").map_err(io::Error::other)?;
+    fs::write(
+        out.join("scandisk.manifest"),
+        MANIFEST.replace("@VERSION@", &version),
+    )?;
     let rc = out.join("scandisk.rc");
-    fs::write(&rc, "1 ICON \"scandisk.ico\"\n1 24 \"scandisk.manifest\"\n")?;
+    fs::write(
+        &rc,
+        format!(
+            "1 ICON \"scandisk.ico\"\n1 24 \"scandisk.manifest\"\n{}",
+            version_info(&version)
+        ),
+    )?;
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         let res = out.join("scandisk.res");
         run(Command::new("rc.exe")

@@ -3,7 +3,7 @@
 //! nom du groupe en bas, séparés par un trait vertical.
 
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Vec2};
-use scandisk_core::{NodeId, SizeKind, UnitSystem, text};
+use scandisk_core::{NodeId, SizeKind, UnitSystem, platform, text};
 
 use super::{ExportKind, ScanDiskApp, Tab, chart_folder, zoom_controls};
 use crate::chart_view::ChartMode;
@@ -30,6 +30,25 @@ impl RibbonTab {
         (RibbonTab::Export, text::GUI_RIBBON_EXPORT),
         (RibbonTab::Options, text::GUI_RIBBON_OPTIONS),
     ];
+}
+
+/// Choix de l'étendue de l'arborescence exportée : (arborescence, niveaux).
+const LEVEL_CHOICES: [(bool, Option<usize>); 6] = [
+    (true, Some(1)),
+    (true, Some(2)),
+    (true, Some(3)),
+    (true, Some(5)),
+    (true, None),
+    (false, None),
+];
+
+fn levels_label(full: bool, levels: Option<usize>) -> String {
+    match (full, levels) {
+        (false, _) => text::GUI_EXPORT_LEVELS_TOP.to_string(),
+        (true, None) => text::GUI_EXPORT_LEVELS_ALL.to_string(),
+        (true, Some(1)) => text::GUI_EXPORT_LEVEL_ONE.to_string(),
+        (true, Some(n)) => format!("{n} {}", text::GUI_EXPORT_LEVELS_N),
+    }
 }
 
 /// Grand bouton : icône sur la ligne du haut, libellé dessous.
@@ -155,6 +174,20 @@ impl ScanDiskApp {
         actions
     }
 
+    /// Relance ScanDisk en administrateur sur le dossier affiché, puis ferme cette fenêtre.
+    fn relaunch_elevated(&mut self, ctx: &egui::Context) {
+        let args: Vec<String> = self
+            .session
+            .as_ref()
+            .filter(|s| s.loaded_from.is_none())
+            .map(|s| vec![s.lock().root_path().to_string_lossy().into_owned()])
+            .unwrap_or_default();
+        match platform::relaunch_elevated(&args) {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(_) => self.info(text::GUI_ELEVATE_CANCELLED.to_string()),
+        }
+    }
+
     /// Élément sélectionné dans l'arborescence, s'il est encore dans l'arbre.
     fn selected_node(&self) -> Option<NodeId> {
         let session = self.session.as_ref()?;
@@ -193,6 +226,14 @@ impl ScanDiskApp {
             if big_button(ui, "⏹", text::GUI_RB_STOP, busy, false).clicked() {
                 if let Some(job) = self.session.as_ref().and_then(|s| s.job.as_ref()) {
                     job.handle.cancel();
+                }
+            }
+            // Windows sans droits administrateur : relancer pour lire directement la MFT.
+            if cfg!(windows) && !self.elevated {
+                let response = big_button(ui, "🛡", text::GUI_RB_ELEVATE, !busy, false)
+                    .on_hover_text(text::GUI_RB_ELEVATE_HINT);
+                if response.clicked() {
+                    self.relaunch_elevated(ui.ctx());
                 }
             }
         });
@@ -347,8 +388,28 @@ impl ScanDiskApp {
         });
         group(ui, text::GUI_GROUP_CONTENT, |ui| {
             ui.vertical(|ui| {
-                ui.checkbox(&mut self.export_listing.full, text::GUI_EXPORT_FULL_TREE)
-                    .on_hover_text(text::GUI_EXPORT_FULL_TREE_HINT);
+                ui.horizontal(|ui| {
+                    ui.label(text::GUI_EXPORT_LEVELS);
+                    let listing = &mut self.export_listing;
+                    let current = levels_label(listing.full, listing.levels);
+                    egui::ComboBox::from_id_salt("export_levels")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            for (full, levels) in LEVEL_CHOICES {
+                                let selected =
+                                    listing.full == full && (!full || listing.levels == levels);
+                                if ui
+                                    .selectable_label(selected, levels_label(full, levels))
+                                    .clicked()
+                                {
+                                    listing.full = full;
+                                    listing.levels = levels;
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(text::GUI_EXPORT_LEVELS_HINT);
+                });
                 ui.add_enabled(
                     self.export_listing.full,
                     egui::Checkbox::new(

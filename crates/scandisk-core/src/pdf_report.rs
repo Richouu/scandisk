@@ -252,11 +252,7 @@ fn tree_section(layout: &mut Layout, input: &ReportInput<'_>) {
     let tree = input.tree;
     if input.listing.full {
         layout.heading(text::REPORT_TREE);
-        layout.note(if input.listing.files {
-            text::REPORT_TREE_FILES_NOTE
-        } else {
-            text::REPORT_TREE_NOTE
-        });
+        layout.note(&input.listing.note());
     } else {
         layout.heading(text::REPORT_FOLDERS);
     }

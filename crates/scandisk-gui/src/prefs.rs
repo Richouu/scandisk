@@ -2,14 +2,18 @@
 //! standard du système :
 //! - Linux : `$XDG_CONFIG_HOME/scandisk/preferences.json` (par défaut `~/.config/…`) ;
 //! - Windows : `%APPDATA%\ScanDisk\preferences.json` ;
-//! - **mode portable** : si un fichier `portable.txt` se trouve à côté de l'exécutable
-//!   (archive portable, clé USB), les préférences sont enregistrées dans ce même dossier
-//!   et rien n'est écrit sur l'ordinateur.
+//! - **mode portable**, par défaut : un exécutable copié seul (clé USB, dossier de
+//!   téléchargement) range ses préférences à côté de lui, dans
+//!   `scandisk-preferences.json`, et n'écrit rien d'autre sur l'ordinateur. Seule une
+//!   copie *installée* utilise le dossier du système : installateur Windows (qui dépose
+//!   `scandisk-installe.txt` à côté de l'exécutable) ou paquet Linux (`/usr`, `/opt`).
+//!   Si le dossier de l'exécutable n'est pas modifiable, repli sur le dossier du système.
 //!
 //! Format JSON lisible. Un fichier absent, illisible ou incomplet ne bloque jamais le
 //! démarrage : les valeurs manquantes reprennent leur valeur par défaut.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +54,8 @@ pub struct Prefs {
     /// Rapports HTML et PDF : arborescence complète, et avec les fichiers.
     pub export_full_tree: bool,
     pub export_with_files: bool,
+    /// Niveaux de sous-dossiers exportés (0 : tous).
+    pub export_levels: u32,
 }
 
 impl Default for Prefs {
@@ -69,26 +75,63 @@ impl Default for Prefs {
             duplicates_min_size: "1 Mio".to_string(),
             export_full_tree: true,
             export_with_files: false,
+            export_levels: 1,
         }
     }
 }
 
-/// Fichier qui active le mode portable quand il est à côté de l'exécutable.
-pub const PORTABLE_MARKER: &str = "portable.txt";
+/// Fichier déposé par l'installateur Windows à côté de l'exécutable : copie installée.
+pub const INSTALLED_MARKER: &str = "scandisk-installe.txt";
+/// Fichier de préférences en mode portable, à côté de l'exécutable.
+const PORTABLE_FILE_NAME: &str = "scandisk-preferences.json";
 
-/// Dossier de l'exécutable s'il contient le marqueur du mode portable.
-pub fn portable_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    dir.join(PORTABLE_MARKER)
-        .is_file()
-        .then(|| dir.to_path_buf())
+/// Copie installée (installateur Windows ou paquet Linux) plutôt que portable.
+fn is_installed(exe: &Path) -> bool {
+    exe.parent()
+        .is_some_and(|dir| dir.join(INSTALLED_MARKER).is_file())
+        || (cfg!(unix)
+            && ["/usr", "/opt", "/app", "/nix/store"]
+                .iter()
+                .any(|p| exe.starts_with(p)))
 }
 
-/// Dossier de configuration de ScanDisk (sans le créer) : celui de l'exécutable en mode
-/// portable, sinon le dossier standard du système.
-pub fn config_dir() -> Option<PathBuf> {
-    portable_dir().or_else(standard_config_dir)
+/// Le dossier `dir` accepte-t-il l'écriture ? (essai avec un fichier aussitôt effacé)
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(".scandisk-essai-ecriture");
+    let ok = std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
+}
+
+/// Fichier de préférences en mode portable : à côté de l'exécutable, si celui-ci n'est pas
+/// installé et que son dossier est modifiable.
+fn portable_file() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    if is_installed(&exe) {
+        return None;
+    }
+    let dir = exe.parent()?;
+    let file = dir.join(PORTABLE_FILE_NAME);
+    (file.is_file() || writable(dir)).then_some(file)
+}
+
+/// Emplacement des préférences, décidé une fois au lancement : (fichier, portable).
+fn location() -> &'static (Option<PathBuf>, bool) {
+    static LOCATION: OnceLock<(Option<PathBuf>, bool)> = OnceLock::new();
+    LOCATION.get_or_init(|| match portable_file() {
+        Some(file) => (Some(file), true),
+        None => (standard_config_dir().map(|dir| dir.join(FILE_NAME)), false),
+    })
+}
+
+/// Mode portable actif (préférences à côté de l'exécutable).
+pub fn is_portable() -> bool {
+    location().1
+}
+
+/// Fichier de préférences en vigueur.
+fn prefs_file() -> Option<PathBuf> {
+    location().0.clone()
 }
 
 fn standard_config_dir() -> Option<PathBuf> {
@@ -106,8 +149,8 @@ fn standard_config_dir() -> Option<PathBuf> {
 impl Prefs {
     /// Préférences enregistrées, ou valeurs par défaut.
     pub fn load() -> Prefs {
-        config_dir()
-            .map(|dir| Prefs::load_from(&dir.join(FILE_NAME)))
+        prefs_file()
+            .map(|file| Prefs::load_from(&file))
             .unwrap_or_default()
     }
 
@@ -122,8 +165,8 @@ impl Prefs {
     /// Enregistre dans le dossier de configuration (erreurs ignorées : les préférences
     /// ne doivent jamais gêner l'utilisation).
     pub fn save(&self) {
-        if let Some(dir) = config_dir() {
-            let _ = self.save_to(&dir.join(FILE_NAME));
+        if let Some(file) = prefs_file() {
+            let _ = self.save_to(&file);
         }
     }
 
@@ -162,6 +205,27 @@ mod tests {
         std::env::temp_dir()
             .join(format!("scandisk-prefs-{tag}-{}", std::process::id()))
             .join(FILE_NAME)
+    }
+
+    #[test]
+    fn installed_or_portable() {
+        let dir = temp_file("installe");
+        let dir = dir.parent().expect("dossier").to_path_buf();
+        std::fs::create_dir_all(&dir).expect("création");
+        let exe = dir.join("scandisk.exe");
+        assert!(!is_installed(&exe), "exécutable seul : portable");
+        assert!(writable(&dir));
+        assert!(
+            !dir.join(".scandisk-essai-ecriture").exists(),
+            "essai effacé"
+        );
+        std::fs::write(dir.join(INSTALLED_MARKER), b"").expect("écriture");
+        assert!(is_installed(&exe), "marqueur de l'installateur");
+        if cfg!(unix) {
+            assert!(is_installed(Path::new("/usr/bin/scandisk")));
+            assert!(!is_installed(Path::new("/home/moi/scandisk")));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

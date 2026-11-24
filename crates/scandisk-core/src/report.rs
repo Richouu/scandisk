@@ -28,6 +28,31 @@ pub struct Listing {
     pub full: bool,
     /// Avec l'arborescence complète : lister aussi les fichiers.
     pub files: bool,
+    /// Avec l'arborescence complète : nombre de niveaux sous le dossier exporté
+    /// (`Some(1)` : ses seuls sous-dossiers directs ; `None` : tous).
+    pub levels: Option<usize>,
+}
+
+impl Listing {
+    /// Profondeur maximale pour les exports CSV et JSON (racine = 0), `None` : tout.
+    pub fn max_depth(self) -> Option<usize> {
+        if self.full { self.levels } else { None }
+    }
+
+    /// Phrase d'explication sous le titre de l'arborescence.
+    pub fn note(self) -> String {
+        let what = if self.files {
+            text::REPORT_TREE_WHAT_FILES
+        } else {
+            text::REPORT_TREE_WHAT_DIRS
+        };
+        let levels = match self.levels {
+            None => text::REPORT_TREE_ALL_LEVELS.to_string(),
+            Some(1) => text::REPORT_TREE_ONE_LEVEL.to_string(),
+            Some(n) => format!("{} {n} {}", text::REPORT_TREE_ON, text::REPORT_TREE_LEVELS),
+        };
+        format!("{what} {levels}, {}", text::REPORT_TREE_SORTED)
+    }
 }
 
 /// Données du rapport.
@@ -80,10 +105,11 @@ pub fn listing_rows(tree: &Tree, kind: SizeKind, listing: Listing) -> Vec<(NodeI
             .collect();
         stack.extend(children.into_iter().rev().map(|c| (c, depth)));
     };
+    let deeper = |depth: usize| listing.levels.is_none_or(|max| depth < max);
     push_children(&mut stack, NodeId::ROOT, 1);
     while let Some((id, depth)) = stack.pop() {
         rows.push((id, depth));
-        if tree.get(id).is_dir() {
+        if tree.get(id).is_dir() && deeper(depth) {
             push_children(&mut stack, id, depth + 1);
         }
     }
@@ -456,11 +482,7 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
 /// indentée selon la profondeur ; barre et pourcentage relatifs au dossier parent.
 fn write_full_tree(w: &mut impl Write, input: &ReportInput<'_>) -> io::Result<()> {
     let tree = input.tree;
-    let note = if input.listing.files {
-        text::REPORT_TREE_FILES_NOTE
-    } else {
-        text::REPORT_TREE_NOTE
-    };
+    let note = escape(&input.listing.note());
     writeln!(w, "<h2>{}</h2>", text::REPORT_TREE)?;
     writeln!(w, "<p class=\"weak\">{note}</p>")?;
     writeln!(

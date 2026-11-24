@@ -59,7 +59,7 @@ impl AgeView {
             .clone();
         if self.files.is_none() {
             self.files = self.selected.map(|bucket| {
-                largest_files_where(tree, NodeId::ROOT, FILES_SHOWN, opts.basis, |node| {
+                largest_files_where(tree, NodeId::ROOT, FILES_SHOWN, opts.basis, |_, node| {
                     AgeBucket::of(node.modified_secs(), now) == bucket
                 })
             });

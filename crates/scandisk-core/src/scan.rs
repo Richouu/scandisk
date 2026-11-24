@@ -8,6 +8,8 @@
 
 use std::collections::HashSet;
 use std::fs::{self, DirEntry, Metadata};
+
+use rayon::prelude::*;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -20,6 +22,10 @@ use crate::text;
 
 /// Fréquence de vérification de l'annulation pendant la lecture d'un gros dossier.
 const CANCEL_CHECK_EVERY: usize = 1024;
+/// Au-delà de ce nombre d'entrées, les éléments d'un même dossier sont examinés en
+/// parallèle : sous Windows, chaque fichier demande une ouverture (identité, taille
+/// compressée), et un dossier de 20 000 fichiers ne doit pas reposer sur un seul thread.
+const PARALLEL_ENTRIES: usize = 64;
 
 /// Options d'un scan.
 #[derive(Debug, Clone)]
@@ -260,20 +266,27 @@ fn scan_dir<'s>(
     };
 
     let mut batch = Batch::default();
+    let mut items = Vec::new();
     for (i, entry) in entries.enumerate() {
         if i % CANCEL_CHECK_EVERY == 0 && ctx.cancel.is_cancelled() {
             break;
         }
         match entry {
-            Ok(entry) => {
-                let (node, descend) = ctx.make_node(&entry, dev);
-                batch.push(node, descend);
-            }
+            Ok(entry) => items.push(entry),
             Err(_) => {
                 ctx.progress.add_error();
                 batch.error = true;
             }
         }
+    }
+    // Ordre conservé dans les deux cas (`collect` d'un itérateur parallèle indexé).
+    let made: Vec<_> = if items.len() >= PARALLEL_ENTRIES {
+        items.par_iter().map(|e| ctx.make_node(e, dev)).collect()
+    } else {
+        items.iter().map(|e| ctx.make_node(e, dev)).collect()
+    };
+    for (node, descend) in made {
+        batch.push(node, descend);
     }
 
     let first = ctx.insert(id, batch.nodes, batch.totals, batch.error);

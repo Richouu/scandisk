@@ -94,12 +94,14 @@ stage_usb() {
 
 # Clé USB pour le test des paquets : installateur et archive de dist/, sans les binaires.
 stage_package() {
-    local setup zip
+    local setup zip solo
     setup=$(ls -t "$PROJECT"/dist/scandisk-*-windows-x64-setup.exe 2>/dev/null | head -n 1)
     zip=$(ls -t "$PROJECT"/dist/scandisk-*-windows-x64.zip 2>/dev/null | head -n 1)
-    [[ -n $setup && -n $zip ]] || die "lance d'abord packaging/windows/build-windows.sh --installer"
+    solo=$(ls -t "$PROJECT"/dist/scandisk-*-portable.exe 2>/dev/null | head -n 1)
+    [[ -n $setup && -n $zip && -n $solo ]] ||
+        die "lance d'abord packaging/windows/build-windows.sh --installer"
     rm -rf "$STAGE" && mkdir -p "$STAGE/package"
-    cp "$setup" "$zip" "$STAGE/package/"
+    cp "$setup" "$zip" "$solo" "$STAGE/package/"
     to_crlf "$SCRIPT_DIR/logon.cmd" "$STAGE/logon.cmd"
     for script in run-tests.ps1 test-package.ps1; do
         { printf '\xef\xbb\xbf'; sed 's/\r$//; s/$/\r/' "$SCRIPT_DIR/$script"; } > "$STAGE/$script"

@@ -18,7 +18,7 @@ use crate::file_list::row_background;
 use crate::format;
 use crate::style;
 use crate::view::{DisplayOptions, INDENT, ROW_HEIGHT, ViewAction, context_menu, triangle};
-use scandisk_core::categories::{Category, extension_of};
+use scandisk_core::categories::category_of;
 
 /// Recherche en cours.
 struct Job {
@@ -346,11 +346,7 @@ impl DuplicatesView {
                 let name = first
                     .map(|id| tree.get(id).name().to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let icon = first.map_or("📄", |id| {
-                    style::category_icon(Category::of_extension(
-                        extension_of(tree.get(id).name()).as_deref(),
-                    ))
-                });
+                let icon = first.map_or("📄", |id| style::category_icon(category_of(tree, id)));
                 let wasted = group.size * (present as u64 - 1);
                 let summary = format!(
                     "{present} {} {}",

@@ -5,8 +5,8 @@ use std::ffi::OsStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::analysis::{SizeKind, counted_file, largest_files_where};
-use crate::categories::{Category, TypeTotal, extension_of};
-use crate::model::{Node, NodeId, Tree};
+use crate::categories::{Category, Classifier, TypeTotal};
+use crate::model::{NodeId, Tree};
 use crate::text;
 
 /// Un jour, en secondes.
@@ -95,7 +95,7 @@ pub enum DateFilter {
 
 impl DateFilter {
     pub fn matches(self, modified: Option<i64>, now: i64) -> bool {
-        let age_days = |m: i64| (now - m) / DAY;
+        let age_days = |m: i64| now.saturating_sub(m) / DAY;
         match self {
             DateFilter::Any => true,
             DateFilter::NewerThan(days) => modified.is_some_and(|m| age_days(m) < i64::from(days)),
@@ -117,13 +117,23 @@ pub struct FileFilter {
 }
 
 impl FileFilter {
-    pub fn matches(&self, node: &Node, kind: SizeKind, now: i64) -> bool {
+    /// Le fichier `id` vérifie-t-il le filtre ? (`classifier` : catégorie, demandée
+    /// seulement si le filtre en impose une.)
+    pub fn matches(
+        &self,
+        tree: &Tree,
+        id: NodeId,
+        classifier: &mut Classifier,
+        kind: SizeKind,
+        now: i64,
+    ) -> bool {
+        let node = tree.get(id);
         kind.of(node) >= self.min_size
             && self.date.matches(node.modified_secs(), now)
+            && self.pattern.as_ref().is_none_or(|p| p.matches(node.name()))
             && self
                 .category
-                .is_none_or(|c| Category::of_extension(extension_of(node.name()).as_deref()) == c)
-            && self.pattern.as_ref().is_none_or(|p| p.matches(node.name()))
+                .is_none_or(|c| classifier.category(tree, id) == c)
     }
 }
 
@@ -144,8 +154,9 @@ pub fn search(
     now: i64,
 ) -> SearchResult {
     let mut total = TypeTotal::default();
-    let largest = largest_files_where(tree, root, n, kind, |node| {
-        let keep = filter.matches(node, kind, now);
+    let mut classifier = Classifier::new(root);
+    let largest = largest_files_where(tree, root, n, kind, |id, node| {
+        let keep = filter.matches(tree, id, &mut classifier, kind, now);
         if keep {
             total.logical += node.logical;
             total.allocated += node.allocated;
@@ -184,7 +195,7 @@ impl AgeBucket {
         let Some(m) = modified else {
             return AgeBucket::Unknown;
         };
-        let days = (now - m) / DAY;
+        let days = now.saturating_sub(m) / DAY;
         let month = i64::from(MONTH_DAYS);
         let year = i64::from(YEAR_DAYS);
         if days < month {

@@ -46,6 +46,9 @@ use scandisk_core::chart::DiskShare;
 /// Délai avant d'enregistrer des préférences modifiées.
 const PREFS_DELAY: Duration = Duration::from_secs(1);
 
+/// Durée d'analyse classique au-delà de laquelle on suggère l'analyse rapide (Windows).
+const SLOW_SCAN_HINT_AFTER: Duration = Duration::from_secs(5);
+
 /// Fréquence des messages de progression et des rafraîchissements pendant un scan.
 const TICK: Duration = Duration::from_millis(120);
 
@@ -191,6 +194,8 @@ pub struct ScanDiskApp {
     ribbon_tab: RibbonTab,
     /// Mode portable : préférences à côté de l'exécutable (voir `prefs`).
     portable: bool,
+    /// Droits administrateur (Windows) : sans eux, pas de lecture directe de la MFT.
+    elevated: bool,
 }
 
 impl ScanDiskApp {
@@ -219,6 +224,7 @@ impl ScanDiskApp {
         let export_listing = Listing {
             full: prefs.export_full_tree,
             files: prefs.export_with_files,
+            levels: (prefs.export_levels > 0).then_some(prefs.export_levels as usize),
         };
         let mut app = ScanDiskApp {
             volumes: None,
@@ -255,7 +261,8 @@ impl ScanDiskApp {
             export_listing,
             export_selection: false,
             ribbon_tab: RibbonTab::default(),
-            portable: crate::prefs::portable_dir().is_some(),
+            portable: crate::prefs::is_portable(),
+            elevated: platform::is_elevated(),
         };
         app.refresh_volumes();
         let is_snapshot = initial
@@ -381,11 +388,20 @@ impl ScanDiskApp {
         session.tree_changed();
         match job.rescan {
             None => {
+                // Parcours classique de plus de quelques secondes sous Windows sans droits
+                // administrateur : signaler l'analyse rapide (lecture directe de la MFT).
+                let slow = SLOW_SCAN_HINT_AFTER < summary.progress.elapsed
+                    && !summary.progress.fast_ntfs
+                    && !summary.cancelled
+                    && !self.elevated;
                 session.summary = Some(summary);
                 session.scanned_at = now_secs();
                 // L'espace libre a pu changer pendant le scan.
                 let root = session.lock().root_path().to_path_buf();
                 session.disk = DiskInfo::of(&root);
+                if slow {
+                    self.info(text::GUI_SLOW_SCAN_HINT.to_string());
+                }
             }
             Some(_) if summary.cancelled => {}
             Some(id) => {
@@ -419,6 +435,10 @@ impl ScanDiskApp {
             fast_ntfs: self.options.fast_ntfs,
             export_full_tree: self.export_listing.full,
             export_with_files: self.export_listing.files,
+            export_levels: self
+                .export_listing
+                .levels
+                .map_or(0, |n| u32::try_from(n).unwrap_or(0)),
             ..self.prefs.clone()
         };
         if let Some(session) = &self.session {
@@ -1175,16 +1195,16 @@ fn write_export(
     match kind {
         ExportKind::Pdf => write_pdf(&report(), &mut out)?,
         ExportKind::Html => write_html(&report(), &mut out)?,
-        ExportKind::Csv => {
-            export::write_csv(tree, None, &mut out).map_err(std::io::Error::other)?
-        }
+        ExportKind::Csv => export::write_csv(tree, options.listing.max_depth(), &mut out)
+            .map_err(std::io::Error::other)?,
         ExportKind::Json => {
             let meta = ExportMeta {
                 errors: options.errors,
                 cancelled: false,
                 scanned_at: options.scanned_at,
             };
-            export::write_json(tree, meta, None, &mut out).map_err(std::io::Error::other)?;
+            export::write_json(tree, meta, options.listing.max_depth(), &mut out)
+                .map_err(std::io::Error::other)?;
         }
         ExportKind::Snapshot => snapshot::save(
             tree,
@@ -1937,7 +1957,8 @@ mod tests {
         h.frame(vec![]);
         assert_eq!(h.session().changes.row_names, ["Beta"]);
 
-        // Exports : HTML, CSV, JSON écrits dans un autre thread.
+        // Exports : HTML, CSV, JSON écrits dans un autre thread (tous les niveaux).
+        h.app.export_listing.levels = None;
         for (kind, name) in [
             (ExportKind::Html, "r.html"),
             (ExportKind::Csv, "t.csv"),
@@ -1967,6 +1988,14 @@ mod tests {
                 "{name} : rien hors de Beta"
             );
         }
+        // Un seul niveau : Beta et inner, pas le contenu d'inner.
+        h.app.export_listing.levels = Some(1);
+        h.app
+            .export_to(ExportKind::Csv, out.join("beta1.csv"), Some(beta));
+        wait_export(&mut h);
+        let written = fs::read_to_string(out.join("beta1.csv")).expect("export absent");
+        assert!(written.contains("inner") && !written.contains("big.bin"));
+
         // Bandeau : la portée suit l'option « Dossier sélectionné ».
         h.app.session.as_mut().expect("session").view.selected = Some(h.id_of("big.bin"));
         assert_eq!(h.app.ribbon_export_scope(), None);
@@ -2141,8 +2170,8 @@ mod tests {
             .collect();
         assert_eq!(
             only,
-            [TypeFilter::Category(Category::Other)],
-            "Beta ne contient qu'un .bin"
+            [TypeFilter::Category(Category::AppData)],
+            "Beta ne contient qu'un .bin (données d'applications)"
         );
 
         fs::remove_dir_all(&dir).expect("nettoyage");

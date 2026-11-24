@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use scandisk_core::analysis::SizeKind;
-use scandisk_core::categories::{Category, extension_of};
+use scandisk_core::categories::{Category, Classifier};
 use scandisk_core::treemap::{TileRect, squarify};
 use scandisk_core::units::format_percent;
 use scandisk_core::{NodeId, Tree, format_size, text};
@@ -326,6 +326,7 @@ impl TreemapView {
 /// limite de rectangles est atteinte, ce sont les niveaux les plus profonds qui manquent).
 fn layout(tree: &Tree, root: NodeId, area: Rect, basis: SizeKind) -> Vec<Tile> {
     let mut tiles = Vec::new();
+    let mut classifier = Classifier::new(root);
     let mut queue = VecDeque::from([(root, area.shrink(PAD), 0u16)]);
     while let Some((id, rect, depth)) = queue.pop_front() {
         let mut children: Vec<(NodeId, u64)> = tree
@@ -375,7 +376,7 @@ fn layout(tree: &Tree, root: NodeId, area: Rect, basis: SizeKind) -> Vec<Tile> {
                     queue.push_back((child, inner, depth.saturating_add(1)));
                 }
             } else {
-                let category = Category::of_extension(extension_of(node.name()).as_deref());
+                let category = classifier.category(tree, child);
                 tiles.push(Tile {
                     id: child,
                     rect,

@@ -784,7 +784,11 @@ fn subtree_export_lists_the_whole_branch_in_html_and_pdf() {
         kind: SizeKind::Logical,
         volume: None,
         duplicates: None,
-        listing: Listing { full: true, files },
+        listing: Listing {
+            full: true,
+            files,
+            levels: None,
+        },
     };
     let mut html = Vec::new();
     write_html(&input(false), &mut html).unwrap();
@@ -807,6 +811,24 @@ fn subtree_export_lists_the_whole_branch_in_html_and_pdf() {
         2
     );
 
+    // Un seul niveau : les comptes, sans leur contenu (export de C:\\Users).
+    let one_level = Listing {
+        full: true,
+        files: false,
+        levels: Some(1),
+    };
+    let rows = scandisk_core::report::listing_rows(&sub, SizeKind::Logical, one_level);
+    let names: Vec<_> = rows
+        .iter()
+        .map(|(id, depth)| (sub.get(*id).name().to_string_lossy().into_owned(), *depth))
+        .collect();
+    assert_eq!(names, [("alice".to_string(), 1), ("bob".to_string(), 1)]);
+    assert!(one_level.note().contains("un seul niveau"));
+    let mut csv = Vec::new();
+    scandisk_core::export::write_csv(&sub, one_level.max_depth(), &mut csv).unwrap();
+    let csv = String::from_utf8(csv).unwrap();
+    assert!(csv.contains("alice") && !csv.contains("Documents"));
+
     let mut pdf = Vec::new();
     write_pdf(&input(true), &mut pdf).unwrap();
     assert!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
@@ -815,4 +837,49 @@ fn subtree_export_lists_the_whole_branch_in_html_and_pdf() {
     assert!(contains(b"(Rapport \xe9t\xe9.docx) Tj"));
     assert!(contains(b"(Documents"));
     assert!(!contains(b"system.dll"));
+}
+
+#[test]
+fn file_categories_use_names_and_folders() {
+    use scandisk_core::SizeKind;
+    use scandisk_core::categories::{Category, type_stats};
+    let tmp = TempDir::new();
+    let files = [
+        ("steamapps/common/Jeu/data.bin", 7000, Category::Games),
+        ("steamapps/common/Jeu/intro.mp4", 3000, Category::Games),
+        (
+            "projet/node_modules/lib/logo.png",
+            500,
+            Category::Development,
+        ),
+        ("projet/target/debug/outil", 900, Category::Development),
+        ("projet/src/main.rs", 100, Category::Development),
+        ("cache/vignette.jpg", 300, Category::Temporary),
+        (".Trash-1000/files/film.mkv", 4000, Category::Trash),
+        ("bin/outil", 800, Category::Program),
+        ("lib/libfoo.so.6", 600, Category::Program),
+        ("journaux/syslog.log.1", 200, Category::Temporary),
+        ("polices/belle.ttf", 150, Category::Font),
+        ("locale/fr.mo", 120, Category::AppData),
+        ("rapport.pdf", 110, Category::Document),
+        ("inconnu.xyz", 50, Category::Other),
+    ];
+    for (path, size, _) in files {
+        write_file(&tmp.path().join(path), size);
+    }
+    let out = run_default(tmp.path());
+    let stats = type_stats(&out.tree, NodeId::ROOT, SizeKind::Logical);
+    for category in Category::ALL {
+        let expected: u64 = files
+            .iter()
+            .filter(|(_, _, c)| *c == category)
+            .map(|(_, size, _)| *size as u64)
+            .sum();
+        let got = stats
+            .categories
+            .iter()
+            .find(|c| c.category == category)
+            .map_or(0, |c| c.total.logical);
+        assert_eq!(got, expected, "{category:?}");
+    }
 }

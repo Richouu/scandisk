@@ -202,6 +202,20 @@ impl ChartView {
         self.header(ui, tree, opts, folder, can_show_free, events);
         ui.add_space(4.0);
 
+        // Répartition par type : elle parcourt tout le dossier en tenant l'arbre verrouillé,
+        // ce qui ralentirait le scan ; elle attend donc la fin de l'analyse.
+        if self.mode == ChartMode::Types && busy {
+            self.placed.clear();
+            let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+            ui.painter().text(
+                area.center(),
+                Align2::CENTER_CENTER,
+                text::GUI_CHART_TYPES_WAIT,
+                FontId::proportional(14.0),
+                ui.visuals().weak_text_color(),
+            );
+            return;
+        }
         let items: Vec<(Item, u64)> = match self.mode {
             ChartMode::Folders => breakdown(tree, folder, opts.basis, disk)
                 .into_iter()

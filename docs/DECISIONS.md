@@ -401,6 +401,53 @@ Demande : une vue plus simple, façon TreeSize, avec le disque (capacité, utili
 - **Version portable** : un fichier `portable.txt` à côté de l'exécutable fait enregistrer les préférences dans ce dossier, sans rien écrire sur l'ordinateur (clé USB chez un client). Le titre de la fenêtre l'indique (« ScanDisk (portable) »). L'archive Windows le contient ; l'installateur, non. Linux : `packaging/linux/build-portable.sh` produit `scandisk-<v>-linux-x64-portable.tar.gz`, construit dans un conteneur Debian 12 : le binaire ne demande que la glibc 2.35 (mesuré avec `objdump -T`), donc Debian 12, Ubuntu 22.04, Fedora 36 et plus récents. Vérifié : CLI lancé dans des conteneurs Debian 12 et Fedora 44, et interface sur CachyOS avec le titre « (portable) » et sans écriture dans `~/.config`.
 - CLI : `--pdf FICHIER`, `--full-tree` et `--with-files` (rapports HTML et PDF).
 
+## 2026-11-16 — Classement des types plus précis (« Autres » trop gros)
+
+Constat : « Autres » prenait la majorité de l'espace (74 % de `/usr`, 64 % d'un dossier personnel). Mesure des extensions concernées : fichiers sans extension (exécutables Linux, binaires compilés), bibliothèques versionnées (`libfoo.so.6` donnait l'extension « 6 »), données de jeux (`.pak`, `.ucas`, `.bnk`, `.wem`, `.dat0`…), artefacts de développement (`.rlib`, `.o`, `.rmeta`, `.h`, `.pyc`), polices, traductions et données d'applications.
+
+Décision : la catégorie dépend du **nom**, puis du **dossier**, puis de l'**extension** (`categories::Classifier`).
+
+- **Nom** : mémoire virtuelle (`pagefile.sys`, `hiberfil.sys`, `swapfile`) en Système ; `*.so.N` en Programmes ; `*.log.N` en Temporaires.
+- **Dossier**, qui l'emporte sur l'extension pour tout son contenu :
+  - bibliothèques de jeux (`steamapps`, Epic, GOG, Battle.net, Xbox, `Games`, `.xlcore`…) ;
+  - développement (`node_modules`, `.git`, `.venv`, `.cargo`, `target/debug`…) ;
+  - caches et temporaires ;
+  - corbeilles (`$Recycle.Bin`, `.Trash-*`, `~/.local/share/Trash`) ;
+  - à la racine d'un disque seulement : `Windows`, `System Volume Information`, `Recovery`, `boot` (Système) et `Windows.old` (Sauvegardes).
+- **Extension** : table élargie et six nouvelles catégories : Jeux, Développement, Polices, Données d'applications, Système, Corbeille. `.pak` reste en Données d'applications : c'est aussi le format des ressources de Chromium, Edge et Electron. Une VM Windows sans jeux en comptait 148 Mio en « Jeux ». Les `.pak` des jeux sont rattrapés par leur dossier (Steam…).
+- **Sans extension** dans `bin`, `sbin` ou `libexec` : Programmes.
+
+Seuls les dossiers **sous** le dossier détaillé comptent. Ainsi, les types de `C:\Windows` ou d'une bibliothèque Steam restent répartis par extension au lieu de former un seul bloc « Système » ou « Jeux ». Pour la même raison, un dossier analysé qui se trouve lui-même sous `/tmp` n'est pas classé entièrement en « Temporaires ». Le contexte de chaque dossier est mémorisé : le classement reste linéaire.
+
+Mesures, part de « Autres » avant → après :
+
+| Dossier | Avant | Après |
+|---|---|---|
+| `/usr` | 74 % | 15 % |
+| `/` (sans `/home`) | ≈ 70 % | 15 % |
+| Dossier personnel (jeux, développement) | 64 % | 9 % |
+| `C:\` (Windows Server 2025, VM) | — | 2,7 % (« Système » 83 %) |
+
+Ce qui reste dans « Autres » : surtout des fichiers sans extension hors des dossiers de programmes, et des formats propres à une application. Écarté : lire l'en-tête des fichiers (signatures ELF, PE…). Ce serait plus précis, mais il faudrait ouvrir chaque fichier, ce qui ralentirait fortement l'analyse et réveillerait les fichiers OneDrive « en ligne uniquement ».
+
+## 2026-11-16 — Profondeur de l'export, portable avec le seul .exe, vitesse sur serveur
+
+- **Profondeur de l'arborescence exportée** (onglet Exporter, liste « Sous-dossiers ») : 1, 2, 3 ou 5 niveaux, tous les niveaux, ou « les plus volumineux » (ancien résumé). Le défaut est **1 niveau** : exporter `C:\Users` donne la liste des comptes, sans leur contenu. La profondeur s'applique aux rapports PDF et HTML comme aux exports CSV et JSON. CLI : `--tree-depth N` avec `--full-tree`.
+- **Portable avec le seul exécutable** : le mode portable est le comportement par défaut. Un `scandisk.exe` copié seul range ses préférences à côté de lui (`scandisk-preferences.json`) et n'écrit rien d'autre. Une copie *installée* utilise le dossier du système : l'installateur dépose `scandisk-installe.txt` à côté de l'exécutable, et un paquet Linux installe sous `/usr` ou `/opt`. Si le dossier de l'exécutable n'est pas modifiable, repli sur le dossier du système. `portable.txt` est supprimé. Les constructions produisent aussi l'exécutable seul : `scandisk-<v>-portable.exe` et `scandisk-<v>-linux-x64-portable`. L'exécutable Windows ne dépend que de DLL fournies avec Windows 10 et ultérieur (UCRT comprise), vérifié avec `objdump -p`.
+- **Vitesse** (mesures dans la VM, 4 processeurs virtuels) :
+  - Lecture de la MFT (administrateur) : 0,22 s pour tout `C:\`, contre 3,2 s en parcours classique. Le parcours classique ouvre chaque fichier (identité pour les liens durs, taille compressée pour WOF) : c'est là que part le temps, dans le noyau.
+  - Plus de threads que de processeurs **ralentit** ce parcours (8, 16 ou 32 threads : 4,7 à 5 s, contre 3 s par défaut) : le nombre de threads n'est pas changé.
+  - Sous Linux, l'interface analyse 1,6 million d'éléments aussi vite que la ligne de commande (0,2 s) : l'affichage ne freine pas le scan.
+  - D'où : un bouton **« Mode rapide (admin) »** dans l'onglet Accueil sous Windows sans droits administrateur. Il relance ScanDisk élevé (invite UAC) sur le même dossier : `is_elevated` et `relaunch_elevated` dans `platform/windows.rs`, par `ShellExecuteW` « runas ». Après une analyse classique de plus de 5 s, un message le suggère.
+  - Les entrées d'un grand dossier (64 et plus) sont maintenant examinées en parallèle : un dossier de serveur de fichiers de dizaines de milliers d'éléments ne repose plus sur un seul thread. L'ordre est conservé. Mesuré : dossier de 20 000 fichiers en 0,09 s au lieu de 0,27 s (3 fois plus vite) ; `C:\Windows` en 2,86 s au lieu de 3,05 s. Tailles allouées toujours identiques à `GetCompressedFileSizeW` sur tout System32.
+  - Le diagramme par types n'est plus recalculé pendant un scan : ce calcul parcourt tout le dossier en tenant l'arbre verrouillé.
+- **Droits administrateur demandés au lancement** : le manifeste de `scandisk.exe` passe de `asInvoker` à `highestAvailable`. Un administrateur reçoit l'invite du contrôle de compte et ScanDisk lit directement la MFT. Un compte standard lance toujours ScanDisk, sans droits : rien n'est exigé, comme le veut le cahier des charges. Limite : si un administrateur refuse l'invite, Windows ne lance pas le programme. Le bouton « Mode rapide (admin) » reste pour un compte standard. L'installateur lance ScanDisk avec `shellexec`, car `CreateProcess` refuse un exécutable qui demande l'élévation.
+- Reporté à une prochaine version (voir « Pistes pour une prochaine version » plus bas) : accélérer le parcours sans droits administrateur.
+
+## Pistes pour une prochaine version
+
+- **Parcours Windows sans droits administrateur plus rapide** (demandé le 2026-11-16, reporté par l'utilisateur). Aujourd'hui, chaque fichier est ouvert (`CreateFileW`) pour lire son identité (liens durs) et sa taille compressée (WOF) : c'est l'essentiel du temps, environ 60 000 éléments/s dans la VM. Piste : énumérer chaque dossier par `GetFileInformationByHandleEx(FileIdExtdDirectoryInfo)` ou `NtQueryDirectoryFile`. On obtient en une fois l'identité (dédoublonnage des liens durs par un ensemble d'identifiants, sans nombre de liens), la taille logique, la taille allouée et les attributs. Il ne faudrait ouvrir un fichier qu'en cas de doute (compressé, creux, point d'analyse, taille allouée nulle pour une taille logique non nulle). Risque : le pilote WOF masque les fichiers compressés dans l'énumération. À valider fichier par fichier contre `GetCompressedFileSizeW` sur System32 et les cas de test (`run-tests.ps1`, section « Cohérence de la taille allouée ») avant de l'activer.
+
 ## Benchmarks
 
 Machine : processeur x86-64 à 8 cœurs (16 threads), NVMe, btrfs avec compression.

@@ -4,7 +4,9 @@
 //! Les deux arbres sont parcourus ensemble, les enfants étant appariés par nom. Seuls les
 //! éléments dont la taille a changé d'au moins `min_delta` sont gardés (avec au plus
 //! `max_children` enfants par dossier, les plus forts écarts d'abord) : le résultat reste
-//! petit même entre deux analyses de millions de fichiers.
+//! petit même entre deux analyses de millions de fichiers. Un dossier dont la taille n'a
+//! pas changé est quand même gardé (et détaillé) si un de ses descendants a changé : un
+//! fichier remplacé par un autre de même taille ne doit pas passer inaperçu.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -114,7 +116,7 @@ impl Ctx<'_> {
             kind,
             children: Vec::new(),
         };
-        if is_dir && depth < MAX_DEPTH && node.abs_delta() >= self.options.min_delta.max(1) {
+        if is_dir && depth < MAX_DEPTH {
             node.children = self.children(old, new, depth);
         }
         node
@@ -149,21 +151,13 @@ impl Ctx<'_> {
             }
         }
         let min = self.options.min_delta.max(1);
-        let mut kept: Vec<(u64, Option<NodeId>, Option<NodeId>)> = matched
+        let mut kept: Vec<DiffNode> = matched
             .into_iter()
-            .map(|(o, n)| {
-                (
-                    self.size(self.old, o).abs_diff(self.size(self.new, n)),
-                    o,
-                    n,
-                )
-            })
-            .filter(|&(delta, _, _)| delta >= min)
+            .map(|(o, n)| self.diff(o, n, depth + 1))
+            .filter(|node| node.abs_delta() >= min || !node.children.is_empty())
             .collect();
-        kept.sort_by_key(|&(delta, _, _)| std::cmp::Reverse(delta));
+        kept.sort_by_key(|node| std::cmp::Reverse(node.abs_delta()));
         kept.truncate(self.options.max_children);
-        kept.into_iter()
-            .map(|(_, o, n)| self.diff(o, n, depth + 1))
-            .collect()
+        kept
     }
 }

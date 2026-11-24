@@ -242,6 +242,15 @@ $cmp = & $Cli 'C:\Windows' --depth 0 --top 0 -q --compare $snap | Out-String
 $snapOk = (Test-Path $snap) -and ((Get-Item $snap).Length -gt 100000)
 $htmlOk = (Test-Path $html) -and ((Get-Content -Raw -Encoding UTF8 $html) -match "Rapport d'occupation disque")
 Check 'Analyse enregistrée, comparée et rapport HTML' ($snapOk -and $htmlOk -and ($cmp -match 'Évolution depuis')) "analyse $((Get-Item $snap).Length) o, rapport $((Get-Item $html).Length) o"
+# Répartition par type de tout C:\ (relevé, pas un test) : part des « Autres ».
+Log '--- Types de fichiers de C:\ ---'
+$types = & $Cli 'C:\' --types --depth 0 --top 0 2>$null
+$inTypes = $false
+foreach ($line in $types) {
+    if ($line -match 'Répartition par type') { $inTypes = $true; continue }
+    if ($inTypes -and $line -notmatch '^\s+\S+.*\s{2}[.(]') { Log "    $line" }
+}
+Log ''
 # Rapport PDF d'une arborescence seule, complète (comme « Exporter cette arborescence »).
 $pdf = Join-Path $Results 'rapport-users.pdf'
 & $Cli 'C:\Users' --top 0 -q --no-mft --pdf $pdf --full-tree 2>&1 | Out-Null
@@ -321,6 +330,26 @@ for ($i = 1; $i -le 3; $i++) {
     Log ("Passage {0} : {1:N2} s" -f $i, $t.TotalSeconds)
 }
 & $Cli 'C:\Windows' --depth 1 --top 5 -q | ForEach-Object { Log $_ }
+Log ''
+# Parcours classique (sans lecture de la MFT, comme sans droits administrateur) : nombre
+# de threads, et dossier « à plat » de 20 000 fichiers (cas des serveurs de fichiers).
+Log '--- Benchmark du parcours classique ---'
+$flat = "$Work\flat"
+if (-not (Test-Path $flat)) {
+    New-Item -ItemType Directory -Force $flat | Out-Null
+    $bytes = New-Object byte[] 1000
+    for ($i = 0; $i -lt 20000; $i++) { [IO.File]::WriteAllBytes("$flat\f$i.dat", $bytes) }
+}
+foreach ($case in @(@('C:\Windows', 0), @('C:\Windows', 8), @('C:\Windows', 16), @('C:\Windows', 32), @($flat, 0), @($flat, 16))) {
+    $best = [double]::MaxValue
+    for ($i = 0; $i -lt 2; $i++) {
+        $threadArgs = if ($case[1] -gt 0) { @('--threads', "$($case[1])") } else { @() }
+        $t = Measure-Command { & $Cli $case[0] --no-mft --depth 0 --top 0 -q @threadArgs | Out-Null }
+        $best = [Math]::Min($best, $t.TotalSeconds)
+    }
+    $label = if ($case[1] -gt 0) { "$($case[1]) threads" } else { 'threads par défaut' }
+    Log ("Classique {0} ({1}) : {2:N2} s (meilleur de 2)" -f $case[0], $label, $best)
+}
 Log ''
 Log '--- Scan complet de C:\ ---'
 $t = Measure-Command { & $Cli 'C:\' --depth 1 --top 10 -q --show-errors | ForEach-Object { Log $_ } }

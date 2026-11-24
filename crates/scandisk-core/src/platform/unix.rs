@@ -276,6 +276,16 @@ pub fn list_volumes() -> Vec<Volume> {
     volumes
 }
 
+/// Sous Unix, les droits root n'accélèrent pas l'analyse : rien à proposer.
+pub fn is_elevated() -> bool {
+    true
+}
+
+/// Sans objet sous Unix (voir [`is_elevated`]).
+pub fn relaunch_elevated(_args: &[String]) -> std::io::Result<()> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,13 +2,13 @@ ScanDisk — version portable pour Linux (x86-64)
 ================================================
 
 Aucune installation : extrayez l'archive où vous voulez (clé USB comprise) et lancez
-./scandisk (interface) ou ./scandisk-cli (ligne de commande).
+./scandisk (interface) ou ./scandisk-cli (ligne de commande). Chaque exécutable
+fonctionne seul. Les préférences restent à côté de lui (scandisk-preferences.json).
 
 Contenu
 -------
   scandisk                   l'application (Wayland ou X11)
   scandisk-cli               la version en ligne de commande (SSH, serveurs)
-  portable.txt               active le mode portable (préférences gardées dans ce dossier)
   LICENSE                    licence de ScanDisk (GPL version 3 ou ultérieure)
   LICENSE.dependencies.txt   licences des composants intégrés
 

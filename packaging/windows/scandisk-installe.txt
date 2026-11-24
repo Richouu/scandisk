@@ -1,0 +1,4 @@
+Ce fichier est déposé par l'installateur de ScanDisk : il indique une copie installée,
+dont les préférences vont dans %APPDATA%\ScanDisk. Sans lui (scandisk.exe copié seul,
+sur une clé USB par exemple), ScanDisk fonctionne en mode portable : préférences à côté
+de l'exécutable, rien d'écrit sur l'ordinateur.

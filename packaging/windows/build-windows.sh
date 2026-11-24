@@ -1,6 +1,7 @@
 #!/bin/sh
 # Construit ScanDisk pour Windows (64 bits) depuis Linux : exécutables allégés et archive
-# portable dist/scandisk-<version>-windows-x64.zip (à copier sur une clé USB). Avec
+# portable dist/scandisk-<version>-windows-x64.zip, et l'exécutable seul
+# dist/scandisk-<version>-portable.exe (il suffit de le copier sur une clé USB). Avec
 # --installer, compile aussi l'installateur Inno Setup (ISCC.exe sous Wine : chemin dans
 # $ISCC, sinon ~/.cache/scandisk-innosetup, sinon l'emplacement par défaut de $WINEPREFIX).
 #
@@ -26,9 +27,8 @@ cp "$icon" "$root/dist/scandisk.ico"
 # Fichiers texte en CRLF, pour le Bloc-notes et les anciens éditeurs Windows.
 crlf() { sed 's/\r*$/\r/' "$1" > "$2"; }
 crlf "$root/packaging/windows/LISEZMOI.txt" "$stage/LISEZMOI.txt"
-# Archive portable seulement (l'installateur ne le copie pas) : préférences à côté de
-# l'exécutable, rien d'écrit sur l'ordinateur.
-crlf "$root/packaging/portable.txt" "$stage/portable.txt"
+# Exécutable seul, portable : il range ses préférences à côté de lui.
+cp "$stage/scandisk.exe" "$root/dist/scandisk-$version-portable.exe"
 crlf "$root/LICENSE" "$stage/LICENSE.txt"
 (cd "$root" && cargo metadata --locked --format-version 1 --filter-platform "$target") | python3 -I -c '
 import json, sys

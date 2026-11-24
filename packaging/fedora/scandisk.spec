@@ -4,7 +4,7 @@
 # À construire sur la version de Fedora visée (glibc de la cible), par exemple en conteneur.
 
 Name:           scandisk
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Disk usage analyzer: size tree, size map, file types, duplicates
 Summary(fr):    Analyse de l'occupation disque : arborescence, carte, types, doublons
@@ -102,6 +102,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 %{_metainfodir}/org.scandisk.ScanDisk.metainfo.xml
 
 %changelog
+* Mon Nov 16 2026 ScanDisk <scandisk@localhost> - 0.2.0-1
+- Bandeau à onglets, bandeau du disque et diagramme circulaire (dossiers ou types)
+- Rapport PDF, export d'une seule arborescence, arborescence complète dans les rapports
+- Carte des tailles masquée par défaut ; mode portable (portable.txt)
+
 * Wed Nov 11 2026 ScanDisk <scandisk@localhost> - 0.1.0-1
 - Première version : moteur de scan, interface, carte des tailles, types et âge des
   fichiers, recherche, doublons, exports, analyses enregistrées, lecture MFT sous Windows

@@ -24,7 +24,13 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use super::{FileId, FileInfo, MountTable, Space, Volume, VolumeKind, round_up};
 use crate::mft::{self, MftEntry, MftError, apply_fixups, parse_record};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+};
 use windows_sys::Win32::System::IO::DeviceIoControl;
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 // Attributs de fichier utiles (valeurs documentées par Microsoft, `winnt.h`).
 const ATTR_OFFLINE: u32 = 0x0000_1000;
@@ -522,6 +528,103 @@ fn store(entries: &mut [MftEntry], index: usize, parsed: mft::ParsedRecord) {
     }
 }
 
+// --- Droits administrateur ------------------------------------------------------------
+
+/// Le processus a-t-il les droits administrateur (jeton élevé) ? Sans eux, la lecture
+/// directe de la MFT est impossible et l'analyse passe par le parcours classique.
+pub fn is_elevated() -> bool {
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: pseudo-poignée du processus courant (pas à fermer) ; `token` reçoit une
+    // poignée valide en cas de succès, fermée par `OwnedHandle`.
+    let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+    if opened == 0 {
+        return false;
+    }
+    let token = OwnedHandle(token);
+    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut returned = 0u32;
+    let Ok(size) = u32::try_from(std::mem::size_of::<TOKEN_ELEVATION>()) else {
+        return false;
+    };
+    // SAFETY: poignée de jeton valide ; `elevation` est une sortie locale de la taille
+    // annoncée ; `returned` est une variable locale.
+    let ok = unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenElevation,
+            (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+            size,
+            &mut returned,
+        )
+    };
+    ok != 0 && elevation.TokenIsElevated != 0
+}
+
+/// Argument de ligne de commande Windows, entre guillemets si nécessaire (règles de
+/// `CommandLineToArgvW` : les barres obliques inverses avant un guillemet sont doublées).
+fn quote_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_string();
+    }
+    let mut out = String::from('"');
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.push_str(&"\\".repeat(backslashes));
+                out.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(backslashes * 2));
+    out.push('"');
+    out
+}
+
+/// Relance l'exécutable courant avec les droits administrateur (invite du contrôle de
+/// compte d'utilisateur) et les arguments donnés. Erreur si l'utilisateur refuse.
+pub fn relaunch_elevated(args: &[String]) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let file: Vec<u16> = exe
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let params = wide_str(
+        &args
+            .iter()
+            .map(|a| quote_arg(a))
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    let verb = wide_str("runas");
+    // SAFETY: chaînes UTF-16 terminées par NUL, vivantes pendant l'appel ; pas de fenêtre
+    // parente ni de dossier de travail.
+    let result = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            params.as_ptr(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Valeur > 32 : succès (convention de ShellExecute).
+    if result as isize > 32 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,5 +651,18 @@ mod tests {
             r"\\?\UNC\srv\share\x"
         );
         assert_eq!(s(&to_wide(Path::new(r"\\?\C:\x"))), r"\\?\C:\x");
+    }
+}
+
+#[cfg(test)]
+mod elevation_tests {
+    use super::quote_arg;
+
+    #[test]
+    fn arguments_are_quoted_for_the_command_line() {
+        assert_eq!(quote_arg(r"C:\"), r"C:\");
+        assert_eq!(quote_arg(r"C:\Program Files\"), r#""C:\Program Files\\""#);
+        assert_eq!(quote_arg("a\"b"), r#""a\"b""#);
+        assert_eq!(quote_arg(""), r#""""#);
     }
 }

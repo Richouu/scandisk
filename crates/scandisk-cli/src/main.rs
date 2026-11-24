@@ -51,6 +51,8 @@ struct Args {
     full_tree: bool,
     #[arg(long, help = text::CLI_ARG_WITH_FILES, requires = "full_tree")]
     with_files: bool,
+    #[arg(long, value_name = "N", help = text::CLI_ARG_TREE_DEPTH, requires = "full_tree")]
+    tree_depth: Option<usize>,
     #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_SAVE)]
     save: Option<PathBuf>,
     #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_COMPARE)]
@@ -179,6 +181,7 @@ fn main() -> Result<()> {
             listing: Listing {
                 full: args.full_tree,
                 files: args.with_files,
+                levels: args.tree_depth,
             },
         };
         if let Some(path) = &args.html {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Archive portable Linux : dist/scandisk-<version>-linux-x64-portable.tar.gz (binaires,
-# portable.txt, LISEZMOI, licences). Construite dans un conteneur Debian 12 pour que le
+# LISEZMOI, licences), et l'exécutable seul dist/scandisk-<version>-linux-x64-portable. Construite dans un conteneur Debian 12 pour que le
 # binaire ne demande que la glibc 2.35 (mesuré) : il tourne alors sur Debian 12,
 # Ubuntu 22.04, Fedora 36 et toutes les versions plus récentes (une construction sur CachyOS exigerait
 # la glibc la plus récente et `-C target-cpu=native`).
@@ -29,7 +29,7 @@ CARGO_PROFILE_RELEASE_STRIP=symbols cargo build -q --release --locked -p scandis
 stage=/out/'"$name"'
 rm -rf "$stage" && mkdir -p "$stage"
 cp target/release/scandisk target/release/scandisk-cli "$stage/"
-cp packaging/portable.txt packaging/linux/LISEZMOI-portable.txt LICENSE "$stage/"
+cp packaging/linux/LISEZMOI-portable.txt LICENSE "$stage/"
 mv "$stage/LISEZMOI-portable.txt" "$stage/LISEZMOI.txt"
 cargo metadata --locked --format-version 1 | python3 -I -c "
 import json, sys
@@ -43,6 +43,7 @@ echo "glibc demandée : $(objdump -T "$stage/scandisk" 2>/dev/null | grep -o "GL
 cd /out && tar czf '"$name"'.tar.gz '"$name"'
 '
 mv "$root/dist/linux-portable/$name.tar.gz" "$root/dist/"
+cp "$root/dist/linux-portable/$name/scandisk" "$root/dist/$name"
 rm -rf "$root/dist/linux-portable/$name"
 rmdir "$root/dist/linux-portable" 2>/dev/null || true
 echo "$root/dist/$name.tar.gz"

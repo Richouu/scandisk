@@ -115,6 +115,12 @@ pub fn category_icon(category: Category) -> &'static str {
         Category::Database => "🗄",
         Category::Backup => "💾",
         Category::Temporary => "🧹",
+        Category::Games => "🎮",
+        Category::Development => "🛠",
+        Category::Font => "🔤",
+        Category::AppData => "🗃",
+        Category::System => "🖥",
+        Category::Trash => "🗑",
         Category::Other => "📃",
     }
 }

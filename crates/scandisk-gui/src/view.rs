@@ -12,7 +12,7 @@ use scandisk_core::{NodeFlags, NodeId, Tree, UnitSystem, format_size, text};
 
 use crate::format;
 use crate::style;
-use scandisk_core::categories::{Category, extension_of};
+use scandisk_core::categories::category_of;
 
 /// Hauteur d'une ligne, en points.
 pub(crate) const ROW_HEIGHT: f32 = 24.0;
@@ -422,7 +422,7 @@ impl TreeView {
         } else if node.is_dir() {
             "📁"
         } else {
-            style::category_icon(Category::of_extension(extension_of(node.name()).as_deref()))
+            style::category_icon(category_of(tree, row.id))
         };
         let mut name = if row.id == NodeId::ROOT {
             tree.root_path().to_string_lossy().into_owned()

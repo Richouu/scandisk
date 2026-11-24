@@ -1,15 +1,15 @@
 ScanDisk — analyse de l'occupation disque
 =========================================
 
-Version portable : aucune installation nécessaire. Copiez le dossier sur une clé USB
-et lancez scandisk.exe. Grâce au fichier portable.txt, les préférences restent dans ce
-dossier : rien n'est écrit sur l'ordinateur du client.
+Version portable : aucune installation nécessaire. scandisk.exe fonctionne seul :
+copiez-le sur une clé USB (avec scandisk-cli.exe si besoin) et lancez-le. Ses
+préférences restent à côté de lui (scandisk-preferences.json) : rien n'est écrit sur
+l'ordinateur du client.
 
 Contenu
 -------
   scandisk.exe       l'application (interface graphique)
   scandisk-cli.exe   la version en ligne de commande (scripts, accès à distance)
-  portable.txt       active le mode portable (préférences gardées dans ce dossier)
   LICENSE.txt        licence de ScanDisk (GPL version 3 ou ultérieure)
   LICENSE.dependencies.txt   licences des composants intégrés
 
@@ -39,5 +39,6 @@ Ligne de commande (exemples)
   scandisk-cli C:\ --compare avant.scandisk
   scandisk-cli --help
 
-Préférences : à côté de scandisk.exe en version portable (portable.txt présent),
-sinon %APPDATA%\ScanDisk\preferences.json (gardées à la désinstallation).
+Préférences : à côté de scandisk.exe en version portable (scandisk-preferences.json),
+%APPDATA%\ScanDisk\preferences.json pour la version installée (gardées à la
+désinstallation).

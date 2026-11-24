@@ -25,6 +25,12 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-11-16">
+      <description>
+        <p>Bandeau à onglets, diagramme circulaire par dossier ou par type de fichier,
+          rapport PDF et export d'une seule arborescence, version portable.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-11-11"/>
   </releases>
 </component>
