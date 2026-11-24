@@ -85,6 +85,7 @@ impl Default for Prefs {
 pub const INSTALLED_MARKER: &str = "scandisk-installe.txt";
 /// Fichier de préférences en mode portable, à côté de l'exécutable.
 const PORTABLE_FILE_NAME: &str = "scandisk-preferences.json";
+const LEGACY_PORTABLE_MARKER: &str = "portable.txt";
 
 /// Copie installée (installateur Windows ou paquet Linux) plutôt que portable.
 fn is_installed(exe: &Path) -> bool {
@@ -166,7 +167,19 @@ impl Prefs {
     }
 
     pub fn load_from(path: &Path) -> Prefs {
-        std::fs::read(path)
+        let bytes = std::fs::read(path).or_else(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound
+                && path
+                    .file_name()
+                    .is_some_and(|name| name == PORTABLE_FILE_NAME)
+                && path.with_file_name(LEGACY_PORTABLE_MARKER).is_file()
+            {
+                std::fs::read(path.with_file_name(FILE_NAME))
+            } else {
+                Err(error)
+            }
+        });
+        bytes
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Prefs>(&bytes).ok())
             .map(Prefs::sanitized)
@@ -253,6 +266,36 @@ mod tests {
         assert!(can_write);
         assert_eq!(contents.expect("fichier conservé"), b"ne pas effacer");
         assert_eq!(remaining, 1);
+    }
+
+    #[test]
+    fn portable_update_reads_old_preferences_without_removing_them() {
+        let legacy = temp_file("migration");
+        let dir = legacy.parent().expect("dossier");
+        let portable = dir.join(PORTABLE_FILE_NAME);
+        let legacy_prefs = Prefs {
+            theme: ThemeChoice::Dark,
+            ..Prefs::default()
+        };
+        legacy_prefs
+            .save_to(&legacy)
+            .expect("anciennes préférences");
+        assert_eq!(Prefs::load_from(&portable), Prefs::default());
+        std::fs::write(dir.join(LEGACY_PORTABLE_MARKER), b"ancien marqueur").expect("marqueur");
+        let migrated = Prefs::load_from(&portable);
+        let current_prefs = Prefs {
+            theme: ThemeChoice::Light,
+            ..Prefs::default()
+        };
+        current_prefs
+            .save_to(&portable)
+            .expect("nouvelles préférences");
+        let preferred = Prefs::load_from(&portable);
+        let original = Prefs::load_from(&legacy);
+        std::fs::remove_dir_all(dir).expect("nettoyage");
+        assert_eq!(migrated, legacy_prefs);
+        assert_eq!(preferred, current_prefs);
+        assert_eq!(original, legacy_prefs);
     }
 
     #[test]
