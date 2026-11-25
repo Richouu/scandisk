@@ -50,7 +50,7 @@ sh packaging/linux/install-user.sh
 
 Le script pose le binaire dans `~/.local/bin/scandisk`, le lanceur, l'icône et le type de fichier `.scandisk` dans le profil de l'utilisateur, puis met à jour les bases du bureau. `packaging/linux/check-install.sh` ne sert pas ici : il vérifie une installation système (chemins `/usr`), depuis le conteneur de paquet.
 
-Comme `~/.local/bin` est inscriptible et ne porte pas le marqueur d'installation, une copie lancée depuis là est traitée comme portable : ses préférences vont dans `~/.local/bin/scandisk-preferences.json`, pas dans `~/.config/scandisk`.
+Le script dépose le marqueur `scandisk-installe.txt` à côté du binaire. Cette copie utilise `$XDG_CONFIG_HOME/scandisk/preferences.json`, ou `~/.config/scandisk/preferences.json` par défaut. À la mise à jour d'une ancienne installation sans marqueur, le script copie les préférences de `~/.local/bin/scandisk-preferences.json` si la destination n'existe pas, sans supprimer l'original ni écraser les réglages existants. Une copie portable, sans marqueur et dans un dossier inscriptible, garde ses préférences à côté du binaire.
 
 ## Configuration
 
