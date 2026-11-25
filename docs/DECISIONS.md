@@ -68,7 +68,7 @@ Format : date — décision — raison — alternatives écartées.
 
 ### Dépendances
 - Toutes les dépendances viennent de la liste autorisée : `rayon`, `crossbeam-channel`, `thiserror`, `anyhow`, `serde`, `serde_json`, `csv`, `chrono` (dates de l'export CSV), `clap` et `windows-sys`.
-- **Pas de `tempfile`** : les tests utilisent un petit `TempDir` maison (environ 20 lignes) pour ne pas ajouter de dépendance non validée.
+- **Pas de `tempfile` pour les tests de la phase 1** : ils utilisent un petit `TempDir` maison. Pour les sauvegardes atomiques, voir la décision du 25 novembre 2026.
 - **Pas de `humansize`** : il ne sait pas produire les unités françaises (« Kio », virgule décimale). Un formateur maison d'environ 30 lignes est testé dans `units.rs`.
 - **Pas de `nix` ni de `rustix`** : `std::os::unix::fs::MetadataExt` suffit (`blocks`, `dev`, `ino`, `nlink`).
 
@@ -443,6 +443,10 @@ Ce qui reste dans « Autres » : surtout des fichiers sans extension hors des do
   - Le diagramme par types n'est plus recalculé pendant un scan : ce calcul parcourt tout le dossier en tenant l'arbre verrouillé.
 - **Droits administrateur demandés au lancement** : le manifeste de `scandisk.exe` passe de `asInvoker` à `highestAvailable`. Un administrateur reçoit l'invite du contrôle de compte et ScanDisk lit directement la MFT. Un compte standard lance toujours ScanDisk, sans droits : rien n'est exigé, comme le veut le cahier des charges. Limite : si un administrateur refuse l'invite, Windows ne lance pas le programme. Le bouton « Mode rapide (admin) » reste pour un compte standard. L'installateur lance ScanDisk avec `shellexec`, car `CreateProcess` refuse un exécutable qui demande l'élévation.
 - Reporté à une prochaine version (voir « Pistes pour une prochaine version » plus bas) : accélérer le parcours sans droits administrateur.
+
+## 2026-11-25 — `tempfile` approuvé pour les sauvegardes atomiques
+
+L'auteur a approuvé la dépendance `tempfile` pour ScanDisk et NetScout. Le fichier temporaire est créé de façon exclusive dans le dossier de destination, puis renommé atomiquement. Les permissions Unix `0600` des fichiers ainsi écrits (lecture et écriture réservées au propriétaire) sont acceptées. Cette approbation couvre la sauvegarde des préférences de ScanDisk (`32aee09`) et les écritures atomiques de NetScout (`0e0040e`).
 
 ## Pistes pour une prochaine version
 
