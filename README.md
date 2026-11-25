@@ -60,7 +60,7 @@ Le script dépose le marqueur `scandisk-installe.txt` à côté du binaire. Cett
 | Windows, copie installée | `%APPDATA%\ScanDisk\preferences.json` |
 | Version portable (aucun marqueur d'installation, dossier inscriptible) | `scandisk-preferences.json` à côté de l'exécutable |
 
-Avant 0.2.0, le mode portable se signalait par un `portable.txt` et des préférences nommées `preferences.json` ; ce fichier est encore relu s'il est présent, sans être supprimé.
+Les versions précédentes signalaient le mode portable par un `portable.txt` et des préférences nommées `preferences.json` ; ces fichiers sont encore relus s'ils sont là, sans être supprimés. `sh scripts/test-install-user.sh` vérifie tout cela dans un dossier jetable : marqueur déposé, anciennes préférences copiées, réglages existants jamais écrasés.
 
 Sous Windows, une copie lancée « en tant qu'administrateur » lit directement la MFT NTFS : un disque entier se scanne en quelques secondes et les dossiers protégés sont comptés. Sans élévation, le parcours est classique et les dossiers inaccessibles sont signalés. `--no-mft` force le parcours classique.
 
