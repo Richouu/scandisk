@@ -17,7 +17,7 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::icons::{self, Icon};
 use crate::style;
-use crate::view::{DisplayOptions, MenuState, ViewAction, context_menu};
+use crate::view::{DisplayOptions, MenuState, ViewAction, context_menu, paint_empty};
 
 /// Côté minimal d'un rectangle dessiné, en points.
 const MIN_TILE: f32 = 2.0;
@@ -147,12 +147,13 @@ impl TreemapView {
             // le scan (mesuré dans la VM Windows). Elle apparaît à la fin de l'analyse.
             let painter = ui.painter_at(area);
             painter.rect_filled(area, 4.0, ui.visuals().extreme_bg_color);
-            painter.text(
-                area.center(),
-                Align2::CENTER_CENTER,
-                text::GUI_TREEMAP_WAIT,
-                FontId::proportional(14.0),
-                ui.visuals().weak_text_color(),
+            paint_empty(
+                &painter,
+                area,
+                ui.visuals(),
+                Icon::Clock,
+                text::GUI_EMPTY_SCANNING,
+                Some(text::GUI_TREEMAP_WAIT),
             );
             self.invalidate();
             return;
@@ -176,12 +177,13 @@ impl TreemapView {
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 4.0, visuals.extreme_bg_color);
         if self.tiles.is_empty() {
-            painter.text(
-                area.center(),
-                Align2::CENTER_CENTER,
-                text::GUI_TREEMAP_EMPTY,
-                FontId::proportional(14.0),
-                visuals.weak_text_color(),
+            paint_empty(
+                &painter,
+                area,
+                &visuals,
+                Icon::FolderOpen,
+                text::GUI_EMPTY_NOTHING,
+                Some(text::GUI_EMPTY_NOTHING_DETAIL),
             );
             return;
         }

@@ -175,7 +175,7 @@ impl ChangesView {
         ui.label(egui::RichText::new(text::GUI_CHANGES_HINT).small().weak());
         ui.add_space(4.0);
         if diff.children.is_empty() {
-            ui.label(text::GUI_CHANGES_NONE);
+            crate::view::empty_state(ui, Icon::Compare, text::GUI_CHANGES_NONE, None);
             return true;
         }
         let name_width = (ui.available_width() - COLUMNS.iter().sum::<f32>()).max(200.0);

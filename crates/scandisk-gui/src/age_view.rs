@@ -10,8 +10,9 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::file_list::{FileList, header, row_background};
 use crate::format;
+use crate::icons::Icon;
 use crate::style;
-use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, percent_bar};
+use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, empty_state, percent_bar};
 
 /// Nombre de fichiers listés pour la tranche sélectionnée.
 const FILES_SHOWN: usize = 200;
@@ -48,8 +49,12 @@ impl AgeView {
     ) {
         self.bucket_rects.clear();
         if menu.busy() {
-            ui.add_space(12.0);
-            ui.label(text::GUI_AGES_WAIT);
+            empty_state(
+                ui,
+                Icon::Clock,
+                text::GUI_EMPTY_SCANNING,
+                Some(text::GUI_AGES_WAIT),
+            );
             return;
         }
         let now = now_secs();
@@ -57,6 +62,10 @@ impl AgeView {
             .stats
             .get_or_insert_with(|| age_stats(tree, NodeId::ROOT, now))
             .clone();
+        if stats.iter().all(|(_, total)| total.files == 0) {
+            empty_state(ui, Icon::Clock, text::GUI_AGES_NONE, None);
+            return;
+        }
         if self.files.is_none() {
             self.files = self.selected.map(|bucket| {
                 largest_files_where(tree, NodeId::ROOT, FILES_SHOWN, opts.basis, |_, node| {
@@ -97,7 +106,7 @@ impl AgeView {
                         .strong(),
                     );
                     if files.is_empty() {
-                        ui.label(text::GUI_TYPES_EMPTY);
+                        empty_state(ui, Icon::File, text::GUI_TYPES_EMPTY, None);
                     } else {
                         self.list
                             .show(ui, "ages-files", tree, &files, opts, menu, actions);

@@ -22,7 +22,7 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
-use crate::view::{DisplayOptions, MenuState, ViewAction, context_menu};
+use crate::view::{DisplayOptions, MenuState, ViewAction, context_menu, paint_empty};
 
 /// Pendant un scan, délai minimal entre deux calculs de la répartition par type (elle
 /// parcourt tout le dossier).
@@ -206,12 +206,13 @@ impl ChartView {
         if self.mode == ChartMode::Types && menu.busy() {
             self.placed.clear();
             let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-            ui.painter().text(
-                area.center(),
-                Align2::CENTER_CENTER,
-                text::GUI_CHART_TYPES_WAIT,
-                FontId::proportional(14.0),
-                ui.visuals().weak_text_color(),
+            paint_empty(
+                ui.painter(),
+                area,
+                ui.visuals(),
+                Icon::Clock,
+                text::GUI_EMPTY_SCANNING,
+                Some(text::GUI_CHART_TYPES_WAIT),
             );
             return;
         }
@@ -226,12 +227,13 @@ impl ChartView {
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         self.placed.clear();
         if total == 0 {
-            ui.painter().text(
-                area.center(),
-                Align2::CENTER_CENTER,
-                text::GUI_CHART_EMPTY,
-                FontId::proportional(14.0),
-                ui.visuals().weak_text_color(),
+            paint_empty(
+                ui.painter(),
+                area,
+                ui.visuals(),
+                Icon::FolderOpen,
+                text::GUI_EMPTY_NOTHING,
+                Some(text::GUI_EMPTY_NOTHING_DETAIL),
             );
             return;
         }

@@ -13,7 +13,7 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 use crate::file_list::FileList;
 use crate::format;
 use crate::icons::{self, Icon};
-use crate::view::{DisplayOptions, MenuState, ViewAction};
+use crate::view::{DisplayOptions, MenuState, ViewAction, empty_state};
 
 /// Nombre de fichiers listés.
 const FILES_SHOWN: usize = 500;
@@ -108,7 +108,12 @@ impl SearchView {
         let filter = self.filter_bar(ui);
         ui.add_space(6.0);
         if menu.busy() {
-            ui.label(text::GUI_SEARCH_WAIT);
+            empty_state(
+                ui,
+                Icon::Clock,
+                text::GUI_EMPTY_SCANNING,
+                Some(text::GUI_SEARCH_WAIT),
+            );
             return;
         }
         // Relance la recherche seulement si un critère a changé.
@@ -124,6 +129,15 @@ impl SearchView {
                 );
                 self.applied = Some((filter, opts.basis));
             }
+        }
+        if self.result.total.files == 0 {
+            empty_state(
+                ui,
+                Icon::Search,
+                text::GUI_SEARCH_NONE,
+                Some(text::GUI_SEARCH_NONE_DETAIL),
+            );
+            return;
         }
         let whole = opts.basis.of(tree.root());
         let found = self.result.total.size(opts.basis);

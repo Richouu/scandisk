@@ -154,18 +154,23 @@ impl DuplicatesView {
         self.row_rects.clear();
         self.poll();
         if menu.busy() {
-            ui.label(text::GUI_DUP_WAIT);
+            crate::view::empty_state(
+                ui,
+                Icon::Clock,
+                text::GUI_EMPTY_SCANNING,
+                Some(text::GUI_DUP_WAIT),
+            );
             return;
-        }
-        // Avant la première recherche : ce qu'elle fait. Ensuite, ces explications et
-        // le détail des lectures passent dans l'infobulle du résumé.
-        if self.report.is_none() && self.job.is_none() {
-            ui.label(egui::RichText::new(text::GUI_DUP_INTRO).weak());
-            ui.label(egui::RichText::new(text::GUI_DUP_NOTE).weak().small());
-            ui.add_space(6.0);
         }
         self.controls(ui, tree, opts);
         ui.add_space(8.0);
+        // Avant la première recherche : ce qu'elle fait. Ensuite, ces explications et
+        // le détail des lectures passent dans l'infobulle du résumé.
+        if self.report.is_none() && self.job.is_none() {
+            let detail = format!("{}\n\n{}", text::GUI_DUP_INTRO, text::GUI_DUP_NOTE);
+            crate::view::empty_state(ui, Icon::Duplicates, text::GUI_DUP_READY, Some(&detail));
+            return;
+        }
         if let Some(job) = &self.job {
             let p = job.progress.snapshot();
             let fraction = if p.total == 0 {
@@ -317,7 +322,12 @@ impl DuplicatesView {
             ui.colored_label(ui.visuals().warn_fg_color, text::GUI_DUP_CANCELLED);
         }
         if groups == 0 {
-            ui.label(text::GUI_DUP_NONE);
+            crate::view::empty_state(
+                ui,
+                Icon::Check,
+                text::GUI_DUP_NONE,
+                Some(text::GUI_DUP_NONE_DETAIL),
+            );
             return;
         }
         ui.spacing_mut().item_spacing.y = 0.0;

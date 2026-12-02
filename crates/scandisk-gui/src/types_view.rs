@@ -12,10 +12,10 @@ use scandisk_core::{NodeId, SizeKind, Tree, format_size, text};
 
 use crate::file_list::{FileList, header, row_background};
 use crate::format;
-use crate::icons;
+use crate::icons::{self, Icon};
 use crate::style;
 use crate::view::{
-    DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, percent_bar, triangle,
+    DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, empty_state, percent_bar, triangle,
 };
 
 /// Nombre de fichiers listés pour le type sélectionné.
@@ -203,8 +203,12 @@ impl TypesView {
     ) {
         self.type_rects.clear();
         if menu.busy() {
-            ui.add_space(12.0);
-            ui.label(text::GUI_TYPES_WAIT);
+            empty_state(
+                ui,
+                Icon::Clock,
+                text::GUI_EMPTY_SCANNING,
+                Some(text::GUI_TYPES_WAIT),
+            );
             return;
         }
         self.check_scope(tree);
@@ -259,6 +263,10 @@ impl TypesView {
                 }
             }
         });
+        if self.stats.as_ref().is_some_and(|s| s.categories.is_empty()) {
+            empty_state(ui, Icon::Grid, text::GUI_TYPES_NONE, None);
+            return;
+        }
         ui.add_space(8.0);
         self.distribution_bar(ui, opts);
         ui.add_space(8.0);
@@ -503,7 +511,7 @@ impl TypesView {
             .weak(),
         );
         if files.is_empty() {
-            ui.label(text::GUI_TYPES_EMPTY);
+            empty_state(ui, Icon::File, text::GUI_TYPES_EMPTY, None);
             return;
         }
         self.list

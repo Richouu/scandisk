@@ -865,6 +865,69 @@ pub(crate) fn badge_width(painter: &egui::Painter, label: &str) -> f32 {
 /// Place réservée au texte du pourcentage, à droite de sa barre.
 pub(crate) const PERCENT_TEXT_WIDTH: f32 = 62.0;
 
+/// États vides : taille de l'icône, largeur maximale du texte, hauteur minimale et
+/// maximale de la zone.
+const EMPTY_ICON: f32 = 32.0;
+const EMPTY_TEXT_WIDTH: f32 = 420.0;
+const EMPTY_MIN_HEIGHT: f32 = 120.0;
+const EMPTY_MAX_HEIGHT: f32 = 480.0;
+
+/// État vide d'un écran ou d'un panneau : icône, phrase principale et détail facultatif,
+/// centrés dans la place restante. Renvoie la zone occupée.
+pub(crate) fn empty_state(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    title: &str,
+    detail: Option<&str>,
+) -> Rect {
+    let size = Vec2::new(
+        ui.available_width(),
+        ui.available_height()
+            .clamp(EMPTY_MIN_HEIGHT, EMPTY_MAX_HEIGHT),
+    );
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    paint_empty(ui.painter(), rect, ui.visuals(), icon, title, detail);
+    rect
+}
+
+/// Dessine un état vide centré dans `rect` (aussi pour les diagrammes, dessinés au pinceau).
+pub(crate) fn paint_empty(
+    painter: &egui::Painter,
+    rect: Rect,
+    visuals: &egui::Visuals,
+    icon: Icon,
+    title: &str,
+    detail: Option<&str>,
+) {
+    let width = (rect.width() - 16.0).clamp(0.0, EMPTY_TEXT_WIDTH);
+    let centered = |text: &str, size: f32, color: Color32| {
+        let mut job = egui::text::LayoutJob::simple(
+            text.to_owned(),
+            FontId::proportional(size),
+            color,
+            width,
+        );
+        job.halign = egui::Align::Center;
+        painter.layout_job(job)
+    };
+    let title = centered(title, style::BODY_SIZE + 1.0, visuals.text_color());
+    let detail = detail.map(|d| centered(d, style::SMALL_SIZE, visuals.weak_text_color()));
+    let height =
+        EMPTY_ICON + 12.0 + title.size().y + detail.as_ref().map_or(0.0, |d| 6.0 + d.size().y);
+    let mut y = (rect.center().y - height / 2.0).max(rect.top() + 8.0);
+    let x = rect.center().x;
+    let icon_rect =
+        Rect::from_min_size(Pos2::new(x - EMPTY_ICON / 2.0, y), Vec2::splat(EMPTY_ICON));
+    icons::paint(painter, icon_rect, icon, visuals.weak_text_color());
+    y += EMPTY_ICON + 12.0;
+    let title_height = title.size().y;
+    painter.galley(Pos2::new(x, y), title, visuals.text_color());
+    y += title_height + 6.0;
+    if let Some(detail) = detail {
+        painter.galley(Pos2::new(x, y), detail, visuals.weak_text_color());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1003,5 +1066,51 @@ mod tests {
         view.build(&tree, SizeKind::Logical);
         assert_eq!(view.rows().len(), 1, "racine repliée");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn empty_states_are_centred_and_wrap_inside_narrow_panels() {
+        let ctx = egui::Context::default();
+        let detail = "Les fichiers de même taille sont comparés sur leurs 64 premiers Kio, \
+                      puis en entier s'ils coïncident encore.";
+        for size in [Vec2::new(900.0, 600.0), Vec2::new(260.0, 90.0)] {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut area = Rect::NOTHING;
+            let mut output = ctx.run_ui(raw, |ui| {
+                area = empty_state(
+                    ui,
+                    Icon::Duplicates,
+                    "Aucune recherche lancée",
+                    Some(detail),
+                );
+            });
+            // Pas de moteur de rendu : les textures produites sont jetées volontairement.
+            output.textures_delta.clear();
+            assert!(area.width() > size.x - 40.0, "toute la largeur : {area:?}");
+            assert!(area.height() >= EMPTY_MIN_HEIGHT && area.height() <= EMPTY_MAX_HEIGHT);
+            let texts: Vec<Rect> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    Shape::Text(text) => Some(text.galley.rect.translate(text.pos.to_vec2())),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(texts.len(), 2, "titre et détail");
+            for text in texts {
+                assert!(
+                    (text.center().x - area.center().x).abs() < 1.0,
+                    "centré : {text:?}"
+                );
+                assert!(text.width() <= EMPTY_TEXT_WIDTH, "texte limité : {text:?}");
+                assert!(
+                    text.left() >= area.left() && text.right() <= area.right(),
+                    "dans la zone : {text:?} {area:?}"
+                );
+            }
+        }
     }
 }

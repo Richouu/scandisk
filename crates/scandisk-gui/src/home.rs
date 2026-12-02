@@ -87,7 +87,7 @@ pub fn show(
         return action;
     };
     if volumes.is_empty() {
-        ui.label(text::GUI_HOME_NONE);
+        crate::view::empty_state(ui, Icon::Drive, text::GUI_HOME_NONE, None);
         return action;
     }
     egui::ScrollArea::vertical()

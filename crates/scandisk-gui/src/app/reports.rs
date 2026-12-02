@@ -130,13 +130,7 @@ impl ReportPreview {
             .categories
             .into_iter()
             .take(PREVIEW_TYPES)
-            .map(|c| {
-                let size = match kind {
-                    SizeKind::Logical => c.total.logical,
-                    SizeKind::Allocated => c.total.allocated,
-                };
-                (c.category, size)
-            })
+            .map(|c| (c.category, c.total.size(kind)))
             .collect();
         ReportPreview {
             scope,

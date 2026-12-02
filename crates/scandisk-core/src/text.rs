@@ -202,7 +202,8 @@ pub const GUI_TYPES_FILES_TITLE: &str = "Plus gros fichiers";
 pub const GUI_TYPES_SEARCH: &str = "Rechercher un type ou une extension";
 pub const GUI_TYPES_SPREAD: &str = "répartis en";
 pub const GUI_TYPES_COUNT: &str = "types";
-pub const GUI_TYPES_EMPTY: &str = "Aucun fichier.";
+pub const GUI_TYPES_EMPTY: &str = "Aucun fichier";
+pub const GUI_TYPES_NONE: &str = "Aucun fichier à classer par type";
 pub const GUI_COL_TYPE: &str = "Type";
 pub const GUI_COL_PATH: &str = "Emplacement";
 pub const GUI_MENU_SHOW_IN_TREE: &str = "Afficher dans l'arborescence";
@@ -246,7 +247,6 @@ pub const GUI_MONTHS_SHORT: [&str; 12] = [
     "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
     "déc.",
 ];
-pub const GUI_TREEMAP_EMPTY: &str = "Rien à afficher : dossier vide.";
 pub const GUI_TREEMAP_OF_VIEW: &str = "de la vue";
 pub const GUI_TREEMAP_WAIT: &str = "La carte s'affichera à la fin de l'analyse.";
 
@@ -265,7 +265,11 @@ pub const GUI_CHART_FILES: &str = "fichiers";
 pub const GUI_CHART_PARENT: &str = "Dossier parent";
 pub const GUI_CHART_PARENT_HINT: &str = "Remonter au dossier parent";
 pub const GUI_CHART_HINT: &str = "Clic : détailler ce dossier · Clic droit : actions";
-pub const GUI_CHART_EMPTY: &str = "Rien à afficher : dossier vide.";
+/// États vides communs à plusieurs écrans.
+pub const GUI_EMPTY_NOTHING: &str = "Rien à afficher";
+pub const GUI_EMPTY_NOTHING_DETAIL: &str =
+    "Ce dossier ne contient aucun fichier de taille non nulle.";
+pub const GUI_EMPTY_SCANNING: &str = "Analyse en cours";
 pub const GUI_CHART_MODE_FOLDERS: &str = "Dossiers";
 pub const GUI_CHART_MODE_TYPES: &str = "Types";
 pub const GUI_CHART_OTHER_TYPES: &str = "Autres types";
@@ -301,6 +305,9 @@ pub const GUI_COL_AGE: &str = "Dernière modification";
 pub const GUI_AGES_WAIT: &str = "La répartition par âge sera calculée à la fin de l'analyse.";
 pub const GUI_AGES_PICK: &str = "Sélectionnez une tranche d'âge pour voir ses plus gros fichiers.";
 pub const GUI_SEARCH_WAIT: &str = "La recherche sera disponible à la fin de l'analyse.";
+pub const GUI_SEARCH_NONE: &str = "Aucun fichier ne correspond";
+pub const GUI_SEARCH_NONE_DETAIL: &str = "Élargissez les critères, ou effacez les filtres.";
+pub const GUI_AGES_NONE: &str = "Aucun fichier à dater";
 pub const GUI_SEARCH_NAME: &str = "Nom :";
 pub const GUI_SEARCH_NAME_HINT: &str = "*.log ; *.pst ; rapport…";
 pub const GUI_SEARCH_NAME_TIP: &str = "* = n'importe quelle suite, ? = un caractère, plusieurs motifs séparés par ; — sans joker, le texte est cherché n'importe où dans le nom. Majuscules ignorées.";
@@ -345,7 +352,10 @@ pub const GUI_DUP_STOP: &str = "Arrêter";
 pub const GUI_DUP_WAIT: &str = "La recherche de doublons sera disponible à la fin de l'analyse.";
 pub const GUI_DUP_GROUPS: &str = "groupes de doublons";
 pub const GUI_DUP_RECOVERABLE: &str = "récupérables";
-pub const GUI_DUP_NONE: &str = "Aucun doublon trouvé.";
+pub const GUI_DUP_NONE: &str = "Aucun doublon trouvé";
+pub const GUI_DUP_NONE_DETAIL: &str =
+    "Aucun fichier d'au moins la taille minimale n'existe en plusieurs exemplaires.";
+pub const GUI_DUP_READY: &str = "Aucune recherche lancée";
 pub const GUI_DUP_CANCELLED: &str = "Recherche interrompue : résultats incomplets.";
 pub const GUI_DUP_COPIES: &str = "exemplaires de";
 pub const GUI_DUP_READ: &str = "fichiers lus au début";
@@ -443,7 +453,7 @@ pub const GUI_FILTER_SCAN: &str = "Analyse ScanDisk";
 pub const GUI_CHANGES_TITLE: &str = "Comparé à l'analyse du";
 pub const GUI_CHANGES_OTHER_ROOT: &str =
     "Attention : l'analyse enregistrée portait sur un autre dossier";
-pub const GUI_CHANGES_NONE: &str = "Aucun changement d'au moins 1 Mio.";
+pub const GUI_CHANGES_NONE: &str = "Aucun changement d'au moins 1 Mio";
 pub const GUI_CHANGES_HINT: &str =
     "Seuls les écarts d'au moins 1 Mio sont listés · Double-clic : afficher dans l'arborescence";
 pub const GUI_COL_BEFORE: &str = "Avant";
