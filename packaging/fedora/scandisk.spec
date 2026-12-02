@@ -39,6 +39,8 @@ Requires:       libEGL.so.1()(64bit)
 Requires:       libvulkan.so.1()(64bit)
 Requires:       hicolor-icon-theme
 Requires:       shared-mime-info
+# Icônes de l'interface (emoji) : sans cette police, chacune devient un carré vide.
+Requires:       google-noto-emoji-fonts
 
 Recommends:     xdg-desktop-portal
 Recommends:     glib2

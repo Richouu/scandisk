@@ -17,6 +17,9 @@ Prérequis
 glibc 2.35 ou plus récente : Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à
 jour, ou plus récent. L'interface utilise les bibliothèques graphiques déjà présentes sur un
 bureau : Wayland ou X11, libxkbcommon, et Vulkan ou OpenGL.
+Les icônes de l'interface viennent d'une police emoji : si elles s'affichent en carrés
+vides, installez-la (noto-fonts-emoji sous Arch et CachyOS, fonts-noto-color-emoji sous
+Debian et Ubuntu, google-noto-emoji-fonts sous Fedora).
 
 Exemples en ligne de commande
 -----------------------------
