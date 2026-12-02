@@ -197,6 +197,9 @@ pub const GUI_TYPES_WAIT: &str = "La répartition par type sera calculée à la 
 pub const GUI_TYPES_PICK: &str =
     "Sélectionnez une catégorie ou une extension pour voir ses plus gros fichiers.";
 pub const GUI_TYPES_FILES_TITLE: &str = "Plus gros fichiers";
+pub const GUI_TYPES_SEARCH: &str = "Rechercher un type ou une extension";
+pub const GUI_TYPES_SPREAD: &str = "répartis en";
+pub const GUI_TYPES_COUNT: &str = "types";
 pub const GUI_TYPES_EMPTY: &str = "Aucun fichier.";
 pub const GUI_COL_TYPE: &str = "Type";
 pub const GUI_COL_PATH: &str = "Emplacement";

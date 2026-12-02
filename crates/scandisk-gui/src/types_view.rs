@@ -8,7 +8,7 @@ use scandisk_core::categories::{
     Category, TypeFilter, TypeStats, TypeTotal, largest_files_of_type, type_stats,
 };
 use scandisk_core::units::format_percent;
-use scandisk_core::{NodeId, Tree, format_size, text};
+use scandisk_core::{NodeId, SizeKind, Tree, format_size, text};
 
 use crate::file_list::{FileList, header, row_background};
 use crate::format;
@@ -20,8 +20,13 @@ use crate::view::{
 
 /// Nombre de fichiers listés pour le type sélectionné.
 const FILES_SHOWN: usize = 200;
-/// Largeurs des colonnes numériques du tableau des types : taille, allouée, %, fichiers.
-const TYPE_COLUMNS: [f32; 4] = [86.0, 86.0, 130.0, 84.0];
+/// Largeurs des colonnes numériques du tableau des types : taille (ou taille allouée,
+/// selon le réglage), part, fichiers.
+const TYPE_COLUMNS: [f32; 3] = [86.0, 130.0, 84.0];
+/// Côté de la pastille de couleur qui porte l'icône d'une catégorie.
+const CHIP: f32 = 20.0;
+/// Largeur du champ de recherche d'un type.
+const SEARCH_WIDTH: f32 = 260.0;
 /// Largeur de la colonne « Type » qui montre les libellés de catégorie complets, et
 /// largeur en dessous de laquelle elle ne descend pas (libellés coupés) quand la liste des
 /// fichiers manque de place (petit écran, à côté de la barre latérale).
@@ -29,6 +34,14 @@ const TYPE_NAME_MIN: f32 = 300.0;
 const TYPE_NAME_SHORT: f32 = 180.0;
 /// Largeur minimale laissée à la liste des fichiers.
 const FILES_MIN_WIDTH: f32 = 360.0;
+
+/// Pastille arrondie, teintée de la couleur de la catégorie, avec son icône dessus.
+fn category_chip(painter: &egui::Painter, center: Pos2, category: Category) {
+    let color = style::category_color(category);
+    let rect = Rect::from_center_size(center, Vec2::splat(CHIP));
+    painter.rect_filled(rect, 5.0, style::translucent(color, 48));
+    icons::paint(painter, rect.shrink(3.0), icons::category(category), color);
+}
 
 /// Une ligne du tableau des types.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +67,8 @@ pub struct TypesView {
     pub list: FileList,
     /// Rectangles du dernier affichage (tests) : lignes de types, lignes de fichiers.
     pub(crate) type_rects: Vec<(TypeFilter, Rect)>,
+    /// Texte cherché dans les catégories et les extensions.
+    pub search: String,
 }
 
 impl Default for TypesView {
@@ -66,6 +81,7 @@ impl Default for TypesView {
             files: None,
             list: FileList::default(),
             type_rects: Vec::new(),
+            search: String::new(),
         }
     }
 }
@@ -97,35 +113,80 @@ impl TypesView {
         }
     }
 
+    /// Ligne du type choisi, même si la recherche ou une catégorie repliée la cache.
+    fn selected_row(&self) -> Option<TypeRow> {
+        let selected = self.selected.as_ref()?;
+        let stats = self.stats.as_ref()?;
+        stats.categories.iter().find_map(|cat| {
+            if *selected == TypeFilter::Category(cat.category) {
+                return Some(TypeRow {
+                    filter: selected.clone(),
+                    category: cat.category,
+                    label: cat.category.label().to_string(),
+                    total: cat.total,
+                    category_row: true,
+                    expanded: false,
+                });
+            }
+            cat.extensions
+                .iter()
+                .find(|ext| *selected == TypeFilter::Extension(ext.extension.clone()))
+                .map(|ext| TypeRow {
+                    filter: selected.clone(),
+                    category: cat.category,
+                    label: ext
+                        .extension
+                        .as_deref()
+                        .map_or_else(|| text::NO_EXTENSION.to_string(), |e| format!(".{e}")),
+                    total: ext.total,
+                    category_row: false,
+                    expanded: false,
+                })
+        })
+    }
+
+    /// Lignes affichées. Avec une recherche : les catégories dont le nom correspond (avec
+    /// leurs extensions si elles sont dépliées), et les extensions qui correspondent, sous
+    /// leur catégorie dépliée d'office.
     fn rows(&self) -> Vec<TypeRow> {
         let Some(stats) = &self.stats else {
             return Vec::new();
         };
+        let query = self.search.trim().to_lowercase();
         let mut rows = Vec::new();
         for cat in &stats.categories {
-            let expanded = self.expanded.contains(&cat.category);
+            let label = cat.category.label();
+            let category_match = query.is_empty() || label.to_lowercase().contains(&query);
+            let extensions: Vec<TypeRow> = cat
+                .extensions
+                .iter()
+                .map(|ext| TypeRow {
+                    filter: TypeFilter::Extension(ext.extension.clone()),
+                    category: cat.category,
+                    label: ext
+                        .extension
+                        .as_deref()
+                        .map_or_else(|| text::NO_EXTENSION.to_string(), |e| format!(".{e}")),
+                    total: ext.total,
+                    category_row: false,
+                    expanded: false,
+                })
+                .filter(|row| category_match || row.label.to_lowercase().contains(&query))
+                .collect();
+            if extensions.is_empty() && !category_match {
+                continue;
+            }
+            let expanded = self.expanded.contains(&cat.category) || !category_match;
             rows.push(TypeRow {
                 filter: TypeFilter::Category(cat.category),
                 category: cat.category,
-                label: cat.category.label().to_string(),
+                label: label.to_string(),
                 total: cat.total,
                 category_row: true,
                 expanded,
             });
             if expanded {
-                rows.extend(cat.extensions.iter().map(|ext| {
-                    TypeRow {
-                        filter: TypeFilter::Extension(ext.extension.clone()),
-                        category: cat.category,
-                        label: ext
-                            .extension
-                            .as_deref()
-                            .map_or_else(|| text::NO_EXTENSION.to_string(), |e| format!(".{e}")),
-                        total: ext.total,
-                        category_row: false,
-                        expanded: false,
-                    }
-                }));
+                rows.extend(extensions);
             }
         }
         rows
@@ -150,6 +211,15 @@ impl TypesView {
         if self.stats.is_none() {
             self.stats = Some(type_stats(tree, self.scope, opts.basis));
         }
+        // Pas de panneau vide : la plus grosse catégorie est choisie d'office.
+        if self.selected.is_none() {
+            self.selected = self
+                .stats
+                .as_ref()
+                .and_then(|s| s.categories.first())
+                .map(|c| TypeFilter::Category(c.category));
+            self.files = None;
+        }
         if self.files.is_none() {
             self.files = self.selected.as_ref().map(|filter| {
                 largest_files_of_type(tree, self.scope, filter, FILES_SHOWN, opts.basis)
@@ -157,13 +227,39 @@ impl TypesView {
         }
 
         ui.horizontal(|ui| {
-            ui.label(text::GUI_TYPES_SCOPE);
-            ui.label(egui::RichText::new(tree.path(self.scope).to_string_lossy()).strong());
-            if self.scope != NodeId::ROOT && ui.button(text::GUI_TYPES_WHOLE).clicked() {
-                self.set_scope(NodeId::ROOT);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .hint_text(text::GUI_TYPES_SEARCH)
+                    .desired_width(SEARCH_WIDTH),
+            );
+            if let Some(stats) = &self.stats {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {} {} {}",
+                        format_size(stats.total.size(opts.basis), opts.units),
+                        text::GUI_TYPES_SPREAD,
+                        stats.categories.len(),
+                        text::GUI_TYPES_COUNT
+                    ))
+                    .weak(),
+                );
+            }
+            // Le chemin de l'analyse est dans la ligne de résumé : seul un sous-dossier
+            // est rappelé ici.
+            if self.scope != NodeId::ROOT {
+                ui.label(text::GUI_TYPES_SCOPE);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(tree.path(self.scope).to_string_lossy()).strong(),
+                    )
+                    .truncate(),
+                );
+                if ui.button(text::GUI_TYPES_WHOLE).clicked() {
+                    self.set_scope(NodeId::ROOT);
+                }
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(8.0);
         self.distribution_bar(ui, opts);
         ui.add_space(8.0);
 
@@ -195,9 +291,9 @@ impl TypesView {
         let Some(stats) = &self.stats else { return };
         let whole = stats.total.size(opts.basis);
         let (rect, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 10.0), Sense::hover());
         ui.painter()
-            .rect_filled(rect, 5.0, ui.visuals().extreme_bg_color);
+            .rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
         if whole == 0 {
             return;
         }
@@ -216,8 +312,8 @@ impl TypesView {
                 Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(width, rect.height()));
             x += width;
             ui.painter().rect_filled(
-                segment.shrink2(Vec2::new(0.5, 0.0)),
-                3.0,
+                segment.shrink2(Vec2::new(1.0, 0.0)),
+                2.0,
                 style::category_color(category),
             );
             let response = ui.interact(
@@ -245,15 +341,14 @@ impl TypesView {
         let whole = self.stats.as_ref().map_or(0, |s| s.total.size(opts.basis));
         let name_width =
             (ui.available_width() - TYPE_COLUMNS.iter().sum::<f32>()).max(TYPE_NAME_SHORT);
+        let size_label = match opts.basis {
+            SizeKind::Logical => text::GUI_COL_SIZE,
+            SizeKind::Allocated => text::GUI_COL_ALLOCATED,
+        };
         header(
             ui,
             name_width,
-            &[
-                text::GUI_COL_SIZE,
-                text::GUI_COL_ALLOCATED,
-                text::GUI_COL_SHARE,
-                text::GUI_COL_FILES,
-            ],
+            &[size_label, text::GUI_COL_SHARE, text::GUI_COL_FILES],
             &TYPE_COLUMNS,
             text::GUI_COL_TYPE,
         );
@@ -303,20 +398,12 @@ impl TypesView {
         let category_color = style::category_color(row.category);
         let mut text_x = arrow_x + INDENT;
         if row.category_row {
-            // Pastille de couleur et icône de la catégorie.
-            let swatch =
-                Rect::from_center_size(Pos2::new(text_x + 5.0, rect.center().y), Vec2::splat(10.0));
-            name_painter.rect_filled(swatch, 3.0, category_color);
-            icons::paint(
+            category_chip(
                 &name_painter,
-                Rect::from_min_size(
-                    Pos2::new(text_x + 16.0, rect.center().y - icons::SIZE / 2.0),
-                    Vec2::splat(icons::SIZE),
-                ),
-                icons::category(row.category),
-                ui.visuals().weak_text_color(),
+                Pos2::new(text_x + CHIP / 2.0, rect.center().y),
+                row.category,
             );
-            text_x += 40.0;
+            text_x += CHIP + 8.0;
         }
         name_painter.text(
             Pos2::new(text_x, rect.center().y),
@@ -327,8 +414,7 @@ impl TypesView {
         );
         let size = row.total.size(opts.basis);
         let values = [
-            format_size(row.total.logical, opts.units),
-            format_size(row.total.allocated, opts.units),
+            format_size(size, opts.units),
             format_percent(size, whole),
             format::count(row.total.files),
         ];
@@ -339,7 +425,7 @@ impl TypesView {
                 Vec2::new(TYPE_COLUMNS[i], rect.height()),
             );
             x += TYPE_COLUMNS[i];
-            let (pos, align) = if i == 2 {
+            let (pos, align) = if i == 1 {
                 let alpha = if row.category_row { 255 } else { 140 };
                 percent_bar(
                     &painter,
@@ -394,18 +480,27 @@ impl TypesView {
             ui.label(text::GUI_TYPES_PICK);
             return;
         };
-        let title = self
-            .rows()
-            .into_iter()
-            .find(|r| Some(&r.filter) == self.selected.as_ref());
+        // En-tête : pastille, nom et taille du type choisi, puis le titre de la liste.
+        let title = self.selected_row();
+        ui.horizontal(|ui| {
+            ui.set_min_height(28.0);
+            if let Some(row) = &title {
+                let (chip, _) = ui.allocate_exact_size(Vec2::splat(CHIP), Sense::hover());
+                category_chip(ui.painter(), chip.center(), row.category);
+                ui.label(egui::RichText::new(&row.label).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(format_size(row.total.size(opts.basis), opts.units));
+                });
+            }
+        });
         ui.label(
             egui::RichText::new(format!(
-                "{} : {} ({})",
+                "{} ({})",
                 text::GUI_TYPES_FILES_TITLE,
-                title.map(|r| r.label).unwrap_or_default(),
                 format::count(files.len() as u64)
             ))
-            .strong(),
+            .small()
+            .weak(),
         );
         if files.is_empty() {
             ui.label(text::GUI_TYPES_EMPTY);

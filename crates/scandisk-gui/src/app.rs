@@ -2715,6 +2715,42 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
+    #[test]
+    fn types_screen_opens_on_the_largest_type_and_searches_extensions() {
+        use scandisk_core::categories::{Category, TypeFilter};
+        let dir = sample_dir("types-recherche");
+        fs::create_dir_all(dir.join("mail")).expect("création");
+        fs::write(dir.join("mail/Boite.PST"), vec![1u8; 60_000]).expect("écriture");
+        fs::write(dir.join("mail/cache.ost"), vec![1u8; 20_000]).expect("écriture");
+        let mut h = Harness::new(&dir);
+        h.app.session.as_mut().expect("session").tab = Tab::Types;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        // Pas de panneau vide : la messagerie, la plus grosse, est choisie d'office.
+        let types = &h.session().types;
+        assert_eq!(types.selected, Some(TypeFilter::Category(Category::Mail)));
+        assert_eq!(types.list.rects.len(), 2, "ses deux fichiers sont listés");
+
+        // Recherche d'une extension : sa catégorie, dépliée, avec cette seule extension.
+        h.app.session.as_mut().expect("session").types.search = "pst".into();
+        h.frame(vec![]);
+        let shown: Vec<_> = h
+            .session()
+            .types
+            .type_rects
+            .iter()
+            .map(|(f, _)| f.clone())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                TypeFilter::Category(Category::Mail),
+                TypeFilter::Extension(Some("pst".into()))
+            ]
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
     /// Vide de la corbeille ce que le test y a mis (fichiers de test uniquement).
     fn purge_from_trash(dir: &Path) {
         #[cfg(all(unix, not(target_os = "macos")))]

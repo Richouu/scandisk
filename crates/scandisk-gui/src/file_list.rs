@@ -1,17 +1,21 @@
-//! Liste de fichiers partagée par les onglets Types, Âge et Recherche : taille,
-//! allouée, date et emplacement ; clic = sélection, double-clic = afficher dans
+//! Liste de fichiers partagée par les écrans Types, Âge et Recherche : nom (et dossier,
+//! relatif à l'analyse), taille et date ; clic = sélection, double-clic = afficher dans
 //! l'arborescence, clic droit = actions.
 
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
 use scandisk_core::filter::now_secs;
-use scandisk_core::{NodeId, Tree, format_size, text};
+use scandisk_core::{NodeId, SizeKind, Tree, format_size, text};
 
 use crate::format;
+use crate::icons::{self, Icon};
 use crate::style;
 use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, context_menu};
 
-/// Largeurs des colonnes : taille, allouée, date (l'emplacement prend le reste).
-const FILE_COLUMNS: [f32; 3] = [92.0, 92.0, 128.0];
+/// Largeurs des colonnes : taille (ou taille allouée, selon le réglage) et date ; le nom
+/// prend le reste.
+const FILE_COLUMNS: [f32; 2] = [92.0, 112.0];
+/// Largeur minimale du nom.
+const NAME_MIN: f32 = 160.0;
 
 /// État d'une liste de fichiers.
 #[derive(Default)]
@@ -42,20 +46,19 @@ impl FileList {
         actions: &mut Vec<ViewAction>,
     ) {
         self.rects.clear();
-        let path_width = (ui.available_width() - FILE_COLUMNS.iter().sum::<f32>()).max(160.0);
-        let mut widths = FILE_COLUMNS.to_vec();
-        widths.push(path_width);
+        let name_width = (ui.available_width() - FILE_COLUMNS.iter().sum::<f32>()).max(NAME_MIN);
+        let mut widths = vec![name_width];
+        widths.extend(FILE_COLUMNS);
+        let size_label = match opts.basis {
+            SizeKind::Logical => text::GUI_COL_SIZE,
+            SizeKind::Allocated => text::GUI_COL_ALLOCATED,
+        };
         header(
             ui,
-            0.0,
-            &[
-                text::GUI_COL_SIZE,
-                text::GUI_COL_ALLOCATED,
-                text::GUI_COL_MODIFIED,
-                text::GUI_COL_PATH,
-            ],
-            &widths,
-            "",
+            name_width,
+            &[size_label, text::GUI_COL_MODIFIED],
+            &FILE_COLUMNS,
+            text::GUI_COL_NAME,
         );
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::vertical()
@@ -95,34 +98,66 @@ impl FileList {
             visuals.text_color()
         };
         let font = FontId::proportional(style::BODY_SIZE);
+        // Nom, puis son dossier relatif à l'analyse, en gris (chemin complet au survol).
+        let name_cell = Rect::from_min_size(rect.min, Vec2::new(widths[0], rect.height()));
+        let name_painter = painter.with_clip_rect(name_cell.shrink2(Vec2::new(4.0, 0.0)));
+        icons::paint(
+            &name_painter,
+            Rect::from_center_size(
+                Pos2::new(name_cell.left() + 16.0, rect.center().y),
+                Vec2::splat(icons::SIZE),
+            ),
+            Icon::File,
+            visuals.weak_text_color(),
+        );
+        let name = name_painter.text(
+            Pos2::new(name_cell.left() + 30.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            node.name().to_string_lossy(),
+            font.clone(),
+            color,
+        );
+        let path = tree.path(id);
+        let folder = path
+            .parent()
+            .map(|p| p.strip_prefix(tree.root_path()).unwrap_or(p))
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !folder.is_empty() {
+            name_painter.text(
+                Pos2::new(name.right() + 8.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                folder,
+                FontId::proportional(style::SMALL_SIZE),
+                visuals.weak_text_color(),
+            );
+        }
         let values = [
-            format_size(node.logical, opts.units),
-            format_size(node.allocated, opts.units),
+            format_size(
+                match opts.basis {
+                    SizeKind::Logical => node.logical,
+                    SizeKind::Allocated => node.allocated,
+                },
+                opts.units,
+            ),
             format::relative_date(node.modified_secs(), now_secs()),
-            tree.path(id).to_string_lossy().into_owned(),
         ];
-        let mut x = rect.left();
+        let mut x = name_cell.right();
         for (i, value) in values.iter().enumerate() {
             let cell = Rect::from_min_size(
                 Pos2::new(x, rect.top()),
-                Vec2::new(widths[i], rect.height()),
+                Vec2::new(widths[i + 1], rect.height()),
             );
-            x += widths[i];
-            let (pos, align) = if i == 3 {
-                (
-                    Pos2::new(cell.left() + 8.0, cell.center().y),
-                    Align2::LEFT_CENTER,
-                )
-            } else {
-                (
-                    Pos2::new(cell.right() - 6.0, cell.center().y),
-                    Align2::RIGHT_CENTER,
-                )
-            };
-            painter
-                .with_clip_rect(cell)
-                .text(pos, align, value, font.clone(), color);
+            x += widths[i + 1];
+            painter.with_clip_rect(cell).text(
+                Pos2::new(cell.right() - 6.0, cell.center().y),
+                Align2::RIGHT_CENTER,
+                value,
+                font.clone(),
+                color,
+            );
         }
+        let response = response.on_hover_text(path.to_string_lossy());
         if response.clicked() || response.secondary_clicked() {
             self.selected = Some(id);
         }
