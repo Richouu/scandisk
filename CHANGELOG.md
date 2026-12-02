@@ -1,0 +1,30 @@
+# Nouveautés de ScanDisk
+
+Ce fichier est affiché tel quel dans Aide › Nouveautés : un titre « ## » par version,
+puis une ligne « - » par changement.
+
+## 0.2.1 — 2 décembre 2026
+
+- Nom du PC et session de l'utilisateur : la fenêtre, le résumé de la ligne de commande, les rapports HTML et PDF et les exports CSV et JSON indiquent l'ordinateur analysé et la session (avec le nom complet s'il est renseigné), pour savoir à qui appartient le PC. Lancé avec sudo, par un autre compte administrateur ou par SYSTEM, ScanDisk indique la vraie session et le compte utilisé.
+- Une analyse enregistrée garde le PC d'où elle vient : rouverte, exportée ou comparée plus tard, sur un autre PC, elle l'affiche toujours. La comparaison montre les deux postes. Les analyses des versions précédentes s'ouvrent toujours (ordinateur « inconnu ») ; une version précédente de ScanDisk ne peut pas ouvrir celles de la 0.2.1.
+- Aide › Nouveautés : cette liste, affichée une fois après chaque mise à jour.
+- Sur un petit écran (1024 × 768, 1366 × 768), la fenêtre s'ouvre à sa taille au lieu de dépasser. Sa taille et sa position sont gardées d'un lancement à l'autre ; sous Windows, une fenêtre restée sur un écran débranché revient sur l'écran.
+- Paquets Linux : la police emoji est installée avec ScanDisk. Sans elle, les icônes s'affichaient en carrés vides.
+- Ligne de commande : les erreurs s'affichent en français, sans cause répétée (« Erreur : Impossible de lire /x : introuvable »).
+- Corbeille : depuis une analyse enregistrée, la mise à la corbeille est refusée, pour ne jamais supprimer un fichier actuel à partir d'une ancienne analyse.
+- Une analyse enregistrée tronquée ou démesurée est refusée rapidement, sans réserver d'énormes quantités de mémoire.
+- Le bouton Arrêter interrompt aussi le traitement de grands dossiers, sans attendre la fin du lot en cours.
+- Version portable : le test d'écriture du dossier n'écrase plus jamais un fichier existant.
+- Version portable : les préférences d'une ancienne version portable (portable.txt et preferences.json) sont relues.
+- Les préférences sont écrites dans un fichier temporaire puis renommées : jamais de fichier à moitié écrit.
+- Une réinstallation pour l'utilisateur seul garde ses préférences.
+
+## 0.2.0 — 16 novembre 2026
+
+- Bandeau à onglets, bandeau du disque et diagramme circulaire (dossiers ou types).
+- Rapport PDF, export d'une seule arborescence, arborescence complète dans les rapports.
+- Carte des tailles masquée par défaut ; version portable.
+
+## 0.1.0 — 11 novembre 2026
+
+- Première version : moteur de scan, interface, carte des tailles, types et âge des fichiers, recherche, doublons, exports, analyses enregistrées, lecture directe de la MFT sous Windows.

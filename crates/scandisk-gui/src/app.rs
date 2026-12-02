@@ -34,6 +34,7 @@ use crate::chart_view::{ChartEvent, ChartMode, ChartView};
 use crate::disk::{self, DiskInfo};
 use crate::duplicates_view::DuplicatesView;
 use crate::format;
+use crate::help;
 use crate::home::{self, HomeAction};
 use crate::prefs::{Prefs, ThemeChoice};
 use crate::search_view::SearchView;
@@ -215,6 +216,8 @@ pub struct ScanDiskApp {
     /// Dernière taille du contenu et position de la fenêtre, en pixels logiques.
     window_size: Option<[f32; 2]>,
     window_position: Option<[f32; 2]>,
+    /// Dialogue des nouveautés ouvert (annonce après une mise à jour, ou Aide › Nouveautés).
+    news: Option<help::News>,
 }
 
 impl ScanDiskApp {
@@ -280,6 +283,7 @@ impl ScanDiskApp {
             window_checked: false,
             window_size: None,
             window_position: None,
+            news: None,
         };
         app.refresh_volumes();
         let is_snapshot = initial
@@ -296,6 +300,29 @@ impl ScanDiskApp {
             }
         }
         app
+    }
+
+    /// Au lancement : après une mise à jour, ouvre les nouveautés depuis la version vue.
+    /// `existing_user` : des préférences existaient avant ce lancement.
+    pub fn announce_news(&mut self, existing_user: bool) {
+        let before = self.prefs.seen_version.clone();
+        self.news = help::begin(&mut self.prefs.seen_version, existing_user);
+        if self.prefs.seen_version != before {
+            self.prefs_dirty_since.get_or_insert_with(Instant::now);
+        }
+    }
+
+    /// Dialogue des nouveautés ; sa fermeture marque une annonce comme vue.
+    fn news_dialog(&mut self, ctx: &egui::Context) {
+        let Some(news) = &self.news else { return };
+        if !help::show(ctx, news) {
+            return;
+        }
+        if news.announcement && self.prefs.seen_version.as_deref() != Some(help::VERSION) {
+            self.prefs.seen_version = Some(help::VERSION.to_owned());
+            self.prefs_dirty_since.get_or_insert_with(Instant::now);
+        }
+        self.news = None;
     }
 
     /// Liste des volumes dans un thread : un montage réseau lent ne fige pas l'interface.
@@ -1200,6 +1227,7 @@ impl ScanDiskApp {
             None => {}
         }
         self.trash_dialog(&ctx);
+        self.news_dialog(&ctx);
     }
 }
 

@@ -1,4 +1,4 @@
-//! Bandeau à onglets (comme TreeSize) : Accueil, Affichage, Exporter, Options. Chaque
+//! Bandeau à onglets (comme TreeSize) : Accueil, Affichage, Exporter, Options, Aide. Chaque
 //! onglet présente des groupes de grands boutons (icône au-dessus, libellé dessous), le
 //! nom du groupe en bas, séparés par un trait vertical.
 
@@ -21,14 +21,16 @@ pub enum RibbonTab {
     View,
     Export,
     Options,
+    Help,
 }
 
 impl RibbonTab {
-    const ALL: [(RibbonTab, &'static str); 4] = [
+    const ALL: [(RibbonTab, &'static str); 5] = [
         (RibbonTab::Home, text::GUI_RIBBON_HOME),
         (RibbonTab::View, text::GUI_RIBBON_VIEW),
         (RibbonTab::Export, text::GUI_RIBBON_EXPORT),
         (RibbonTab::Options, text::GUI_RIBBON_OPTIONS),
+        (RibbonTab::Help, text::GUI_RIBBON_HELP),
     ];
 }
 
@@ -168,6 +170,7 @@ impl ScanDiskApp {
                         RibbonTab::View => self.view_tab(ui),
                         RibbonTab::Export => self.export_tab(ui),
                         RibbonTab::Options => self.options_tab(ui),
+                        RibbonTab::Help => self.help_tab(ui),
                     }
                 });
             });
@@ -422,6 +425,18 @@ impl ScanDiskApp {
                     ),
                 );
             });
+        });
+    }
+
+    fn help_tab(&mut self, ui: &mut egui::Ui) {
+        group(ui, text::GUI_GROUP_HELP, |ui| {
+            if big_button(ui, "ℹ", text::GUI_RB_NEWS, true, self.news.is_some()).clicked() {
+                self.news = Some(crate::help::all());
+            }
+            ui.label(
+                egui::RichText::new(format!("{} {}", text::GUI_VERSION, crate::help::VERSION))
+                    .weak(),
+            );
         });
     }
 

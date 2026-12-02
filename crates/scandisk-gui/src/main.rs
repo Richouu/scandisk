@@ -16,6 +16,7 @@ mod disk;
 mod duplicates_view;
 mod file_list;
 mod format;
+mod help;
 mod home;
 mod icon;
 mod prefs;
@@ -51,6 +52,7 @@ fn main() -> eframe::Result {
         width: ICON_SIZE,
         height: ICON_SIZE,
     };
+    let existing_user = prefs::stored();
     let prefs = prefs::Prefs::load();
     let (size, position) = window::initial(&prefs);
     let mut viewport = egui::ViewportBuilder::default()
@@ -75,6 +77,7 @@ fn main() -> eframe::Result {
             let mut app =
                 app::ScanDiskApp::with_prefs(initial, start_tab, &cc.egui_ctx, prefs, true);
             app.auto_compare = compare_with;
+            app.announce_news(existing_user);
             Ok(Box::new(app))
         }),
     )

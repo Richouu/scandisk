@@ -62,6 +62,8 @@ pub struct Prefs {
     /// premier lancement). Pas mises à jour quand la fenêtre est agrandie au maximum.
     pub window_size: Option<[f32; 2]>,
     pub window_position: Option<[f32; 2]>,
+    /// Dernière version dont les nouveautés ont été vues (absente avant la 0.2.1).
+    pub seen_version: Option<String>,
 }
 
 impl Default for Prefs {
@@ -84,6 +86,7 @@ impl Default for Prefs {
             export_levels: 1,
             window_size: None,
             window_position: None,
+            seen_version: None,
         }
     }
 }
@@ -151,6 +154,16 @@ pub fn is_portable() -> bool {
 /// Fichier de préférences en vigueur.
 fn prefs_file() -> Option<PathBuf> {
     location().0.clone()
+}
+
+/// Des préférences existent déjà (celles-ci, ou celles d'une ancienne version portable) :
+/// ScanDisk a déjà servi ici. À lire avant le premier enregistrement.
+pub fn stored() -> bool {
+    prefs_file().is_some_and(|file| {
+        file.is_file()
+            || (file.with_file_name(LEGACY_PORTABLE_MARKER).is_file()
+                && file.with_file_name(FILE_NAME).is_file())
+    })
 }
 
 fn standard_config_dir() -> Option<PathBuf> {
@@ -320,6 +333,7 @@ mod tests {
             show_size_map: true,
             show_chart: false,
             duplicates_min_size: "10 Mio".into(),
+            seen_version: Some("0.2.1".into()),
             ..Prefs::default()
         };
         prefs.save_to(&path).expect("écriture");
