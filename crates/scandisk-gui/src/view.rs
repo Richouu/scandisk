@@ -11,6 +11,7 @@ use scandisk_core::units::format_percent;
 use scandisk_core::{NodeFlags, NodeId, Tree, UnitSystem, format_size, text};
 
 use crate::format;
+use crate::icons::{self, Icon};
 use crate::style;
 use scandisk_core::categories::category_of;
 
@@ -434,12 +435,15 @@ impl TreeView {
                 color,
             ));
         }
-        let icon = if node.flags.contains(NodeFlags::LINK) {
-            "🔗"
+        let (icon, icon_color) = if node.flags.contains(NodeFlags::LINK) {
+            (Icon::Link, ui.visuals().weak_text_color())
         } else if node.is_dir() {
-            "📁"
+            (Icon::Folder, style::ACCENT)
         } else {
-            style::category_icon(category_of(tree, row.id))
+            (
+                icons::category(category_of(tree, row.id)),
+                ui.visuals().weak_text_color(),
+            )
         };
         let mut name = if row.id == NodeId::ROOT {
             tree.root_path().to_string_lossy().into_owned()
@@ -452,12 +456,14 @@ impl TreeView {
         }
         let name_painter = painter.with_clip_rect(name_cell.shrink2(Vec2::new(2.0, 0.0)));
         let text_x = arrow_x + INDENT;
-        name_painter.text(
-            Pos2::new(text_x, rect.center().y),
-            Align2::LEFT_CENTER,
+        icons::paint(
+            &name_painter,
+            Rect::from_min_size(
+                Pos2::new(text_x, rect.center().y - icons::SIZE / 2.0),
+                Vec2::splat(icons::SIZE),
+            ),
             icon,
-            font.clone(),
-            color,
+            icon_color,
         );
         name_painter.text(
             Pos2::new(text_x + 22.0, rect.center().y),
@@ -600,31 +606,27 @@ pub(crate) fn context_menu(
     menu: MenuState,
     actions: &mut Vec<ViewAction>,
 ) {
-    if !in_tree && ui.button(text::GUI_MENU_SHOW_IN_TREE).clicked() {
+    if !in_tree && icons::button(ui, Icon::Tree, text::GUI_MENU_SHOW_IN_TREE).clicked() {
         actions.push(ViewAction::ShowInTree(id));
         ui.close();
     }
     if in_tree
         && is_dir
-        && ui
-            .add_enabled(!menu.busy(), egui::Button::new(text::GUI_MENU_TYPES_OF))
-            .clicked()
+        && icons::button_enabled(ui, !menu.busy(), Icon::Grid, text::GUI_MENU_TYPES_OF).clicked()
     {
         actions.push(ViewAction::TypesOf(id));
         ui.close();
     }
-    if ui.button(text::GUI_MENU_REVEAL).clicked() {
+    if icons::button(ui, Icon::Reveal, text::GUI_MENU_REVEAL).clicked() {
         actions.push(ViewAction::Reveal(id));
         ui.close();
     }
-    if ui.button(text::GUI_MENU_COPY).clicked() {
+    if icons::button(ui, Icon::Copy, text::GUI_MENU_COPY).clicked() {
         actions.push(ViewAction::CopyPath(id));
         ui.close();
     }
     if is_dir
-        && ui
-            .add_enabled(!menu.busy(), egui::Button::new(text::GUI_MENU_RESCAN))
-            .clicked()
+        && icons::button_enabled(ui, !menu.busy(), Icon::Refresh, text::GUI_MENU_RESCAN).clicked()
     {
         actions.push(ViewAction::Rescan(id));
         ui.close();
@@ -643,10 +645,7 @@ pub(crate) fn context_menu(
     }
     ui.separator();
     let can_trash = menu.can_trash(id);
-    if ui
-        .add_enabled(can_trash, egui::Button::new(text::GUI_MENU_TRASH))
-        .clicked()
-    {
+    if icons::button_enabled(ui, can_trash, Icon::Trash, text::GUI_MENU_TRASH).clicked() {
         actions.push(ViewAction::Trash(id));
         ui.close();
     }

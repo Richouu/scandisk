@@ -16,7 +16,7 @@ use scandisk_core::{CancelToken, NodeId, Tree, format_size, text};
 
 use crate::file_list::row_background;
 use crate::format;
-use crate::style;
+use crate::icons::{self, Icon};
 use crate::view::{
     DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, context_menu, triangle,
 };
@@ -194,7 +194,7 @@ impl DuplicatesView {
                 response.on_hover_text(text::GUI_SEARCH_SIZE_INVALID);
             }
             if self.job.is_some() {
-                if ui.button(text::GUI_DUP_STOP).clicked() {
+                if icons::button(ui, Icon::Stop, text::GUI_DUP_STOP).clicked() {
                     self.stop();
                 }
             } else {
@@ -203,7 +203,7 @@ impl DuplicatesView {
                 } else {
                     text::GUI_DUP_START
                 };
-                if ui.add_enabled(!invalid, egui::Button::new(label)).clicked() {
+                if icons::button_enabled(ui, !invalid, Icon::Search, label).clicked() {
                     let ctx = ui.ctx().clone();
                     self.start(tree, &ctx);
                 }
@@ -348,7 +348,7 @@ impl DuplicatesView {
                 let name = first
                     .map(|id| tree.get(id).name().to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let icon = first.map_or("📄", |id| style::category_icon(category_of(tree, id)));
+                let icon = first.map_or(Icon::File, |id| icons::category(category_of(tree, id)));
                 let wasted = group.size * (present as u64 - 1);
                 let summary = format!(
                     "{present} {} {}",
@@ -357,10 +357,23 @@ impl DuplicatesView {
                 );
                 let name_clip =
                     Rect::from_min_max(rect.min, Pos2::new(rect.right() - 340.0, rect.bottom()));
-                painter.with_clip_rect(name_clip).text(
-                    Pos2::new(rect.left() + INDENT + 8.0, rect.center().y),
+                let name_painter = painter.with_clip_rect(name_clip);
+                icons::paint(
+                    &name_painter,
+                    Rect::from_min_size(
+                        Pos2::new(
+                            rect.left() + INDENT + 8.0,
+                            rect.center().y - icons::SIZE / 2.0,
+                        ),
+                        Vec2::splat(icons::SIZE),
+                    ),
+                    icon,
+                    visuals.weak_text_color(),
+                );
+                name_painter.text(
+                    Pos2::new(rect.left() + INDENT + 30.0, rect.center().y),
                     Align2::LEFT_CENTER,
-                    format!("{icon} {name}"),
+                    name,
                     font.clone(),
                     color,
                 );

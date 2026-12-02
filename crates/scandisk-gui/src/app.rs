@@ -36,6 +36,7 @@ use crate::duplicates_view::DuplicatesView;
 use crate::format;
 use crate::help;
 use crate::home::{self, HomeAction};
+use crate::icons::{self, Icon};
 use crate::prefs::{Prefs, ThemeChoice};
 use crate::search_view::SearchView;
 use crate::style;
@@ -819,7 +820,7 @@ impl ScanDiskApp {
         ui.horizontal(|ui| {
             ui.colored_label(color, &message.text);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = ui.small_button(text::GUI_DISMISS).clicked();
+                close = icons::icon_button(ui, Icon::Close, text::GUI_DISMISS).clicked();
             });
         });
         if close {
@@ -921,7 +922,7 @@ impl ScanDiskApp {
             });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button(text::GUI_TRASH_CONFIRM).clicked() {
+                if icons::button(ui, Icon::Trash, text::GUI_TRASH_CONFIRM).clicked() {
                     decision = Some(true);
                 }
                 if ui.button(text::GUI_TRASH_CANCEL).clicked()
@@ -1063,19 +1064,23 @@ impl ScanDiskApp {
                 summary_bar(ui, session, self.display);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut session.tab, Tab::Tree, text::GUI_TAB_TREE);
-                    ui.selectable_value(&mut session.tab, Tab::Types, text::GUI_TAB_TYPES);
-                    ui.selectable_value(&mut session.tab, Tab::Ages, text::GUI_TAB_AGES);
-                    ui.selectable_value(&mut session.tab, Tab::Search, text::GUI_TAB_SEARCH);
-                    ui.selectable_value(
-                        &mut session.tab,
-                        Tab::Duplicates,
-                        text::GUI_TAB_DUPLICATES,
-                    );
-                    if session.changes.comparison.is_some() {
-                        ui.selectable_value(&mut session.tab, Tab::Changes, text::GUI_TAB_CHANGES);
-                    } else if session.tab == Tab::Changes {
+                    let has_changes = session.changes.comparison.is_some();
+                    if !has_changes && session.tab == Tab::Changes {
                         session.tab = Tab::Tree;
+                    }
+                    for (tab, icon, label) in [
+                        (Tab::Tree, Icon::Tree, text::GUI_TAB_TREE),
+                        (Tab::Types, Icon::Grid, text::GUI_TAB_TYPES),
+                        (Tab::Ages, Icon::Clock, text::GUI_TAB_AGES),
+                        (Tab::Search, Icon::Search, text::GUI_TAB_SEARCH),
+                        (Tab::Duplicates, Icon::Duplicates, text::GUI_TAB_DUPLICATES),
+                        (Tab::Changes, Icon::Compare, text::GUI_TAB_CHANGES),
+                    ] {
+                        if (tab != Tab::Changes || has_changes)
+                            && icons::selectable(ui, session.tab == tab, icon, label).clicked()
+                        {
+                            session.tab = tab;
+                        }
                     }
                 });
                 ui.add_space(4.0);
@@ -1436,8 +1441,10 @@ fn zoom_controls(ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let zoom = ctx.zoom_factor();
     if ui
-        .add_enabled(zoom < style::ZOOM_MAX, egui::Button::new("🔍+"))
-        .on_hover_text(text::GUI_ZOOM_IN)
+        .add_enabled_ui(zoom < style::ZOOM_MAX, |ui| {
+            icons::icon_button(ui, Icon::ZoomIn, text::GUI_ZOOM_IN)
+        })
+        .inner
         .clicked()
     {
         style::set_zoom(&ctx, zoom + style::ZOOM_STEP);
@@ -1450,8 +1457,10 @@ fn zoom_controls(ui: &mut egui::Ui) {
         style::set_zoom(&ctx, 1.0);
     }
     if ui
-        .add_enabled(zoom > style::ZOOM_MIN, egui::Button::new("🔍−"))
-        .on_hover_text(text::GUI_ZOOM_OUT)
+        .add_enabled_ui(zoom > style::ZOOM_MIN, |ui| {
+            icons::icon_button(ui, Icon::ZoomOut, text::GUI_ZOOM_OUT)
+        })
+        .inner
         .clicked()
     {
         style::set_zoom(&ctx, zoom - style::ZOOM_STEP);

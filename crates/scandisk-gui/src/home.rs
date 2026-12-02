@@ -7,6 +7,7 @@ use scandisk_core::platform::{Volume, VolumeKind};
 use scandisk_core::units::format_percent;
 use scandisk_core::{UnitSystem, format_size, text};
 
+use crate::icons::{self, Icon};
 use crate::style;
 
 const CARD_HEIGHT: f32 = 74.0;
@@ -15,13 +16,13 @@ const CHIPS_HEIGHT: f32 = 34.0;
 /// Largeur à partir de laquelle les lecteurs s'affichent sur deux colonnes.
 const TWO_COLUMNS_FROM: f32 = 1000.0;
 
-fn kind_label(kind: VolumeKind) -> (&'static str, &'static str) {
+pub(crate) fn kind_label(kind: VolumeKind) -> (Icon, &'static str) {
     match kind {
-        VolumeKind::Fixed => ("🖴", text::GUI_KIND_FIXED),
-        VolumeKind::Removable => ("💾", text::GUI_KIND_REMOVABLE),
-        VolumeKind::Network => ("🖧", text::GUI_KIND_NETWORK),
-        VolumeKind::Optical => ("💿", text::GUI_KIND_OPTICAL),
-        VolumeKind::Other => ("🖴", text::GUI_KIND_OTHER),
+        VolumeKind::Fixed => (Icon::Drive, text::GUI_KIND_FIXED),
+        VolumeKind::Removable => (Icon::Usb, text::GUI_KIND_REMOVABLE),
+        VolumeKind::Network => (Icon::Network, text::GUI_KIND_NETWORK),
+        VolumeKind::Optical => (Icon::Optical, text::GUI_KIND_OPTICAL),
+        VolumeKind::Other => (Icon::Drive, text::GUI_KIND_OTHER),
     }
 }
 
@@ -70,7 +71,7 @@ pub fn show(
             ui.label(egui::RichText::new(text::GUI_HOME_SUBTITLE).weak());
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(text::GUI_HOME_REFRESH).clicked() {
+            if icons::button(ui, Icon::Refresh, text::GUI_HOME_REFRESH).clicked() {
                 action = Some(HomeAction::Refresh);
             }
         });
@@ -145,11 +146,13 @@ fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, size: Vec2) -> Opti
         );
     }
     let (icon, kind) = kind_label(volume.kind);
-    painter.text(
-        Pos2::new(rect.left() + 32.0, rect.center().y),
-        Align2::CENTER_CENTER,
+    icons::paint(
+        &painter,
+        Rect::from_center_size(
+            Pos2::new(rect.left() + 32.0, rect.center().y),
+            Vec2::splat(28.0),
+        ),
         icon,
-        FontId::proportional(30.0),
         visuals.text_color(),
     );
     let text_left = rect.left() + 62.0;

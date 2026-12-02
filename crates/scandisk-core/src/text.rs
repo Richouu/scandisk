@@ -105,12 +105,12 @@ pub const CLI_PROGRESS_ITEMS: &str = "éléments";
 // --- Interface graphique ------------------------------------------------------------
 
 pub const GUI_APP_TITLE: &str = "ScanDisk";
-pub const GUI_PICK_FOLDER: &str = "📂 Analyser un dossier…";
+pub const GUI_PICK_FOLDER: &str = "Analyser un dossier…";
 pub const GUI_PICK_TITLE: &str = "Choisir le dossier à analyser";
-pub const GUI_DRIVES: &str = "💽 Lecteurs";
-pub const GUI_RESCAN_ALL: &str = "🔄 Réanalyser";
-pub const GUI_CANCEL: &str = "⏹ Annuler";
-pub const GUI_MENU_OPTIONS: &str = "⚙ Options";
+pub const GUI_DRIVES: &str = "Lecteurs";
+pub const GUI_RESCAN_ALL: &str = "Réanalyser";
+pub const GUI_CANCEL: &str = "Annuler";
+pub const GUI_MENU_OPTIONS: &str = "Options";
 pub const GUI_OPT_FOLLOW: &str = "Suivre les liens symboliques et jonctions";
 pub const GUI_OPT_CROSS: &str = "Traverser les points de montage";
 pub const GUI_OPT_SCAN_NOTE: &str = "(appliqué à la prochaine analyse)";
@@ -120,7 +120,7 @@ pub const GUI_OPT_BASIS_LOGICAL: &str = "Pourcentages selon la taille";
 pub const GUI_OPT_BASIS_ALLOCATED: &str = "Pourcentages selon la taille allouée";
 
 pub const GUI_HOME_TITLE: &str = "Choisissez un lecteur ou un dossier à analyser :";
-pub const GUI_HOME_REFRESH: &str = "🔄 Actualiser";
+pub const GUI_HOME_REFRESH: &str = "Actualiser";
 pub const GUI_HOME_LOADING: &str = "Recherche des lecteurs…";
 pub const GUI_HOME_NONE: &str = "Aucun lecteur trouvé : utilisez « Analyser un dossier ».";
 pub const GUI_VOLUME_FREE_OF: &str = "libres sur";
@@ -147,16 +147,16 @@ pub const GUI_STATUS_ITEMS: &str = "éléments";
 pub const GUI_STATUS_PER_SEC: &str = "él./s";
 pub const GUI_STATUS_ERRORS: &str = "erreurs d'accès";
 
-pub const GUI_MENU_REVEAL: &str = "📂 Afficher dans le gestionnaire de fichiers";
-pub const GUI_MENU_COPY: &str = "📋 Copier le chemin";
-pub const GUI_MENU_RESCAN: &str = "🔄 Rescanner ce dossier";
-pub const GUI_MENU_TRASH: &str = "🗑 Envoyer à la corbeille…";
+pub const GUI_MENU_REVEAL: &str = "Afficher dans le gestionnaire de fichiers";
+pub const GUI_MENU_COPY: &str = "Copier le chemin";
+pub const GUI_MENU_RESCAN: &str = "Rescanner ce dossier";
+pub const GUI_MENU_TRASH: &str = "Envoyer à la corbeille…";
 
 pub const GUI_TRASH_TITLE: &str = "Envoyer à la corbeille ?";
 pub const GUI_TRASH_DIR_NOTE: &str = "Le dossier et tout son contenu seront déplacés dans la corbeille (rien n'est supprimé définitivement).";
 pub const GUI_TRASH_FILE_NOTE: &str =
     "Le fichier sera déplacé dans la corbeille (rien n'est supprimé définitivement).";
-pub const GUI_TRASH_CONFIRM: &str = "🗑 Envoyer à la corbeille";
+pub const GUI_TRASH_CONFIRM: &str = "Envoyer à la corbeille";
 pub const GUI_TRASH_CANCEL: &str = "Annuler";
 pub const GUI_TRASH_DONE: &str = "Envoyé à la corbeille :";
 pub const GUI_TRASH_FAILED: &str = "Impossible d'envoyer à la corbeille";
@@ -165,7 +165,7 @@ pub const GUI_COPIED: &str = "Chemin copié :";
 pub const GUI_SCAN_FAILED: &str = "Impossible d'analyser";
 pub const GUI_RESCAN_DONE: &str = "Dossier réanalysé :";
 pub const GUI_RESCAN_FAILED: &str = "Réanalyse impossible (arbre trop grand)";
-pub const GUI_DISMISS: &str = "✖";
+pub const GUI_DISMISS: &str = "Fermer";
 
 // --- Types de fichiers ----------------------------------------------------------------
 
@@ -191,8 +191,8 @@ pub const NO_EXTENSION: &str = "(sans extension)";
 pub const CLI_ARG_TYPES: &str =
     "Afficher la répartition par type de fichiers (catégories et extensions)";
 pub const CLI_TYPES_TITLE: &str = "Répartition par type de fichiers";
-pub const GUI_TAB_TREE: &str = "🗂 Arborescence";
-pub const GUI_TAB_TYPES: &str = "📊 Types de fichiers";
+pub const GUI_TAB_TREE: &str = "Arborescence";
+pub const GUI_TAB_TYPES: &str = "Types de fichiers";
 pub const GUI_TYPES_SCOPE: &str = "Dans :";
 pub const GUI_TYPES_WHOLE: &str = "Toute l'analyse";
 pub const GUI_TYPES_WAIT: &str = "La répartition par type sera calculée à la fin de l'analyse.";
@@ -202,8 +202,8 @@ pub const GUI_TYPES_FILES_TITLE: &str = "Plus gros fichiers";
 pub const GUI_TYPES_EMPTY: &str = "Aucun fichier.";
 pub const GUI_COL_TYPE: &str = "Type";
 pub const GUI_COL_PATH: &str = "Emplacement";
-pub const GUI_MENU_SHOW_IN_TREE: &str = "🗂 Afficher dans l'arborescence";
-pub const GUI_MENU_TYPES_OF: &str = "📊 Types de fichiers de ce dossier";
+pub const GUI_MENU_SHOW_IN_TREE: &str = "Afficher dans l'arborescence";
+pub const GUI_MENU_TYPES_OF: &str = "Types de fichiers de ce dossier";
 pub const GUI_COL_SHARE: &str = "% du total";
 pub const GUI_OPT_THEME_SYSTEM: &str = "Thème du système";
 pub const GUI_OPT_THEME_LIGHT: &str = "Thème clair";
@@ -226,17 +226,17 @@ pub const GUI_ZOOM_RESET: &str = "Taille normale (Ctrl 0)";
 
 // --- Carte des tailles (treemap) ------------------------------------------------------
 
-pub const GUI_TREEMAP_TOGGLE: &str = "▦ Carte des tailles";
+pub const GUI_TREEMAP_TOGGLE: &str = "Carte des tailles";
 pub const GUI_TREEMAP_HINT: &str =
     "Clic : sélectionner · Double-clic : entrer dans le dossier · Clic droit : actions";
-pub const GUI_TREEMAP_ZOOM: &str = "🔍 Entrer dans ce dossier";
+pub const GUI_TREEMAP_ZOOM: &str = "Entrer dans ce dossier";
 pub const GUI_TREEMAP_EMPTY: &str = "Rien à afficher : dossier vide.";
 pub const GUI_TREEMAP_OF_VIEW: &str = "de la vue";
 pub const GUI_TREEMAP_WAIT: &str = "La carte s'affichera à la fin de l'analyse.";
 
 // --- Diagramme circulaire et disque ---------------------------------------------------
 
-pub const GUI_CHART_TOGGLE: &str = "◔ Diagramme";
+pub const GUI_CHART_TOGGLE: &str = "Diagramme";
 pub const GUI_CHART_LOGICAL: &str = "(taille)";
 pub const GUI_CHART_ALLOCATED: &str = "(taille allouée)";
 pub const GUI_CHART_SHOW_FREE: &str = "Tout le disque";
@@ -246,12 +246,12 @@ pub const GUI_CHART_FREE: &str = "Espace libre";
 pub const GUI_CHART_OTHERS: &str = "Autres";
 pub const GUI_CHART_ITEMS: &str = "éléments";
 pub const GUI_CHART_FILES: &str = "fichiers";
-pub const GUI_CHART_PARENT: &str = "⬆";
+pub const GUI_CHART_PARENT: &str = "Dossier parent";
 pub const GUI_CHART_PARENT_HINT: &str = "Remonter au dossier parent";
 pub const GUI_CHART_HINT: &str = "Clic : détailler ce dossier · Clic droit : actions";
 pub const GUI_CHART_EMPTY: &str = "Rien à afficher : dossier vide.";
-pub const GUI_CHART_MODE_FOLDERS: &str = "◔ Dossiers";
-pub const GUI_CHART_MODE_TYPES: &str = "🏷 Types";
+pub const GUI_CHART_MODE_FOLDERS: &str = "Dossiers";
+pub const GUI_CHART_MODE_TYPES: &str = "Types";
 pub const GUI_CHART_OTHER_TYPES: &str = "Autres types";
 pub const GUI_CHART_TYPES_WORD: &str = "types";
 pub const GUI_CHART_TYPES_WAIT: &str = "La répartition par type s'affichera à la fin de l'analyse.";
@@ -281,8 +281,8 @@ pub const CLI_ARG_NEWER: &str =
 pub const CLI_AGES_TITLE: &str = "Répartition par âge de dernière modification";
 pub const CLI_FILTER_MATCHES: &str = "fichiers correspondent au filtre, pour";
 pub const CLI_ERR_SIZE: &str = "taille invalide (exemples : 100M, 2G, 500Ko)";
-pub const GUI_TAB_AGES: &str = "📅 Âge des fichiers";
-pub const GUI_TAB_SEARCH: &str = "🔎 Recherche";
+pub const GUI_TAB_AGES: &str = "Âge des fichiers";
+pub const GUI_TAB_SEARCH: &str = "Recherche";
 pub const GUI_COL_AGE: &str = "Dernière modification";
 pub const GUI_AGES_WAIT: &str = "La répartition par âge sera calculée à la fin de l'analyse.";
 pub const GUI_AGES_PICK: &str = "Sélectionnez une tranche d'âge pour voir ses plus gros fichiers.";
@@ -296,7 +296,7 @@ pub const GUI_SEARCH_SIZE_INVALID: &str = "Taille invalide (exemples : 100 Mio, 
 pub const GUI_SEARCH_DATE: &str = "Modifié :";
 pub const GUI_SEARCH_TYPE: &str = "Type :";
 pub const GUI_SEARCH_ALL_TYPES: &str = "Tous les types";
-pub const GUI_SEARCH_CLEAR: &str = "✖ Effacer les filtres";
+pub const GUI_SEARCH_CLEAR: &str = "Effacer les filtres";
 pub const GUI_SEARCH_RESULT: &str = "fichiers correspondent";
 pub const GUI_SEARCH_OF_TOTAL: &str = "de l'analyse";
 pub const GUI_SEARCH_SHOWN: &str = "plus gros affichés";
@@ -322,13 +322,13 @@ pub const CLI_DUP_READ_FULL: &str = "en entier";
 pub const CLI_DUP_SKIPPED: &str = "ignorés (illisibles ou modifiés depuis le scan)";
 pub const CLI_DUP_COPIES: &str = "exemplaires de";
 pub const CLI_DUP_MORE: &str = "autres groupes (augmenter --top pour les voir)";
-pub const GUI_TAB_DUPLICATES: &str = "⧉ Doublons";
+pub const GUI_TAB_DUPLICATES: &str = "Doublons";
 pub const GUI_DUP_INTRO: &str = "Les fichiers de même taille sont comparés sur leurs 64 premiers Kio, puis en entier s'ils coïncident encore (empreinte BLAKE3). Lecture seule : rien n'est modifié.";
 pub const GUI_DUP_NOTE: &str = "Ignorés : fichiers vides, liens durs (déjà un seul fichier), liens symboliques et fichiers « en ligne uniquement » (OneDrive…), pour ne pas les télécharger.";
 pub const GUI_DUP_MIN: &str = "Taille minimale :";
-pub const GUI_DUP_START: &str = "🔍 Chercher les doublons";
-pub const GUI_DUP_RESTART: &str = "🔄 Relancer la recherche";
-pub const GUI_DUP_STOP: &str = "⏹ Arrêter";
+pub const GUI_DUP_START: &str = "Chercher les doublons";
+pub const GUI_DUP_RESTART: &str = "Relancer la recherche";
+pub const GUI_DUP_STOP: &str = "Arrêter";
 pub const GUI_DUP_WAIT: &str = "La recherche de doublons sera disponible à la fin de l'analyse.";
 pub const GUI_DUP_GROUPS: &str = "groupes de doublons";
 pub const GUI_DUP_RECOVERABLE: &str = "récupérables";
@@ -400,13 +400,13 @@ pub const DIFF_REMOVED: &str = "supprimé";
 
 // --- Interface : exports, analyses enregistrées, évolution -------------------------------
 
-pub const GUI_MENU_EXPORT: &str = "💾 Exporter";
-pub const GUI_EXPORT_HTML: &str = "📄 Rapport HTML (à remettre au client)…";
-pub const GUI_EXPORT_CSV: &str = "📊 Tableau CSV (Excel)…";
-pub const GUI_EXPORT_JSON: &str = "🧾 Données JSON…";
-pub const GUI_SAVE_SCAN: &str = "💾 Enregistrer l'analyse…";
-pub const GUI_COMPARE_SCAN: &str = "📈 Comparer avec une analyse enregistrée…";
-pub const GUI_OPEN_SCAN: &str = "📂 Ouvrir une analyse…";
+pub const GUI_MENU_EXPORT: &str = "Exporter";
+pub const GUI_EXPORT_HTML: &str = "Rapport HTML (à remettre au client)…";
+pub const GUI_EXPORT_CSV: &str = "Tableau CSV (Excel)…";
+pub const GUI_EXPORT_JSON: &str = "Données JSON…";
+pub const GUI_SAVE_SCAN: &str = "Enregistrer l'analyse…";
+pub const GUI_COMPARE_SCAN: &str = "Comparer avec une analyse enregistrée…";
+pub const GUI_OPEN_SCAN: &str = "Ouvrir une analyse…";
 pub const GUI_EXPORT_RUNNING: &str = "Export en cours…";
 pub const GUI_EXPORT_DONE: &str = "Fichier écrit :";
 pub const GUI_EXPORT_FAILED: &str = "Échec de l'écriture";
@@ -414,16 +414,16 @@ pub const GUI_OPEN_FAILED: &str = "Impossible d'ouvrir l'analyse";
 pub const GUI_LOADED_FROM: &str = "Analyse enregistrée du";
 pub const GUI_FILTER_HTML: &str = "Rapport HTML";
 pub const GUI_FILTER_PDF: &str = "Rapport PDF";
-pub const GUI_EXPORT_PDF: &str = "📕 Rapport PDF (à imprimer ou envoyer)…";
-pub const GUI_MENU_EXPORT_TREE: &str = "💾 Exporter cette arborescence";
-pub const GUI_EXPORT_FORMAT_PDF: &str = "📕 PDF";
-pub const GUI_EXPORT_FORMAT_HTML: &str = "📄 HTML";
-pub const GUI_EXPORT_FORMAT_CSV: &str = "📊 CSV (Excel)";
-pub const GUI_EXPORT_FORMAT_JSON: &str = "🧾 JSON";
+pub const GUI_EXPORT_PDF: &str = "Rapport PDF (à imprimer ou envoyer)…";
+pub const GUI_MENU_EXPORT_TREE: &str = "Exporter cette arborescence";
+pub const GUI_EXPORT_FORMAT_PDF: &str = "PDF";
+pub const GUI_EXPORT_FORMAT_HTML: &str = "HTML";
+pub const GUI_EXPORT_FORMAT_CSV: &str = "CSV (Excel)";
+pub const GUI_EXPORT_FORMAT_JSON: &str = "JSON";
 pub const GUI_FILTER_CSV: &str = "Tableau CSV";
 pub const GUI_FILTER_JSON: &str = "Données JSON";
 pub const GUI_FILTER_SCAN: &str = "Analyse ScanDisk";
-pub const GUI_TAB_CHANGES: &str = "📈 Évolution";
+pub const GUI_TAB_CHANGES: &str = "Évolution";
 pub const GUI_CHANGES_TITLE: &str = "Comparé à l'analyse du";
 pub const GUI_CHANGES_OTHER_ROOT: &str =
     "Attention : l'analyse enregistrée portait sur un autre dossier";
@@ -433,7 +433,7 @@ pub const GUI_CHANGES_HINT: &str =
 pub const GUI_COL_BEFORE: &str = "Avant";
 pub const GUI_COL_AFTER: &str = "Maintenant";
 pub const GUI_COL_DELTA: &str = "Écart";
-pub const GUI_CHANGES_CLOSE: &str = "✖ Fermer la comparaison";
+pub const GUI_CHANGES_CLOSE: &str = "Fermer la comparaison";
 pub const CLI_ARG_NO_MFT: &str =
     "Windows : ne pas lire directement la MFT NTFS (parcours classique, même en administrateur)";
 pub const CLI_FAST_NTFS: &str = "lecture directe NTFS";

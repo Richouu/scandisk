@@ -15,6 +15,7 @@ use scandisk_core::treemap::{TileRect, squarify};
 use scandisk_core::units::format_percent;
 use scandisk_core::{NodeId, Tree, format_size, text};
 
+use crate::icons::{self, Icon};
 use crate::style;
 use crate::view::{DisplayOptions, MenuState, ViewAction, context_menu};
 
@@ -272,7 +273,10 @@ impl TreemapView {
                 return;
             };
             let is_dir = tree.get(id).is_dir();
-            if is_dir && id != self.root && ui.button(text::GUI_TREEMAP_ZOOM).clicked() {
+            if is_dir
+                && id != self.root
+                && icons::button(ui, Icon::ZoomIn, text::GUI_TREEMAP_ZOOM).clicked()
+            {
                 events.push(TreemapEvent::Zoom(id));
                 ui.close();
             }

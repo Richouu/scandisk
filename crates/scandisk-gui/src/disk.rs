@@ -7,6 +7,7 @@ use eframe::egui::{self, Sense, Vec2};
 use scandisk_core::platform::{self, Space, Volume};
 use scandisk_core::{UnitSystem, format_size, text};
 
+use crate::icons::{self, Icon};
 use crate::style;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +49,7 @@ fn containing_mount(volumes: &[Volume], root: &Path) -> Option<PathBuf> {
         .cloned()
 }
 
-/// Bandeau « 💽 C:\ [barre] 262 Gio utilisés · 690 Gio libres · 952 Gio au total ».
+/// Bandeau « C:\ [barre] 262 Gio utilisés · 690 Gio libres · 952 Gio au total ».
 pub fn bar(ui: &mut egui::Ui, disk: &DiskInfo, units: UnitSystem) {
     let used = disk.used();
     let fraction = if disk.space.total == 0 {
@@ -57,10 +58,10 @@ pub fn bar(ui: &mut egui::Ui, disk: &DiskInfo, units: UnitSystem) {
         used as f32 / disk.space.total as f32
     };
     ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(format!("💽 {}", disk.mount.to_string_lossy()))
-                .size(15.0)
-                .strong(),
+        icons::label(
+            ui,
+            Icon::Drive,
+            egui::RichText::new(disk.mount.to_string_lossy()).strong(),
         );
         let (rect, response) = ui.allocate_exact_size(Vec2::new(240.0, 14.0), Sense::hover());
         let painter = ui.painter();

@@ -7,6 +7,7 @@ use scandisk_core::{NodeId, SizeKind, UnitSystem, platform, text};
 
 use super::{ExportKind, ScanDiskApp, Tab, chart_folder, zoom_controls};
 use crate::chart_view::ChartMode;
+use crate::icons::{self, Icon};
 use crate::view::ViewAction;
 
 /// Hauteur d'un grand bouton et du libellé de groupe.
@@ -56,7 +57,7 @@ fn levels_label(full: bool, levels: Option<usize>) -> String {
 /// Grand bouton : icône sur la ligne du haut, libellé dessous.
 pub(crate) fn big_button(
     ui: &mut egui::Ui,
-    icon: &str,
+    icon: Icon,
     label: &str,
     enabled: bool,
     selected: bool,
@@ -92,11 +93,13 @@ pub(crate) fn big_button(
         };
         let painter = ui.painter();
         painter.rect_filled(rect, 6.0, fill);
-        painter.text(
-            egui::pos2(rect.center().x, rect.top() + 21.0),
-            Align2::CENTER_CENTER,
+        icons::paint(
+            painter,
+            egui::Rect::from_center_size(
+                egui::pos2(rect.center().x, rect.top() + 21.0),
+                Vec2::splat(22.0),
+            ),
             icon,
-            FontId::proportional(23.0),
             color,
         );
         painter.text(
@@ -202,10 +205,10 @@ impl ScanDiskApp {
         let busy = self.busy();
         let has_session = self.session.is_some();
         group(ui, text::GUI_GROUP_SCAN, |ui| {
-            if big_button(ui, "📂", text::GUI_RB_FOLDER, !busy, false).clicked() {
+            if big_button(ui, Icon::FolderOpen, text::GUI_RB_FOLDER, !busy, false).clicked() {
                 self.pick_folder();
             }
-            if big_button(ui, "💽", text::GUI_RB_DRIVES, !busy, false).clicked() {
+            if big_button(ui, Icon::Drive, text::GUI_RB_DRIVES, !busy, false).clicked() {
                 self.session = None;
                 self.refresh_volumes();
             }
@@ -215,7 +218,7 @@ impl ScanDiskApp {
                 .map(|s| s.lock().root_path().to_path_buf());
             if big_button(
                 ui,
-                "🔄",
+                Icon::Refresh,
                 text::GUI_RB_RESCAN,
                 root.is_some() && !busy,
                 false,
@@ -226,14 +229,14 @@ impl ScanDiskApp {
                     self.start_scan(&root);
                 }
             }
-            if big_button(ui, "⏹", text::GUI_RB_STOP, busy, false).clicked() {
+            if big_button(ui, Icon::Stop, text::GUI_RB_STOP, busy, false).clicked() {
                 if let Some(job) = self.session.as_ref().and_then(|s| s.job.as_ref()) {
                     job.handle.cancel();
                 }
             }
             // Windows sans droits administrateur : relancer pour lire directement la MFT.
             if cfg!(windows) && !self.elevated {
-                let response = big_button(ui, "🛡", text::GUI_RB_ELEVATE, !busy, false)
+                let response = big_button(ui, Icon::Shield, text::GUI_RB_ELEVATE, !busy, false)
                     .on_hover_text(text::GUI_RB_ELEVATE_HINT);
                 if response.clicked() {
                     self.relaunch_elevated(ui.ctx());
@@ -241,23 +244,39 @@ impl ScanDiskApp {
             }
         });
         group(ui, text::GUI_GROUP_SAVED, |ui| {
-            if big_button(ui, "📂", text::GUI_RB_OPEN, !busy, false).clicked() {
+            if big_button(ui, Icon::FolderOpen, text::GUI_RB_OPEN, !busy, false).clicked() {
                 self.open_snapshot();
             }
-            if big_button(ui, "💾", text::GUI_RB_SAVE, has_session && !busy, false).clicked() {
+            if big_button(
+                ui,
+                Icon::Save,
+                text::GUI_RB_SAVE,
+                has_session && !busy,
+                false,
+            )
+            .clicked()
+            {
                 self.export(ExportKind::Snapshot, None);
             }
-            if big_button(ui, "📈", text::GUI_RB_COMPARE, has_session && !busy, false).clicked() {
+            if big_button(
+                ui,
+                Icon::Compare,
+                text::GUI_RB_COMPARE,
+                has_session && !busy,
+                false,
+            )
+            .clicked()
+            {
                 self.compare_snapshot();
             }
         });
         let selected = self.selected_node();
         group(ui, text::GUI_GROUP_SELECTION, |ui| {
             let some = selected.is_some();
-            if big_button(ui, "📁", text::GUI_RB_REVEAL, some, false).clicked() {
+            if big_button(ui, Icon::Reveal, text::GUI_RB_REVEAL, some, false).clicked() {
                 actions.extend(selected.map(ViewAction::Reveal));
             }
-            if big_button(ui, "📋", text::GUI_RB_COPY, some, false).clicked() {
+            if big_button(ui, Icon::Copy, text::GUI_RB_COPY, some, false).clicked() {
                 actions.extend(selected.map(ViewAction::CopyPath));
             }
             let can_trash = self
@@ -265,7 +284,7 @@ impl ScanDiskApp {
                 .as_ref()
                 .zip(selected)
                 .is_some_and(|(s, id)| s.menu_state().can_trash(id));
-            if big_button(ui, "🗑", text::GUI_RB_TRASH, can_trash, false).clicked() {
+            if big_button(ui, Icon::Trash, text::GUI_RB_TRASH, can_trash, false).clicked() {
                 actions.extend(selected.map(ViewAction::Trash));
             }
         });
@@ -279,11 +298,11 @@ impl ScanDiskApp {
         let has_changes = session.changes.comparison.is_some();
         group(ui, text::GUI_GROUP_VIEWS, |ui| {
             for (tab, icon, label) in [
-                (Tab::Tree, "🗂", text::GUI_RB_TREE),
-                (Tab::Types, "📊", text::GUI_RB_TYPES),
-                (Tab::Ages, "📅", text::GUI_RB_AGES),
-                (Tab::Search, "🔎", text::GUI_RB_SEARCH),
-                (Tab::Duplicates, "⧉", text::GUI_RB_DUPLICATES),
+                (Tab::Tree, Icon::Tree, text::GUI_RB_TREE),
+                (Tab::Types, Icon::Grid, text::GUI_RB_TYPES),
+                (Tab::Ages, Icon::Clock, text::GUI_RB_AGES),
+                (Tab::Search, Icon::Search, text::GUI_RB_SEARCH),
+                (Tab::Duplicates, Icon::Duplicates, text::GUI_RB_DUPLICATES),
             ] {
                 if big_button(ui, icon, label, true, session.tab == tab).clicked() {
                     session.tab = tab;
@@ -292,7 +311,7 @@ impl ScanDiskApp {
             if has_changes
                 && big_button(
                     ui,
-                    "📈",
+                    Icon::Compare,
                     text::GUI_RB_CHANGES,
                     true,
                     session.tab == Tab::Changes,
@@ -304,8 +323,8 @@ impl ScanDiskApp {
         });
         group(ui, text::GUI_GROUP_PANEL, |ui| {
             for (mode, icon, label) in [
-                (ChartMode::Folders, "◔", text::GUI_RB_CHART_FOLDERS),
-                (ChartMode::Types, "🏷", text::GUI_RB_CHART_TYPES),
+                (ChartMode::Folders, Icon::Ring, text::GUI_RB_CHART_FOLDERS),
+                (ChartMode::Types, Icon::Tag, text::GUI_RB_CHART_TYPES),
             ] {
                 let selected = session.show_chart && session.chart.mode == mode;
                 if big_button(ui, icon, label, true, selected).clicked() {
@@ -315,7 +334,15 @@ impl ScanDiskApp {
                     session.tab = Tab::Tree;
                 }
             }
-            if big_button(ui, "▦", text::GUI_RB_SIZE_MAP, true, session.show_treemap).clicked() {
+            if big_button(
+                ui,
+                Icon::SizeMap,
+                text::GUI_RB_SIZE_MAP,
+                true,
+                session.show_treemap,
+            )
+            .clicked()
+            {
                 session.show_treemap = !session.show_treemap;
                 session.tab = Tab::Tree;
             }
@@ -327,8 +354,8 @@ impl ScanDiskApp {
     fn size_buttons(&mut self, ui: &mut egui::Ui) {
         let mut changed = false;
         for (basis, icon, label) in [
-            (SizeKind::Logical, "📏", text::GUI_RB_LOGICAL),
-            (SizeKind::Allocated, "🧱", text::GUI_RB_ALLOCATED),
+            (SizeKind::Logical, Icon::Ruler, text::GUI_RB_LOGICAL),
+            (SizeKind::Allocated, Icon::Blocks, text::GUI_RB_ALLOCATED),
         ] {
             if big_button(ui, icon, label, true, self.display.basis == basis).clicked() {
                 changed |= self.display.basis != basis;
@@ -336,8 +363,8 @@ impl ScanDiskApp {
             }
         }
         for (units, icon, label) in [
-            (UnitSystem::Binary, "²", text::GUI_RB_BINARY),
-            (UnitSystem::Decimal, "⑩", text::GUI_RB_DECIMAL),
+            (UnitSystem::Binary, Icon::Binary, text::GUI_RB_BINARY),
+            (UnitSystem::Decimal, Icon::Decimal, text::GUI_RB_DECIMAL),
         ] {
             if big_button(ui, icon, label, true, self.display.units == units).clicked() {
                 changed |= self.display.units != units;
@@ -353,18 +380,18 @@ impl ScanDiskApp {
         let enabled = self.session.is_some() && !self.busy() && self.export_rx.is_none();
         let scope = self.ribbon_export_scope();
         group(ui, text::GUI_GROUP_REPORT, |ui| {
-            if big_button(ui, "📕", text::GUI_RB_PDF, enabled, false).clicked() {
+            if big_button(ui, Icon::Report, text::GUI_RB_PDF, enabled, false).clicked() {
                 self.export(ExportKind::Pdf, scope);
             }
-            if big_button(ui, "📄", text::GUI_RB_HTML, enabled, false).clicked() {
+            if big_button(ui, Icon::Report, text::GUI_RB_HTML, enabled, false).clicked() {
                 self.export(ExportKind::Html, scope);
             }
         });
         group(ui, text::GUI_GROUP_DATA, |ui| {
-            if big_button(ui, "📊", text::GUI_RB_CSV, enabled, false).clicked() {
+            if big_button(ui, Icon::Table, text::GUI_RB_CSV, enabled, false).clicked() {
                 self.export(ExportKind::Csv, scope);
             }
-            if big_button(ui, "🧾", text::GUI_RB_JSON, enabled, false).clicked() {
+            if big_button(ui, Icon::Code, text::GUI_RB_JSON, enabled, false).clicked() {
                 self.export(ExportKind::Json, scope);
             }
         });
@@ -430,7 +457,7 @@ impl ScanDiskApp {
 
     fn help_tab(&mut self, ui: &mut egui::Ui) {
         group(ui, text::GUI_GROUP_HELP, |ui| {
-            if big_button(ui, "ℹ", text::GUI_RB_NEWS, true, self.news.is_some()).clicked() {
+            if big_button(ui, Icon::Info, text::GUI_RB_NEWS, true, self.news.is_some()).clicked() {
                 self.news = Some(crate::help::all());
             }
             ui.label(
@@ -446,11 +473,19 @@ impl ScanDiskApp {
             for (pref, icon, label) in [
                 (
                     egui::ThemePreference::System,
-                    "🖥",
+                    Icon::Monitor,
                     text::GUI_RB_THEME_SYSTEM,
                 ),
-                (egui::ThemePreference::Light, "☀", text::GUI_RB_THEME_LIGHT),
-                (egui::ThemePreference::Dark, "🌙", text::GUI_RB_THEME_DARK),
+                (
+                    egui::ThemePreference::Light,
+                    Icon::Sun,
+                    text::GUI_RB_THEME_LIGHT,
+                ),
+                (
+                    egui::ThemePreference::Dark,
+                    Icon::Moon,
+                    text::GUI_RB_THEME_DARK,
+                ),
             ] {
                 if big_button(ui, icon, label, true, self.theme == pref).clicked() {
                     changed |= self.theme != pref;

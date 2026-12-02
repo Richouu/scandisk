@@ -116,30 +116,6 @@ pub fn age_color(bucket: scandisk_core::filter::AgeBucket) -> Color32 {
     }
 }
 
-/// Icône d'une catégorie de fichiers.
-pub fn category_icon(category: Category) -> &'static str {
-    match category {
-        Category::Video => "🎬",
-        Category::Image => "🖼",
-        Category::Audio => "🎵",
-        Category::Archive => "📦",
-        Category::Mail => "✉",
-        Category::Document => "📄",
-        Category::DiskImage => "💿",
-        Category::Program => "⚙",
-        Category::Database => "🗄",
-        Category::Backup => "💾",
-        Category::Temporary => "🧹",
-        Category::Games => "🎮",
-        Category::Development => "🛠",
-        Category::Font => "🔤",
-        Category::AppData => "🗃",
-        Category::System => "🖥",
-        Category::Trash => "🗑",
-        Category::Other => "📃",
-    }
-}
-
 /// Couleur d'occupation d'un volume : l'accent tant que tout va bien, l'orange au-delà de
 /// 90 % et le rouge à 95 % (un disque rempli à 82 % n'est pas une alerte).
 pub fn usage_color(fraction: f32) -> Color32 {

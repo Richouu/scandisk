@@ -20,6 +20,7 @@ use scandisk_core::units::format_percent;
 use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::format;
+use crate::icons::{self, Icon};
 use crate::style;
 use crate::view::{DisplayOptions, MenuState, ViewAction, context_menu};
 
@@ -331,19 +332,22 @@ impl ChartView {
     ) {
         ui.horizontal(|ui| {
             if let Some(parent) = tree.get(folder).parent()
-                && ui
-                    .small_button(text::GUI_CHART_PARENT)
-                    .on_hover_text(text::GUI_CHART_PARENT_HINT)
-                    .clicked()
+                && icons::icon_button(ui, Icon::Up, text::GUI_CHART_PARENT_HINT).clicked()
             {
                 events.push(ChartEvent::Select(parent));
             }
-            ui.selectable_value(
-                &mut self.mode,
-                ChartMode::Folders,
-                text::GUI_CHART_MODE_FOLDERS,
-            );
-            ui.selectable_value(&mut self.mode, ChartMode::Types, text::GUI_CHART_MODE_TYPES);
+            for (mode, icon, label) in [
+                (
+                    ChartMode::Folders,
+                    Icon::Folder,
+                    text::GUI_CHART_MODE_FOLDERS,
+                ),
+                (ChartMode::Types, Icon::Grid, text::GUI_CHART_MODE_TYPES),
+            ] {
+                if icons::selectable(ui, self.mode == mode, icon, label).clicked() {
+                    self.mode = mode;
+                }
+            }
             ui.add_space(6.0);
             ui.label(egui::RichText::new(tree.path(folder).to_string_lossy()).strong());
             let basis = match opts.basis {
@@ -563,7 +567,7 @@ fn label_lines(tree: &Tree, placed: &Placed, total: u64, opts: DisplayOptions) -
         ),
         Item::Folder(SliceKind::Unscanned) => text::GUI_CHART_UNSCANNED.to_string(),
         Item::Folder(SliceKind::Free) => text::GUI_CHART_FREE.to_string(),
-        Item::Type(category) => format!("{} {}", style::category_icon(category), category.label()),
+        Item::Type(category) => category.label().to_string(),
         Item::OtherTypes { count } => format!(
             "{} ({} {})",
             text::GUI_CHART_OTHER_TYPES,

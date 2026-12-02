@@ -12,7 +12,7 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::file_list::FileList;
 use crate::format;
-use crate::style;
+use crate::icons::{self, Icon};
 use crate::view::{DisplayOptions, MenuState, ViewAction};
 
 /// Nombre de fichiers listés.
@@ -209,14 +209,21 @@ impl SearchView {
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.category, None, text::GUI_SEARCH_ALL_TYPES);
                         for category in Category::ALL {
-                            let label =
-                                format!("{}  {}", style::category_icon(category), category.label());
-                            ui.selectable_value(&mut self.category, Some(category), label);
+                            if icons::selectable(
+                                ui,
+                                self.category == Some(category),
+                                icons::category(category),
+                                category.label(),
+                            )
+                            .clicked()
+                            {
+                                self.category = Some(category);
+                            }
                         }
                     });
             });
             ui.add_space(8.0);
-            if ui.button(text::GUI_SEARCH_CLEAR).clicked() {
+            if icons::button(ui, Icon::Close, text::GUI_SEARCH_CLEAR).clicked() {
                 self.pattern.clear();
                 self.min_size.clear();
                 self.date = DatePreset::Any;

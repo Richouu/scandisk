@@ -19,6 +19,7 @@ mod format;
 mod help;
 mod home;
 mod icon;
+mod icons;
 mod prefs;
 mod search_view;
 mod style;

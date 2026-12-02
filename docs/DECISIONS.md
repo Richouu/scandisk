@@ -465,6 +465,7 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 
 - **Palette** : une seule couleur d'accent, le bleu `#3b5bdb` (au lieu du turquoise), et des gris neutres. Les couleurs vives sont réservées aux données (une couleur fixe par type de fichier, déjà commune à la fenêtre et au rapport HTML). L'orange et le rouge ne servent plus qu'aux alertes : la jauge d'un disque reste bleue jusqu'à 90 %, puis passe à l'orange, et au rouge à 95 % (avant : orange dès 75 %, si bien qu'un disque rempli à 82 % avait l'air en danger). Sélection et survol en bleu très pâle plutôt qu'en turquoise saturé.
 - **Texte** : trois tailles, 20 px pour la taille clé, 13 px pour le texte et 12 px pour le texte secondaire (avant : 14,5 px partout et 22 px pour le titre). Espacements de 4, 8 et 16 px. La police reste celle d'egui : charger Inter ou Segoe UI demanderait d'embarquer un fichier de police, pour un gain faible.
+- **Icônes dessinées** (`icons.rs`) : un seul jeu d'icônes au trait, d'une couleur, tracées avec le `Painter` d'egui dans un carré de 16 px (lignes, arcs, rectangles arrondis), à la place de tous les emoji (ruban, onglets, menus, lignes du tableau, catégories, lecteurs). L'affichage devient identique sous Windows et sous Linux, police emoji installée ou non. Les boutons passent par les « atomes » d'egui 0.37 (`Atom::custom`), qui réservent la place de l'icône dans le bouton. Écarté : `egui-phosphor`, une nouvelle crate. Dans le tableau, les dossiers sont en bleu d'accent et les fichiers en gris.
 
 ## Pistes pour une prochaine version
 

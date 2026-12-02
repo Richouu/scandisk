@@ -12,6 +12,7 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::file_list::{FileList, header, row_background};
 use crate::format;
+use crate::icons;
 use crate::style;
 use crate::view::{
     DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, percent_bar, triangle,
@@ -227,8 +228,7 @@ impl TypesView {
                 self.files = None;
             }
             response.on_hover_text(format!(
-                "{} {}\n{} · {} {}",
-                style::category_icon(category),
+                "{}\n{} · {} {}",
                 category.label(),
                 format_size(total.size(opts.basis), opts.units),
                 format_percent(total.size(opts.basis), whole),
@@ -312,12 +312,14 @@ impl TypesView {
             let swatch =
                 Rect::from_center_size(Pos2::new(text_x + 5.0, rect.center().y), Vec2::splat(10.0));
             name_painter.rect_filled(swatch, 3.0, category_color);
-            name_painter.text(
-                Pos2::new(text_x + 16.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                style::category_icon(row.category),
-                font.clone(),
-                color,
+            icons::paint(
+                &name_painter,
+                Rect::from_min_size(
+                    Pos2::new(text_x + 16.0, rect.center().y - icons::SIZE / 2.0),
+                    Vec2::splat(icons::SIZE),
+                ),
+                icons::category(row.category),
+                ui.visuals().weak_text_color(),
             );
             text_x += 40.0;
         }

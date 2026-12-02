@@ -11,6 +11,7 @@ use scandisk_core::{Machine, NodeId, Tree, format_size, text};
 
 use crate::file_list::{header, row_background};
 use crate::format;
+use crate::icons::{self, Icon};
 use crate::view::{DisplayOptions, INDENT, ROW_HEIGHT, ViewAction, triangle};
 
 /// Colonnes numériques : avant, maintenant, écart.
@@ -146,7 +147,7 @@ impl ChangesView {
                 .weak(),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(text::GUI_CHANGES_CLOSE).clicked() {
+                if icons::button(ui, Icon::Close, text::GUI_CHANGES_CLOSE).clicked() {
                     keep = false;
                 }
             });
