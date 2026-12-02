@@ -58,6 +58,10 @@ pub struct Prefs {
     pub export_with_files: bool,
     /// Niveaux de sous-dossiers exportés (0 : tous).
     pub export_levels: u32,
+    /// Taille du contenu et position de la fenêtre, en pixels logiques (absentes au
+    /// premier lancement). Pas mises à jour quand la fenêtre est agrandie au maximum.
+    pub window_size: Option<[f32; 2]>,
+    pub window_position: Option<[f32; 2]>,
 }
 
 impl Default for Prefs {
@@ -78,6 +82,8 @@ impl Default for Prefs {
             export_full_tree: true,
             export_with_files: false,
             export_levels: 1,
+            window_size: None,
+            window_position: None,
         }
     }
 }

@@ -5,7 +5,7 @@ use std::fs::{DirEntry, Metadata};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use super::{FileId, FileInfo, MountTable, Space, Volume, VolumeKind};
+use super::{FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind};
 use crate::machine::Machine;
 
 /// Taille d'un bloc pour `st_blocks` (toujours 512 octets, quelle que soit la taille de
@@ -285,6 +285,12 @@ pub fn is_elevated() -> bool {
 /// Sans objet sous Unix (voir [`is_elevated`]).
 pub fn relaunch_elevated(_args: &[String]) -> std::io::Result<()> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
+/// Écran d'une fenêtre : inconnu sous Linux (Wayland ne donne pas la position des
+/// fenêtres, et les gestionnaires de fenêtres X11 gardent celles-ci accessibles).
+pub fn work_area(_window: ScreenRect, _title: [i32; 2]) -> Option<(ScreenRect, bool)> {
+    None
 }
 
 // --- Poste et session -------------------------------------------------------------------

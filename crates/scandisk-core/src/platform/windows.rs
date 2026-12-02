@@ -22,9 +22,14 @@ use windows_sys::Win32::Storage::FileSystem::{
     OPEN_EXISTING,
 };
 
-use super::{FileId, FileInfo, MountTable, Space, Volume, VolumeKind, round_up};
+use super::{FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind, round_up};
 use crate::machine::Machine;
 use crate::mft::{self, MftEntry, MftError, apply_fixups, parse_record};
+use windows_sys::Win32::Foundation::{POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
+    MonitorFromPoint, MonitorFromRect,
+};
 use windows_sys::Win32::NetworkManagement::NetManagement::{
     NetApiBufferFree, NetUserGetInfo, USER_INFO_10,
 };
@@ -540,6 +545,57 @@ fn store(entries: &mut [MftEntry], index: usize, parsed: mft::ParsedRecord) {
     } else {
         mft::merge_into(slot, parsed.entry);
     }
+}
+
+// --- Écrans -------------------------------------------------------------------------
+
+/// Zone de travail (l'écran sans la barre des tâches) de l'écran le plus proche de
+/// `window`, et si `title` (un point de la barre de titre) est sur un écran : sinon, la
+/// fenêtre ne peut plus être attrapée. Pixels physiques du bureau.
+pub fn work_area(window: ScreenRect, title: [i32; 2]) -> Option<(ScreenRect, bool)> {
+    let rect = RECT {
+        left: window[0],
+        top: window[1],
+        right: window[0].saturating_add(window[2]),
+        bottom: window[1].saturating_add(window[3]),
+    };
+    // SAFETY: rectangle local, lu pendant l'appel ; un écran n'a pas de poignée à fermer.
+    let monitor = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) };
+    if monitor.is_null() {
+        return None;
+    }
+    let empty = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let mut info = MONITORINFO {
+        cbSize: u32::try_from(std::mem::size_of::<MONITORINFO>()).ok()?,
+        rcMonitor: empty,
+        rcWork: empty,
+        dwFlags: 0,
+    };
+    // SAFETY: poignée d'écran valide ; `info` est une sortie locale, `cbSize` renseigné.
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+        return None;
+    }
+    let point = POINT {
+        x: title[0],
+        y: title[1],
+    };
+    // SAFETY: simple question au système, sur un point passé par valeur.
+    let reachable = !unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONULL) }.is_null();
+    let work = info.rcWork;
+    Some((
+        [
+            work.left,
+            work.top,
+            work.right - work.left,
+            work.bottom - work.top,
+        ],
+        reachable,
+    ))
 }
 
 // --- Poste et session ----------------------------------------------------------------

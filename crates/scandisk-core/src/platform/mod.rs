@@ -8,7 +8,9 @@
 //! - `mount_table` : points de montage connus et montages réseau ;
 //! - `default_excluded` : dossiers ignorés par défaut ;
 //! - `modified_secs` : date de modification en secondes Unix ;
-//! - `list_volumes` : volumes montés / lecteurs, avec leur espace total et libre.
+//! - `list_volumes` : volumes montés / lecteurs, avec leur espace total et libre ;
+//! - `machine` : nom de l'ordinateur et session de l'utilisateur ;
+//! - `work_area` : écran d'une fenêtre (Windows ; inconnu ailleurs).
 
 #[cfg(unix)]
 mod unix;
@@ -85,6 +87,9 @@ pub struct Volume {
     /// `None` si l'espace n'a pas pu être lu (ou volume réseau non interrogé).
     pub space: Option<Space>,
 }
+
+/// Rectangle du bureau en pixels physiques : gauche, haut, largeur, hauteur.
+pub type ScreenRect = [i32; 4];
 
 /// Arrondit `size` au multiple supérieur de `unit` (unit = 0 : inchangé).
 pub fn round_up(size: u64, unit: u64) -> u64 {

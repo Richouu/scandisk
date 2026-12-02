@@ -41,6 +41,7 @@ use crate::style;
 use crate::treemap_view::{TreemapEvent, TreemapView};
 use crate::types_view::TypesView;
 use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction};
+use crate::window;
 use scandisk_core::chart::DiskShare;
 
 /// Délai avant d'enregistrer des préférences modifiées.
@@ -209,17 +210,17 @@ pub struct ScanDiskApp {
     portable: bool,
     /// Droits administrateur (Windows) : sans eux, pas de lecture directe de la MFT.
     elevated: bool,
+    /// La fenêtre a été adaptée à son écran (une fois, dès que l'écran est connu).
+    window_checked: bool,
+    /// Dernière taille du contenu et position de la fenêtre, en pixels logiques.
+    window_size: Option<[f32; 2]>,
+    window_position: Option<[f32; 2]>,
 }
 
 impl ScanDiskApp {
-    /// `initial` : dossier à analyser dès le démarrage ; `start_tab` : onglet ouvert.
-    /// Les préférences enregistrées sont relues et appliquées.
-    pub fn new(initial: Option<PathBuf>, start_tab: Tab, ctx: &egui::Context) -> ScanDiskApp {
-        ScanDiskApp::with_prefs(initial, start_tab, ctx, Prefs::load(), true)
-    }
-
-    /// Construction avec des préférences données ; `persist` : les enregistrer quand
-    /// elles changent (désactivé dans les tests).
+    /// `initial` : dossier à analyser dès le démarrage ; `start_tab` : onglet ouvert ;
+    /// `prefs` : préférences à appliquer ; `persist` : les enregistrer quand elles
+    /// changent (désactivé dans les tests).
     pub fn with_prefs(
         initial: Option<PathBuf>,
         start_tab: Tab,
@@ -276,6 +277,9 @@ impl ScanDiskApp {
             ribbon_tab: RibbonTab::default(),
             portable: crate::prefs::is_portable(),
             elevated: platform::is_elevated(),
+            window_checked: false,
+            window_size: None,
+            window_position: None,
         };
         app.refresh_volumes();
         let is_snapshot = initial
@@ -455,6 +459,12 @@ impl ScanDiskApp {
                 .map_or(0, |n| u32::try_from(n).unwrap_or(0)),
             ..self.prefs.clone()
         };
+        if self.window_size.is_some() {
+            prefs.window_size = self.window_size;
+        }
+        if self.window_position.is_some() {
+            prefs.window_position = self.window_position;
+        }
         if let Some(session) = &self.session {
             prefs.show_size_map = session.show_treemap;
             prefs.show_chart = session.show_chart;
@@ -909,6 +919,7 @@ impl eframe::App for ScanDiskApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame_ui(ui);
         let ctx = ui.ctx().clone();
+        self.track_window(&ctx);
         self.sync_prefs(&ctx, false);
     }
 
@@ -920,6 +931,62 @@ impl eframe::App for ScanDiskApp {
 }
 
 impl ScanDiskApp {
+    /// Dès que l'écran est connu, une fois : fenêtre trop grande réduite et centrée,
+    /// fenêtre perdue hors des écrans ramenée (voir [`window::fit`]). Ensuite, sa taille
+    /// et sa position sont notées pour les préférences, sauf agrandie ou réduite.
+    fn track_window(&mut self, ctx: &egui::Context) {
+        let info = ctx.input(|i| i.viewport().clone());
+        let inner = ctx.content_rect().size();
+        if !self.window_checked {
+            let Some(monitor) = info.monitor_size else {
+                return;
+            };
+            self.window_checked = true;
+            let ppp = ctx.pixels_per_point();
+            let px = |v: f32| (v * ppp).round() as i32;
+            let area = info.outer_rect.and_then(|o| {
+                platform::work_area(
+                    [px(o.min.x), px(o.min.y), px(o.width()), px(o.height())],
+                    [px(o.center().x), px(o.min.y + window::TITLE_PROBE)],
+                )
+            });
+            // Sans l'origine de l'écran (Linux), seule la taille est corrigée.
+            let (screen, outer, reachable) = match area {
+                Some((r, reachable)) => (
+                    egui::Rect::from_min_size(
+                        egui::pos2(r[0] as f32 / ppp, r[1] as f32 / ppp),
+                        egui::vec2(r[2] as f32 / ppp, r[3] as f32 / ppp),
+                    ),
+                    info.outer_rect,
+                    reachable,
+                ),
+                None => (
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, monitor),
+                    None,
+                    true,
+                ),
+            };
+            if let Some((size, position)) = window::fit(inner, outer, screen, reachable) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                if let Some(position) = position {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(position));
+                }
+            }
+            return;
+        }
+        let special = [info.maximized, info.minimized, info.fullscreen]
+            .into_iter()
+            .any(|state| state == Some(true));
+        if special {
+            return;
+        }
+        let zoom = ctx.zoom_factor();
+        self.window_size = Some((inner * zoom).into());
+        if let Some(outer) = info.outer_rect {
+            self.window_position = Some((outer.min.to_vec2() * zoom).into());
+        }
+    }
+
     /// Une image complète de l'interface (séparée d'eframe pour les tests sans fenêtre).
     fn frame_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
