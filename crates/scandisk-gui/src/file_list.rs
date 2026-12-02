@@ -3,9 +3,11 @@
 //! l'arborescence, clic droit = actions.
 
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
+use scandisk_core::filter::now_secs;
 use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::format;
+use crate::style;
 use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, context_menu};
 
 /// Largeurs des colonnes : taille, allouée, date (l'emplacement prend le reste).
@@ -62,7 +64,7 @@ impl FileList {
             .show_rows(ui, ROW_HEIGHT, files.len(), |ui, range| {
                 for index in range {
                     if let Some(&id) = files.get(index) {
-                        self.file_row(ui, tree, index, id, &widths, opts, menu, actions);
+                        self.file_row(ui, tree, id, &widths, opts, menu, actions);
                     }
                 }
             });
@@ -73,7 +75,6 @@ impl FileList {
         &mut self,
         ui: &mut egui::Ui,
         tree: &Tree,
-        index: usize,
         id: NodeId,
         widths: &[f32],
         opts: DisplayOptions,
@@ -87,24 +88,17 @@ impl FileList {
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
         let selected = self.selected == Some(id);
-        row_background(
-            &painter,
-            rect,
-            index,
-            selected,
-            response.hovered(),
-            &visuals,
-        );
+        row_background(&painter, rect, selected, response.hovered(), &visuals);
         let color = if selected {
             visuals.selection.stroke.color
         } else {
             visuals.text_color()
         };
-        let font = FontId::proportional(13.5);
+        let font = FontId::proportional(style::BODY_SIZE);
         let values = [
             format_size(node.logical, opts.units),
             format_size(node.allocated, opts.units),
-            format::date(node.modified_secs()),
+            format::relative_date(node.modified_secs(), now_secs()),
             tree.path(id).to_string_lossy().into_owned(),
         ];
         let mut x = rect.left();
@@ -157,9 +151,13 @@ pub(crate) fn header(
     );
     let visuals = ui.visuals().clone();
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
-    let font = FontId::proportional(13.0);
-    let color = visuals.strong_text_color();
+    painter.hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        visuals.widgets.noninteractive.bg_stroke,
+    );
+    let font = FontId::proportional(style::BODY_SIZE);
+    let color = visuals.weak_text_color();
     if first_width > 0.0 {
         painter.text(
             Pos2::new(rect.left() + 8.0, rect.center().y),
@@ -194,19 +192,21 @@ pub(crate) fn header(
     }
 }
 
+/// Fond d'une ligne : rien au repos (pas de lignes alternées), un fond léger au survol
+/// et à la sélection.
 pub(crate) fn row_background(
     painter: &egui::Painter,
     rect: Rect,
-    index: usize,
     selected: bool,
     hovered: bool,
     visuals: &egui::Visuals,
 ) {
-    if selected {
-        painter.rect_filled(rect, 0.0, visuals.selection.bg_fill);
+    let fill = if selected {
+        visuals.selection.bg_fill
     } else if hovered {
-        painter.rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
-    } else if index % 2 == 1 {
-        painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
-    }
+        visuals.widgets.hovered.weak_bg_fill
+    } else {
+        return;
+    };
+    painter.rect_filled(rect.shrink2(Vec2::new(2.0, 1.0)), 4.0, fill);
 }

@@ -12,6 +12,7 @@ use scandisk_core::{Machine, NodeId, Tree, format_size, text};
 use crate::file_list::{header, row_background};
 use crate::format;
 use crate::icons::{self, Icon};
+use crate::style;
 use crate::view::{DisplayOptions, INDENT, ROW_HEIGHT, ViewAction, triangle};
 
 /// Colonnes numériques : avant, maintenant, écart.
@@ -200,7 +201,7 @@ impl ChangesView {
                     let Some(node) = node_at(diff, &row.path) else {
                         continue;
                     };
-                    self.row(ui, tree, diff, index, row, node, name_width, opts, actions);
+                    self.row(ui, tree, diff, row, node, name_width, opts, actions);
                 }
             });
         true
@@ -212,7 +213,6 @@ impl ChangesView {
         ui: &mut egui::Ui,
         tree: &Tree,
         diff: &DiffNode,
-        index: usize,
         row: &Row,
         node: &DiffNode,
         name_width: f32,
@@ -223,9 +223,9 @@ impl ChangesView {
             ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), Sense::click());
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
-        row_background(&painter, rect, index, false, response.hovered(), &visuals);
+        row_background(&painter, rect, false, response.hovered(), &visuals);
         let color = visuals.text_color();
-        let font = FontId::proportional(13.5);
+        let font = FontId::proportional(style::BODY_SIZE);
         let x0 = rect.left() + 6.0 + row.depth as f32 * INDENT;
         let expanded = self.expanded.contains(&row.path);
         if !node.children.is_empty() {

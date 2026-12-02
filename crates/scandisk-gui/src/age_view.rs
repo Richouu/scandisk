@@ -123,27 +123,20 @@ impl AgeView {
             text::GUI_COL_AGE,
         );
         ui.spacing_mut().item_spacing.y = 0.0;
-        for (index, &(bucket, total)) in stats.iter().enumerate() {
+        for &(bucket, total) in stats.iter() {
             let (rect, response) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), Sense::click());
             self.bucket_rects.push((bucket, rect));
             let visuals = ui.visuals().clone();
             let painter = ui.painter_at(rect);
             let selected = self.selected == Some(bucket);
-            row_background(
-                &painter,
-                rect,
-                index,
-                selected,
-                response.hovered(),
-                &visuals,
-            );
+            row_background(&painter, rect, selected, response.hovered(), &visuals);
             let color = if selected {
                 visuals.selection.stroke.color
             } else {
                 visuals.text_color()
             };
-            let font = FontId::proportional(13.5);
+            let font = FontId::proportional(style::BODY_SIZE);
             let swatch = Rect::from_center_size(
                 Pos2::new(rect.left() + 14.0, rect.center().y),
                 Vec2::splat(10.0),

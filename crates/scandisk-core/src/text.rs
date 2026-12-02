@@ -231,6 +231,18 @@ pub const GUI_TREEMAP_HINT: &str =
     "Clic : sélectionner · Double-clic : entrer dans le dossier · Clic droit : actions";
 pub const GUI_TREEMAP_ZOOM: &str = "Entrer dans ce dossier";
 pub const GUI_TREEMAP_LEGEND: &str = "Couleur selon le type :";
+pub const GUI_MODIFIED_ON: &str = "Modifié le";
+pub const GUI_BADGE_OLD_WINDOWS: &str = "ancienne installation";
+pub const GUI_DATE_TODAY: &str = "aujourd'hui";
+pub const GUI_DATE_YESTERDAY: &str = "hier";
+pub const GUI_DATE_AGO: &str = "il y a";
+pub const GUI_DATE_DAYS: &str = "j";
+pub const GUI_DATE_WEEKS: &str = "sem.";
+pub const GUI_DATE_MONTHS: &str = "mois";
+pub const GUI_MONTHS_SHORT: [&str; 12] = [
+    "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
+    "déc.",
+];
 pub const GUI_TREEMAP_EMPTY: &str = "Rien à afficher : dossier vide.";
 pub const GUI_TREEMAP_OF_VIEW: &str = "de la vue";
 pub const GUI_TREEMAP_WAIT: &str = "La carte s'affichera à la fin de l'analyse.";

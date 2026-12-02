@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 use scandisk_core::analysis::SizeKind;
 use scandisk_core::export::flag_labels;
+use scandisk_core::filter::now_secs;
 use scandisk_core::units::format_percent;
 use scandisk_core::{NodeFlags, NodeId, Tree, UnitSystem, format_size, text};
 
+use crate::file_list::row_background;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
@@ -40,11 +42,15 @@ const COLUMNS: [(Column, &str, f32); 7] = [
     (Column::Name, text::GUI_COL_NAME, 0.0),
     (Column::Size, text::GUI_COL_SIZE, 92.0),
     (Column::Allocated, text::GUI_COL_ALLOCATED, 92.0),
-    (Column::Percent, text::GUI_COL_PERCENT, 150.0),
+    (Column::Percent, text::GUI_COL_PERCENT, 130.0),
     (Column::Files, text::GUI_COL_FILES, 82.0),
     (Column::Dirs, text::GUI_COL_DIRS, 76.0),
-    (Column::Modified, text::GUI_COL_MODIFIED, 128.0),
+    (Column::Modified, text::GUI_COL_MODIFIED, 112.0),
 ];
+/// Colonnes secondaires, ajoutées dans cet ordre tant que le nom garde `NAME_COMFORT` :
+/// rien n'est coupé sur un écran de 1366 px, et tout est visible sur un grand écran.
+const OPTIONAL: [Column; 3] = [Column::Files, Column::Allocated, Column::Dirs];
+const NAME_COMFORT: f32 = 320.0;
 
 /// Réglages d'affichage partagés avec le reste de l'application.
 #[derive(Debug, Clone, Copy)]
@@ -313,7 +319,7 @@ impl TreeView {
         let output = area.show_rows(ui, ROW_HEIGHT, total, |ui, range| {
             for index in range {
                 if let Some(&row) = self.rows.get(index) {
-                    self.row(ui, tree, index, row, &widths, opts, menu, actions);
+                    self.row(ui, tree, row, &widths, opts, menu, actions);
                 }
             }
         });
@@ -327,10 +333,17 @@ impl TreeView {
         );
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals().clone();
-        painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
-        let font = FontId::proportional(13.0);
+        painter.hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            visuals.widgets.noninteractive.bg_stroke,
+        );
+        let font = FontId::proportional(style::BODY_SIZE);
         let mut x = rect.left();
         for (i, (column, label, _)) in COLUMNS.iter().enumerate() {
+            if widths[i] == 0.0 {
+                continue;
+            }
             let cell = Rect::from_min_size(
                 Pos2::new(x, rect.top()),
                 Vec2::new(widths[i], rect.height()),
@@ -358,7 +371,11 @@ impl TreeView {
                     Align2::RIGHT_CENTER,
                 )
             };
-            let color = visuals.strong_text_color();
+            let color = if sorted {
+                visuals.strong_text_color()
+            } else {
+                visuals.weak_text_color()
+            };
             let text_rect =
                 painter
                     .with_clip_rect(cell)
@@ -375,11 +392,6 @@ impl TreeView {
                     color,
                 ));
             }
-            painter.vline(
-                cell.right(),
-                cell.y_range(),
-                visuals.widgets.noninteractive.bg_stroke,
-            );
             x += widths[i];
         }
     }
@@ -389,7 +401,6 @@ impl TreeView {
         &mut self,
         ui: &mut egui::Ui,
         tree: &Tree,
-        index: usize,
         row: Row,
         widths: &[f32; 7],
         opts: DisplayOptions,
@@ -403,13 +414,7 @@ impl TreeView {
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
         let selected = self.selected == Some(row.id);
-        if selected {
-            painter.rect_filled(rect, 0.0, visuals.selection.bg_fill);
-        } else if response.hovered() {
-            painter.rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
-        } else if index % 2 == 1 {
-            painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
-        }
+        row_background(&painter, rect, selected, response.hovered(), &visuals);
         let color = if selected {
             visuals.selection.stroke.color
         } else if node.flags.contains(NodeFlags::ERROR) {
@@ -423,9 +428,9 @@ impl TreeView {
         } else {
             visuals.text_color()
         };
-        let font = FontId::proportional(13.5);
+        let font = FontId::proportional(style::BODY_SIZE);
 
-        // Colonne « Nom » : indentation, triangle, icône, nom et indicateurs.
+        // Colonne « Nom » : indentation, triangle, icône, nom et pastilles.
         let name_cell = Rect::from_min_size(rect.min, Vec2::new(widths[0], rect.height()));
         let arrow_x = name_cell.left() + 6.0 + f32::from(row.depth) * INDENT;
         if row.has_children {
@@ -445,15 +450,11 @@ impl TreeView {
                 ui.visuals().weak_text_color(),
             )
         };
-        let mut name = if row.id == NodeId::ROOT {
+        let name = if row.id == NodeId::ROOT {
             tree.root_path().to_string_lossy().into_owned()
         } else {
             node.name().to_string_lossy().into_owned()
         };
-        let labels = flag_labels(node.flags);
-        if !labels.is_empty() {
-            name.push_str(&format!("  [{}]", labels.join(", ")));
-        }
         let name_painter = painter.with_clip_rect(name_cell.shrink2(Vec2::new(2.0, 0.0)));
         let text_x = arrow_x + INDENT;
         icons::paint(
@@ -465,13 +466,23 @@ impl TreeView {
             icon,
             icon_color,
         );
-        name_painter.text(
+        let name_rect = name_painter.text(
             Pos2::new(text_x + 22.0, rect.center().y),
             Align2::LEFT_CENTER,
             name,
             font.clone(),
             color,
         );
+        let mut badge_x = name_rect.right() + 8.0;
+        for (label, tone) in badges(node, row.id) {
+            badge_x += badge(
+                &name_painter,
+                Pos2::new(badge_x, rect.center().y),
+                label,
+                tone,
+                &visuals,
+            ) + 6.0;
+        }
 
         // Colonnes numériques.
         let parent_size = node
@@ -485,8 +496,12 @@ impl TreeView {
         } else {
             (String::new(), String::new())
         };
+        let now = now_secs();
         let mut x = name_cell.right();
         for (i, (column, _, _)) in COLUMNS.iter().enumerate().skip(1) {
+            if widths[i] == 0.0 {
+                continue;
+            }
             let cell = Rect::from_min_size(
                 Pos2::new(x, rect.top()),
                 Vec2::new(widths[i], rect.height()),
@@ -508,7 +523,7 @@ impl TreeView {
                 }
                 Column::Files => files.clone(),
                 Column::Dirs => dirs.clone(),
-                Column::Modified => format::date(node.modified_secs()),
+                Column::Modified => format::relative_date(node.modified_secs(), now),
                 Column::Name => String::new(),
             };
             // Toutes les valeurs sont alignées à droite (le pourcentage aussi, après sa barre).
@@ -545,7 +560,12 @@ impl TreeView {
             self.toggle(row.id);
         }
         let response = if response.hovered() {
-            response.on_hover_text(tree.path(row.id).to_string_lossy())
+            let modified = format::date(node.modified_secs());
+            response.on_hover_text(format!(
+                "{}\n{} {modified}",
+                tree.path(row.id).to_string_lossy(),
+                text::GUI_MODIFIED_ON
+            ))
         } else {
             response
         };
@@ -652,13 +672,23 @@ pub(crate) fn context_menu(
 }
 
 /// Largeurs des colonnes : fixes pour les valeurs, le reste pour le nom.
+/// Une colonne secondaire masquée a une largeur nulle.
 fn column_widths(available: f32) -> [f32; 7] {
-    let fixed: f32 = COLUMNS.iter().map(|(_, _, w)| w).sum();
     let mut widths = [0.0; 7];
-    for (i, (_, _, w)) in COLUMNS.iter().enumerate() {
-        widths[i] = *w;
+    for (i, (column, _, w)) in COLUMNS.iter().enumerate() {
+        if !OPTIONAL.contains(column) {
+            widths[i] = *w;
+        }
     }
-    widths[0] = (available - fixed).max(NAME_MIN_WIDTH);
+    for column in OPTIONAL {
+        if let Some(i) = COLUMNS.iter().position(|(c, _, _)| *c == column) {
+            let used: f32 = widths.iter().sum();
+            if available - used - COLUMNS[i].2 >= NAME_COMFORT {
+                widths[i] = COLUMNS[i].2;
+            }
+        }
+    }
+    widths[0] = (available - widths.iter().sum::<f32>()).max(NAME_MIN_WIDTH);
     widths
 }
 
@@ -710,10 +740,10 @@ pub(crate) fn percent_bar(
     // Barre fine à gauche, texte du pourcentage à droite (voir `PERCENT_TEXT_WIDTH`) :
     // le texte ne se superpose jamais à la barre.
     let bar = Rect::from_min_max(
-        Pos2::new(cell.left() + 8.0, cell.center().y - 4.0),
-        Pos2::new(cell.right() - PERCENT_TEXT_WIDTH, cell.center().y + 4.0),
+        Pos2::new(cell.left() + 8.0, cell.center().y - 2.0),
+        Pos2::new(cell.right() - PERCENT_TEXT_WIDTH, cell.center().y + 2.0),
     );
-    painter.rect_filled(bar, 4.0, visuals.extreme_bg_color);
+    painter.rect_filled(bar, 2.0, visuals.extreme_bg_color);
     let fraction = if whole == 0 {
         0.0
     } else {
@@ -721,8 +751,94 @@ pub(crate) fn percent_bar(
     };
     if fraction > 0.0 {
         let filled = Rect::from_min_size(bar.min, Vec2::new(bar.width() * fraction, bar.height()));
-        painter.rect_filled(filled, 4.0, fill);
+        painter.rect_filled(filled, 2.0, fill);
     }
+}
+
+/// Teinte d'une pastille : neutre, information, alerte modérée ou forte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    Neutral,
+    Info,
+    Warning,
+    Danger,
+}
+
+/// Pastilles d'un élément : ancienne installation de Windows, puis ses indicateurs
+/// (accès refusé, en ligne uniquement, lien…).
+pub(crate) fn badges(node: &scandisk_core::Node, id: NodeId) -> Vec<(&'static str, Tone)> {
+    let mut badges = Vec::new();
+    if id != NodeId::ROOT
+        && node.is_dir()
+        && node
+            .name()
+            .to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case("Windows.old"))
+    {
+        badges.push((text::GUI_BADGE_OLD_WINDOWS, Tone::Warning));
+    }
+    // Mêmes indicateurs, dans le même ordre, que `flag_labels`.
+    badges.extend(
+        flag_labels(node.flags)
+            .into_iter()
+            .zip(flag_tones(node.flags)),
+    );
+    badges
+}
+
+fn flag_tones(flags: NodeFlags) -> Vec<Tone> {
+    [
+        (NodeFlags::LINK, Tone::Neutral),
+        (NodeFlags::ERROR, Tone::Danger),
+        (NodeFlags::MOUNT_POINT, Tone::Neutral),
+        (NodeFlags::HARDLINK_DUP, Tone::Neutral),
+        (NodeFlags::CLOUD, Tone::Info),
+        (NodeFlags::SKIPPED, Tone::Neutral),
+    ]
+    .into_iter()
+    .filter(|(f, _)| flags.contains(*f))
+    .map(|(_, tone)| tone)
+    .collect()
+}
+
+/// Dessine une pastille (point de couleur et libellé sur fond teinté) dont le bord gauche
+/// est en `left_center` ; renvoie sa largeur.
+pub(crate) fn badge(
+    painter: &egui::Painter,
+    left_center: Pos2,
+    label: &str,
+    tone: Tone,
+    visuals: &egui::Visuals,
+) -> f32 {
+    let color = match tone {
+        Tone::Neutral => visuals.weak_text_color(),
+        Tone::Info => style::ACCENT,
+        Tone::Warning => style::WARNING,
+        Tone::Danger => style::DANGER,
+    };
+    // Texte un peu plus foncé (clair) ou plus clair (sombre) que la pastille, pour le
+    // contraste ; première lettre en capitale.
+    let ink = if visuals.dark_mode {
+        color.lerp_to_gamma(Color32::WHITE, 0.35)
+    } else {
+        color.lerp_to_gamma(Color32::BLACK, 0.3)
+    };
+    let mut chars = label.chars();
+    let label: String = chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default();
+    let galley = painter.layout_no_wrap(label, FontId::proportional(style::SMALL_SIZE), ink);
+    let size = Vec2::new(galley.size().x + 22.0, 20.0);
+    let rect = Rect::from_min_size(Pos2::new(left_center.x, left_center.y - size.y / 2.0), size);
+    painter.rect_filled(rect, 10.0, style::translucent(color, 36));
+    painter.circle_filled(Pos2::new(rect.left() + 9.0, rect.center().y), 3.0, color);
+    painter.galley(
+        Pos2::new(rect.left() + 16.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        ink,
+    );
+    size.x
 }
 
 /// Place réservée au texte du pourcentage, à droite de sa barre.
@@ -756,6 +872,84 @@ mod tests {
         ids.iter()
             .map(|&id| tree.get(id).name().to_string_lossy().into_owned())
             .collect()
+    }
+
+    /// Écran de 1366 px avec la barre latérale et l'anneau : les colonnes secondaires
+    /// s'effacent plutôt que de couper le nom ; sur un grand écran, tout est là.
+    #[test]
+    fn secondary_columns_appear_when_there_is_room() {
+        let shown = |widths: [f32; 7]| -> Vec<Column> {
+            COLUMNS
+                .iter()
+                .zip(widths)
+                .filter(|(_, w)| *w > 0.0)
+                .map(|((c, _, _), _)| *c)
+                .collect()
+        };
+        let narrow = column_widths(700.0);
+        assert_eq!(
+            shown(narrow),
+            [
+                Column::Name,
+                Column::Size,
+                Column::Percent,
+                Column::Modified
+            ]
+        );
+        assert!(narrow[0] >= NAME_COMFORT);
+        let medium = column_widths(780.0);
+        assert_eq!(
+            shown(medium),
+            [
+                Column::Name,
+                Column::Size,
+                Column::Percent,
+                Column::Files,
+                Column::Modified
+            ]
+        );
+        let wide = column_widths(1400.0);
+        assert_eq!(shown(wide).len(), 7);
+        assert!((wide.iter().sum::<f32>() - 1400.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn old_windows_and_flags_get_badges() {
+        let dir = std::env::temp_dir().join(format!("scandisk-gui-badges-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Windows.old/Windows")).unwrap();
+        fs::create_dir_all(dir.join("Windows")).unwrap();
+        let tree = scan(
+            &dir,
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &Progress::new(),
+        )
+        .unwrap()
+        .tree;
+        let id = |name: &str| {
+            tree.children(NodeId::ROOT)
+                .find(|&c| tree.get(c).name() == name)
+                .unwrap()
+        };
+        let old = id("Windows.old");
+        assert_eq!(
+            badges(tree.get(old), old),
+            [(text::GUI_BADGE_OLD_WINDOWS, Tone::Warning)]
+        );
+        let current = id("Windows");
+        assert!(badges(tree.get(current), current).is_empty());
+        let mut node = tree.get(current).clone();
+        node.flags.insert(NodeFlags::ERROR);
+        node.flags.insert(NodeFlags::CLOUD);
+        assert_eq!(
+            badges(&node, current),
+            [
+                (text::FLAG_ERROR, Tone::Danger),
+                (text::FLAG_CLOUD, Tone::Info)
+            ]
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

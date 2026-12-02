@@ -17,6 +17,7 @@ use scandisk_core::{CancelToken, NodeId, Tree, format_size, text};
 use crate::file_list::row_background;
 use crate::format;
 use crate::icons::{self, Icon};
+use crate::style;
 use crate::view::{
     DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, context_menu, triangle,
 };
@@ -294,7 +295,7 @@ impl DuplicatesView {
             .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
                 for index in range {
                     if let Some(&row) = rows.get(index) {
-                        self.row(ui, tree, report, index, row, opts, menu, actions);
+                        self.row(ui, tree, report, row, opts, menu, actions);
                     }
                 }
             });
@@ -306,7 +307,6 @@ impl DuplicatesView {
         ui: &mut egui::Ui,
         tree: &Tree,
         report: &DuplicateReport,
-        index: usize,
         row: DupRow,
         opts: DisplayOptions,
         menu: MenuState,
@@ -318,20 +318,13 @@ impl DuplicatesView {
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
         let selected = matches!(row, DupRow::File(id) if self.selected == Some(id));
-        row_background(
-            &painter,
-            rect,
-            index,
-            selected,
-            response.hovered(),
-            &visuals,
-        );
+        row_background(&painter, rect, selected, response.hovered(), &visuals);
         let color = if selected {
             visuals.selection.stroke.color
         } else {
             visuals.text_color()
         };
-        let font = FontId::proportional(13.5);
+        let font = FontId::proportional(style::BODY_SIZE);
         let right = Pos2::new(rect.right() - 8.0, rect.center().y);
         match row {
             DupRow::Group(group_index, present) => {

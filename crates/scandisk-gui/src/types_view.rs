@@ -259,8 +259,8 @@ impl TypesView {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for (index, row) in rows.iter().enumerate() {
-                    self.type_row(ui, index, row, name_width, whole, opts);
+                for row in &rows {
+                    self.type_row(ui, row, name_width, whole, opts);
                 }
             });
     }
@@ -268,7 +268,6 @@ impl TypesView {
     fn type_row(
         &mut self,
         ui: &mut egui::Ui,
-        index: usize,
         row: &TypeRow,
         name_width: f32,
         whole: u64,
@@ -280,20 +279,13 @@ impl TypesView {
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
         let selected = self.selected.as_ref() == Some(&row.filter);
-        row_background(
-            &painter,
-            rect,
-            index,
-            selected,
-            response.hovered(),
-            &visuals,
-        );
+        row_background(&painter, rect, selected, response.hovered(), &visuals);
         let color = if selected {
             visuals.selection.stroke.color
         } else {
             visuals.text_color()
         };
-        let font = FontId::proportional(13.5);
+        let font = FontId::proportional(style::BODY_SIZE);
         let depth = if row.category_row { 0.0 } else { 1.0 };
         let arrow_x = rect.left() + 6.0 + depth * INDENT;
         if row.category_row {
