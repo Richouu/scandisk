@@ -1659,24 +1659,9 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
     });
 
     let disk = session.disk.as_ref();
-    let mut line = format!("{} {root_path}", text::GUI_SUM_ANALYSED_IN);
-    if let Some(disk) = disk {
-        let mount = if disk.whole {
-            String::new()
-        } else {
-            format!("{} : ", disk.mount.display())
-        };
-        line.push_str(&format!(
-            " · {mount}{} {} {} · {} {}",
-            format_size(disk.used(), units),
-            text::GUI_SUM_USED_OF,
-            format_size(disk.space.total, units),
-            format_size(disk.space.free, units),
-            text::GUI_SUM_FREE,
-        ));
-    }
-    ui.add(egui::Label::new(egui::RichText::new(&line).weak()).truncate())
-        .on_hover_text(&line);
+    // Chemin de l'analyse seul sur sa ligne ; l'état du disque est dans la légende.
+    ui.add(egui::Label::new(egui::RichText::new(&root_path).weak()).truncate())
+        .on_hover_text(&root_path);
     ui.add_space(6.0);
 
     // Barre d'occupation : taille allouée, comme la place réelle sur le disque.
@@ -1744,7 +1729,7 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
             _ => None,
         })
         .collect();
-    if !legend.is_empty() {
+    if let Some(disk) = disk {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             for (segment, size, label) in legend {
@@ -1762,6 +1747,20 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
                 );
                 ui.add_space(8.0);
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {} : {} {} {}",
+                        text::GUI_SUM_DISK,
+                        disk.mount.display(),
+                        format_size(disk.used(), units),
+                        text::GUI_SUM_USED_OF,
+                        format_size(disk.space.total, units),
+                    ))
+                    .small()
+                    .weak(),
+                );
+            });
         });
     }
 }
