@@ -8,6 +8,7 @@ use crate::analysis::{SizeKind, error_nodes, largest_files, sorted_children};
 use crate::categories::type_stats;
 use crate::duplicates::DuplicateReport;
 use crate::filter::{AgeBucket, age_stats, now_secs};
+use crate::machine::Machine;
 use crate::model::{NodeId, Tree};
 use crate::platform::Space;
 use crate::text;
@@ -60,6 +61,8 @@ pub struct ReportInput<'a> {
     pub tree: &'a Tree,
     /// Date de l'analyse, secondes Unix.
     pub scanned_at: i64,
+    /// Poste et session de l'analyse (ceux d'origine pour une analyse rouverte).
+    pub machine: Machine,
     pub errors: u64,
     pub units: UnitSystem,
     pub kind: SizeKind,
@@ -153,6 +156,7 @@ h1 { font-size: 26px; margin: 0 0 4px; }
 h2 { font-size: 19px; margin: 32px 0 10px; }
 .path { font-size: 17px; font-weight: 600; word-break: break-all; }
 .weak { color: var(--weak); }
+.machine { margin-top: 4px; word-break: break-all; }
 .cards { display: flex; flex-wrap: wrap; gap: 10px; }
 .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; min-width: 150px; }
 .card b { display: block; font-size: 22px; }
@@ -214,7 +218,17 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
         w,
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
     )?;
-    writeln!(w, "<title>{} — {path}</title>", text::REPORT_TITLE)?;
+    let title_computer = input
+        .machine
+        .computer
+        .as_deref()
+        .map(|c| format!(" — {}", escape(c)))
+        .unwrap_or_default();
+    writeln!(
+        w,
+        "<title>{}{title_computer} — {path}</title>",
+        text::REPORT_TITLE
+    )?;
     writeln!(w, "<style>{STYLE}</style>\n</head>\n<body>\n<main>")?;
 
     // En-tête et résumé.
@@ -222,9 +236,17 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     writeln!(w, "<div class=\"path\">{path}</div>")?;
     writeln!(
         w,
-        "<div class=\"weak\">{} {}</div></header>",
+        "<div class=\"weak\">{} {}</div>",
         text::REPORT_SCANNED_ON,
         escape(&local_date(input.scanned_at))
+    )?;
+    writeln!(
+        w,
+        "<div class=\"machine\">{} : <b>{}</b> · {} : <b>{}</b></div></header>",
+        text::MACHINE_COMPUTER,
+        escape(input.machine.computer_label()),
+        text::MACHINE_SESSION,
+        escape(&input.machine.session_label())
     )?;
     writeln!(w, "<div class=\"cards\">")?;
     let card = |w: &mut dyn Write, value: String, label: &str, alert: bool| -> io::Result<()> {

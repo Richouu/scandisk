@@ -29,7 +29,7 @@ pub const FLAG_SKIPPED: &str = "ignoré";
 
 // --- Export CSV ----------------------------------------------------------------------
 
-pub const CSV_HEADERS: [&str; 9] = [
+pub const CSV_HEADERS: [&str; 11] = [
     "Chemin",
     "Type",
     "Profondeur",
@@ -39,6 +39,8 @@ pub const CSV_HEADERS: [&str; 9] = [
     "Dossiers",
     "Dernière modification",
     "Indicateurs",
+    "Ordinateur",
+    "Session",
 ];
 
 // --- Poste et session de l'analyse ---------------------------------------------------

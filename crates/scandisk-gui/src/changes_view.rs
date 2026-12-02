@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Vec2};
 use scandisk_core::compare::{ChangeKind, DiffNode};
 use scandisk_core::units::format_delta;
-use scandisk_core::{NodeId, Tree, format_size, text};
+use scandisk_core::{Machine, NodeId, Tree, format_size, text};
 
 use crate::file_list::{header, row_background};
 use crate::format;
@@ -24,6 +24,9 @@ pub struct Comparison {
     /// Date de l'analyse enregistrée.
     pub old_date: i64,
     pub old_root: PathBuf,
+    /// Poste et session de l'analyse enregistrée, puis de l'analyse affichée.
+    pub old_machine: Machine,
+    pub new_machine: Machine,
 }
 
 /// Ligne affichée : chemin d'index dans l'arbre des écarts.
@@ -160,6 +163,12 @@ impl ChangesView {
                     comparison.old_root.display()
                 ),
             );
+        }
+        for (label, machine) in [
+            (text::GUI_COL_BEFORE, &comparison.old_machine),
+            (text::GUI_COL_AFTER, &comparison.new_machine),
+        ] {
+            ui.label(egui::RichText::new(format!("{label} — {}", machine.summary())).weak());
         }
         ui.label(egui::RichText::new(text::GUI_CHANGES_HINT).small().weak());
         ui.add_space(4.0);

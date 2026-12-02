@@ -17,8 +17,8 @@ use scandisk_core::platform::{self, Volume};
 use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::{
-    NodeId, ProgressSnapshot, ScanEvent, ScanHandle, ScanOptions, ScanSummary, Tree, UnitSystem,
-    format_size, spawn_scan, text,
+    Machine, NodeId, ProgressSnapshot, ScanEvent, ScanHandle, ScanOptions, ScanSummary, Tree,
+    UnitSystem, format_size, spawn_scan, text,
 };
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
@@ -101,6 +101,8 @@ struct Session {
     changes: ChangesView,
     /// Date de l'analyse (secondes Unix) : fin du scan, ou date enregistrée.
     scanned_at: i64,
+    /// Poste et session de l'analyse : ceux de ce PC, ou ceux enregistrés avec l'analyse.
+    machine: Machine,
     /// Fichier d'où l'analyse a été rouverte, le cas échéant.
     loaded_from: Option<PathBuf>,
 }
@@ -136,6 +138,7 @@ impl Session {
             summary: None,
             changes: ChangesView::default(),
             scanned_at: now_secs(),
+            machine: Machine::current(),
             loaded_from: None,
         }
     }
@@ -535,12 +538,14 @@ impl ScanDiskApp {
             error_nodes(&tree).len() as u64
         };
         let scanned_at = session.scanned_at;
+        let machine = session.machine.clone();
         let (units, kind_size) = (self.display.units, self.display.basis);
         let listing = self.export_listing;
         let (tx, rx) = crossbeam_channel::bounded(1);
         std::thread::spawn(move || {
             let options = ExportOptions {
                 scanned_at,
+                machine,
                 errors,
                 units,
                 size_kind: kind_size,
@@ -595,6 +600,7 @@ impl ScanDiskApp {
                     progress,
                 });
                 session.scanned_at = meta.scanned_at;
+                session.machine = meta.machine;
                 session.loaded_from = Some(path);
                 // Analyse d'une autre date, voire d'une autre machine : l'espace actuel du
                 // disque n'aurait pas de sens à côté.
@@ -646,6 +652,8 @@ impl ScanDiskApp {
             diff,
             old_date: meta.scanned_at,
             old_root: old.root_path().to_path_buf(),
+            old_machine: meta.machine,
+            new_machine: session.machine.clone(),
         });
         session.tab = Tab::Changes;
     }
@@ -1209,6 +1217,7 @@ fn write_export(
     let report = || ReportInput {
         tree,
         scanned_at: options.scanned_at,
+        machine: options.machine.clone(),
         errors: options.errors,
         units: options.units,
         kind: options.size_kind,
@@ -1219,22 +1228,29 @@ fn write_export(
     match kind {
         ExportKind::Pdf => write_pdf(&report(), &mut out)?,
         ExportKind::Html => write_html(&report(), &mut out)?,
-        ExportKind::Csv => export::write_csv(tree, options.listing.max_depth(), &mut out)
-            .map_err(std::io::Error::other)?,
+        ExportKind::Csv => export::write_csv(
+            tree,
+            &options.machine,
+            options.listing.max_depth(),
+            &mut out,
+        )
+        .map_err(std::io::Error::other)?,
         ExportKind::Json => {
             let meta = ExportMeta {
                 errors: options.errors,
                 cancelled: false,
                 scanned_at: options.scanned_at,
+                machine: options.machine.clone(),
             };
             export::write_json(tree, meta, options.listing.max_depth(), &mut out)
                 .map_err(std::io::Error::other)?;
         }
         ExportKind::Snapshot => snapshot::save(
             tree,
-            SnapshotMeta {
+            &SnapshotMeta {
                 scanned_at: options.scanned_at,
                 errors: options.errors,
+                machine: options.machine.clone(),
             },
             &mut out,
         )?,
@@ -1243,9 +1259,10 @@ fn write_export(
 }
 
 /// Réglages d'un export, passés au thread d'écriture.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct ExportOptions {
     scanned_at: i64,
+    machine: Machine,
     errors: u64,
     units: UnitSystem,
     size_kind: SizeKind,
@@ -1383,6 +1400,7 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
             ui.label(egui::RichText::new(text::GUI_SUM_SCANNING).weak());
         }
     });
+    ui.label(egui::RichText::new(session.machine.summary()).weak());
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         stat_card(
@@ -2066,7 +2084,7 @@ mod tests {
         let mut h = Harness::new(&dir);
         snapshot::save(
             &h.session().lock(),
-            SnapshotMeta::default(),
+            &SnapshotMeta::default(),
             fs::File::create(&saved).expect("création"),
         )
         .expect("instantané");
@@ -2086,6 +2104,77 @@ mod tests {
         assert_eq!(
             fs::read(current).expect("fichier conservé"),
             b"nouveau contenu"
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn reopened_scan_keeps_the_computer_and_session_it_came_from() {
+        let dir = sample_dir("snapshot-machine");
+        let saved = dir.join("autre-poste.scandisk");
+        let html = dir.join("rapport.html");
+        let mut h = Harness::new(&dir);
+        assert_eq!(h.session().machine, Machine::current());
+        let other = Machine {
+            computer: Some("PC-ANCIEN".into()),
+            user: Some("jdupont".into()),
+            full_name: Some("Jean Dupont".into()),
+            run_as: None,
+        };
+        snapshot::save(
+            &h.session().lock(),
+            &SnapshotMeta {
+                scanned_at: 1_700_000_000,
+                errors: 0,
+                machine: other.clone(),
+            },
+            fs::File::create(&saved).expect("création"),
+        )
+        .expect("instantané");
+
+        // Rouverte sur ce poste : l'en-tête et les exports montrent le poste d'origine.
+        h.app.open_snapshot_file(saved.clone());
+        h.frame(vec![]);
+        assert_eq!(h.session().machine, other);
+        h.app.export_to(ExportKind::Html, html.clone(), None);
+        for _ in 0..500 {
+            h.frame(vec![]);
+            if h.app.export_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let written = fs::read_to_string(&html).expect("rapport");
+        assert!(
+            written
+                .contains("Ordinateur : <b>PC-ANCIEN</b> · Session : <b>jdupont (Jean Dupont)</b>")
+        );
+
+        // Comparée à une nouvelle analyse : les deux postes.
+        h.app.start_scan(&dir);
+        h.wait_idle();
+        h.app.compare_with_file(&saved);
+        let comparison = h
+            .session()
+            .changes
+            .comparison
+            .as_ref()
+            .expect("comparaison");
+        assert_eq!(comparison.old_machine, other);
+        assert_eq!(comparison.new_machine, Machine::current());
+
+        // Analyse sans poste (ancien format) : « inconnu ».
+        snapshot::save(
+            &h.session().lock(),
+            &SnapshotMeta::default(),
+            fs::File::create(&saved).expect("création"),
+        )
+        .expect("instantané");
+        h.app.open_snapshot_file(saved);
+        h.frame(vec![]);
+        assert_eq!(
+            h.session().machine.summary(),
+            "Ordinateur : inconnu · Session : inconnue"
         );
         fs::remove_dir_all(&dir).expect("nettoyage");
     }

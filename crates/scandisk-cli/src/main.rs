@@ -21,8 +21,8 @@ use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::units::{format_delta, format_percent, parse_size};
 use scandisk_core::{
-    CancelToken, NodeId, ProgressSnapshot, ScanEvent, ScanOptions, SizeKind, Tree, UnitSystem,
-    format_size, platform, spawn_scan, text,
+    CancelToken, Machine, NodeId, ProgressSnapshot, ScanEvent, ScanOptions, SizeKind, Tree,
+    UnitSystem, format_size, platform, spawn_scan, text,
 };
 
 /// Intervalle de rafraîchissement de la ligne de progression.
@@ -146,33 +146,39 @@ fn main() -> Result<()> {
     let (cancelled, progress) = summary
         .map(|s| (s.cancelled, s.progress))
         .unwrap_or_default();
+    let machine = Machine::current();
 
     let stdout_export = is_stdout(args.json.as_deref()) || is_stdout(args.csv.as_deref());
     let duplicates = if stdout_export {
         None
     } else {
-        print_report(&tree, &progress, cancelled, &args, &view)?
+        print_report(&tree, &machine, &progress, cancelled, &args, &view)?
     };
     let scanned_at = chrono::Utc::now().timestamp();
     let meta = ExportMeta {
         errors: progress.errors,
         cancelled,
         scanned_at,
+        machine: machine.clone(),
     };
     if let Some(old) = &args.compare {
-        print_comparison(&tree, old, &view)?;
+        print_comparison(&tree, &machine, old, &view)?;
     }
     if let Some(path) = &args.save {
         let snap = SnapshotMeta {
             scanned_at,
             errors: progress.errors,
+            machine: machine.clone(),
         };
-        export_to(path, |w| snapshot::save(&tree, snap, w).map_err(Into::into))?;
+        export_to(path, |w| {
+            snapshot::save(&tree, &snap, w).map_err(Into::into)
+        })?;
     }
     if args.html.is_some() || args.pdf.is_some() {
         let input = ReportInput {
             tree: &tree,
             scanned_at,
+            machine: machine.clone(),
             errors: progress.errors,
             units: view.units,
             kind: view.sort,
@@ -198,7 +204,7 @@ fn main() -> Result<()> {
     }
     if let Some(path) = &args.csv {
         export_to(path, |w| {
-            export::write_csv(&tree, args.depth, w).map_err(Into::into)
+            export::write_csv(&tree, &machine, args.depth, w).map_err(Into::into)
         })?;
     }
     Ok(())
@@ -253,6 +259,7 @@ fn print_progress(p: &ProgressSnapshot, view: &View) {
 /// a été demandée (pour le rapport HTML).
 fn print_report(
     tree: &Tree,
+    machine: &Machine,
     progress: &ProgressSnapshot,
     cancelled: bool,
     args: &Args,
@@ -269,6 +276,18 @@ fn print_report(
         "{:<16}{}",
         text::CLI_SUMMARY_ROOT,
         tree.root_path().display()
+    )?;
+    writeln!(
+        out,
+        "{:<16}{}",
+        text::MACHINE_COMPUTER,
+        machine.computer_label()
+    )?;
+    writeln!(
+        out,
+        "{:<16}{}",
+        text::MACHINE_SESSION,
+        machine.session_label()
     )?;
     writeln!(
         out,
@@ -342,8 +361,9 @@ fn print_report(
 const COMPARE_DEPTH: usize = 3;
 const COMPARE_CHILDREN: usize = 10;
 
-/// Compare l'analyse courante avec une analyse enregistrée et affiche les écarts.
-fn print_comparison(tree: &Tree, old_path: &Path, view: &View) -> Result<()> {
+/// Compare l'analyse courante avec une analyse enregistrée et affiche les écarts, avec le
+/// poste et la session de chacune.
+fn print_comparison(tree: &Tree, machine: &Machine, old_path: &Path, view: &View) -> Result<()> {
     let file = File::open(old_path)
         .with_context(|| format!("{} {}", text::CLI_COMPARE_FAILED, old_path.display()))?;
     let (old, meta) = snapshot::load(io::BufReader::new(file))
@@ -365,6 +385,12 @@ fn print_comparison(tree: &Tree, old_path: &Path, view: &View) -> Result<()> {
         view.size(diff.old),
         view.size(diff.new)
     )?;
+    for (label, origin) in [
+        (text::GUI_COL_BEFORE, &meta.machine),
+        (text::GUI_COL_AFTER, machine),
+    ] {
+        writeln!(out, "  {label:<12}{}", origin.summary())?;
+    }
     let mut stack: Vec<(&DiffNode, usize)> = diff
         .children
         .iter()

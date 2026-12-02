@@ -383,7 +383,7 @@ fn exports_are_well_formed() {
     assert!(value["tree"].get("children").is_none());
 
     let mut csv = Vec::new();
-    export::write_csv(&out.tree, None, &mut csv).unwrap();
+    export::write_csv(&out.tree, &Default::default(), None, &mut csv).unwrap();
     let text = String::from_utf8(csv).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 1 + 4); // en-tête + racine, x, y.bin, z.bin
@@ -603,9 +603,10 @@ fn snapshot_round_trip() {
     let meta = SnapshotMeta {
         scanned_at: 1_700_000_000,
         errors: 3,
+        machine: scandisk_core::Machine::current(),
     };
     let mut buf = Vec::new();
-    save(&tree, meta, &mut buf).unwrap();
+    save(&tree, &meta, &mut buf).unwrap();
     let (loaded, loaded_meta) = load(buf.as_slice()).unwrap();
     assert_eq!(loaded_meta, meta);
     assert_eq!(loaded.root_path(), tree.root_path());
@@ -732,6 +733,7 @@ fn html_report_is_self_contained_and_escaped() {
     let input = ReportInput {
         tree: &out.tree,
         scanned_at: 1_700_000_000,
+        machine: Default::default(),
         errors: 0,
         units: UnitSystem::Binary,
         kind: SizeKind::Logical,
@@ -779,6 +781,7 @@ fn subtree_export_lists_the_whole_branch_in_html_and_pdf() {
     let input = |files| ReportInput {
         tree: &sub,
         scanned_at: 1_700_000_000,
+        machine: Default::default(),
         errors: 0,
         units: UnitSystem::Binary,
         kind: SizeKind::Logical,
@@ -825,7 +828,8 @@ fn subtree_export_lists_the_whole_branch_in_html_and_pdf() {
     assert_eq!(names, [("alice".to_string(), 1), ("bob".to_string(), 1)]);
     assert!(one_level.note().contains("un seul niveau"));
     let mut csv = Vec::new();
-    scandisk_core::export::write_csv(&sub, one_level.max_depth(), &mut csv).unwrap();
+    scandisk_core::export::write_csv(&sub, &Default::default(), one_level.max_depth(), &mut csv)
+        .unwrap();
     let csv = String::from_utf8(csv).unwrap();
     assert!(csv.contains("alice") && !csv.contains("Documents"));
 
@@ -882,4 +886,104 @@ fn file_categories_use_names_and_folders() {
             .map_or(0, |c| c.total.logical);
         assert_eq!(got, expected, "{category:?}");
     }
+}
+
+#[test]
+fn reports_and_exports_name_the_computer_and_the_session() {
+    use scandisk_core::Machine;
+    use scandisk_core::SizeKind;
+    use scandisk_core::pdf_report::write_pdf;
+    use scandisk_core::report::{Listing, ReportInput, write_html};
+    use scandisk_core::snapshot::{SnapshotMeta, load, save};
+    use scandisk_core::units::UnitSystem;
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("a/b.bin"), 100);
+    let out = run_default(tmp.path());
+    let machine = Machine {
+        computer: Some("PC-COMPTA".into()),
+        user: Some("jdupont".into()),
+        full_name: Some("Jean Dupont".into()),
+        run_as: Some("root".into()),
+    };
+    let session = "jdupont (Jean Dupont), analyse lancée en tant que root";
+
+    // Enregistrée puis relue (sur ce poste ou un autre) : le poste d'origine est gardé.
+    let mut saved = Vec::new();
+    let meta = SnapshotMeta {
+        scanned_at: 1_700_000_000,
+        errors: 0,
+        machine: machine.clone(),
+    };
+    save(&out.tree, &meta, &mut saved).unwrap();
+    let (tree, meta) = load(saved.as_slice()).unwrap();
+    assert_eq!(meta.machine, machine);
+
+    let input = |machine: Machine| ReportInput {
+        tree: &tree,
+        scanned_at: meta.scanned_at,
+        machine,
+        errors: 0,
+        units: UnitSystem::Binary,
+        kind: SizeKind::Logical,
+        volume: None,
+        duplicates: None,
+        listing: Listing::default(),
+    };
+    let html = |machine: Machine| {
+        let mut html = Vec::new();
+        write_html(&input(machine), &mut html).unwrap();
+        String::from_utf8(html).unwrap()
+    };
+    let known = html(meta.machine.clone());
+    assert!(known.contains("<title>Rapport d'occupation disque — PC-COMPTA — "));
+    assert!(known.contains(&format!(
+        "Ordinateur : <b>PC-COMPTA</b> · Session : <b>{session}</b>"
+    )));
+    assert!(
+        html(Machine::default())
+            .contains("Ordinateur : <b>inconnu</b> · Session : <b>inconnue</b>")
+    );
+
+    let mut pdf = Vec::new();
+    write_pdf(&input(meta.machine.clone()), &mut pdf).unwrap();
+    let count = |needle: &[u8]| pdf.windows(needle.len()).filter(|w| *w == needle).count();
+    // En-tête de la première page et pied de chaque page.
+    assert!(count(b"PC-COMPTA") >= 2);
+    assert_eq!(count(b"jdupont"), 1);
+    assert_eq!(count(b"en tant que root"), 1);
+
+    let mut json = Vec::new();
+    let export_meta = ExportMeta {
+        machine: machine.clone(),
+        ..ExportMeta::default()
+    };
+    export::write_json(&tree, export_meta, None, &mut json).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(value["machine"]["computer"], "PC-COMPTA");
+    assert_eq!(value["machine"]["user"], "jdupont");
+    assert_eq!(value["machine"]["full_name"], "Jean Dupont");
+    assert_eq!(value["machine"]["run_as"], "root");
+    let mut json = Vec::new();
+    export::write_json(&tree, ExportMeta::default(), None, &mut json).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert!(value["machine"]["computer"].is_null() && value["machine"]["user"].is_null());
+
+    let csv = |machine: &Machine| {
+        let mut csv = Vec::new();
+        export::write_csv(&tree, machine, None, &mut csv).unwrap();
+        String::from_utf8(csv).unwrap()
+    };
+    let known = csv(&machine);
+    let lines: Vec<&str> = known.lines().collect();
+    assert!(lines[0].ends_with(";Indicateurs;Ordinateur;Session"));
+    assert_eq!(lines.len(), 1 + 3);
+    for line in &lines[1..] {
+        assert!(line.ends_with(&format!(";PC-COMPTA;{session}")), "{line}");
+    }
+    assert!(
+        csv(&Machine::default())
+            .lines()
+            .skip(1)
+            .all(|l| l.ends_with(";inconnu;inconnue"))
+    );
 }

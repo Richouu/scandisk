@@ -135,8 +135,12 @@ impl Layout {
 /// Écrit le rapport PDF complet.
 pub fn write_pdf(input: &ReportInput<'_>, w: impl Write) -> io::Result<()> {
     let path = input.tree.root_path().to_string_lossy().into_owned();
+    let title = match &input.machine.computer {
+        Some(computer) => format!("{} — {computer} — {path}", text::REPORT_TITLE),
+        None => format!("{} — {path}", text::REPORT_TITLE),
+    };
     let mut layout = Layout {
-        doc: Document::new(&format!("{} — {path}", text::REPORT_TITLE)),
+        doc: Document::new(&title),
         y: TOP,
     };
     layout.new_page();
@@ -147,7 +151,7 @@ pub fn write_pdf(input: &ReportInput<'_>, w: impl Write) -> io::Result<()> {
     largest_section(&mut layout, input);
     duplicates_section(&mut layout, input);
     errors_section(&mut layout, input);
-    footers(&mut layout.doc, &path);
+    footers(&mut layout.doc, input.machine.computer.as_deref(), &path);
     layout.doc.write(w)
 }
 
@@ -167,6 +171,9 @@ fn summary(layout: &mut Layout, input: &ReportInput<'_>, path: &str) {
         local_date(input.scanned_at)
     );
     doc.text(LEFT, layout.y, 8.5, Font::Regular, WEAK, &date);
+    layout.y += 12.0;
+    let machine = fit(&input.machine.summary(), RIGHT - LEFT, 9.0, Font::Bold);
+    doc.text(LEFT, layout.y, 9.0, Font::Bold, INK, &machine);
     layout.y += 12.0;
 
     let mut cards = vec![
@@ -556,7 +563,7 @@ fn errors_section(layout: &mut Layout, input: &ReportInput<'_>) {
 }
 
 /// Pied de chaque page : générateur, chemin analysé et « Page n / total ».
-fn footers(doc: &mut Document, path: &str) {
+fn footers(doc: &mut Document, computer: Option<&str>, path: &str) {
     let total = doc.page_count();
     let left = format!(
         "{} {} — {} {}",
@@ -572,7 +579,13 @@ fn footers(doc: &mut Document, path: &str) {
         let label = format!("{} {} / {}", text::REPORT_PAGE, page + 1, total);
         let label_width = text_width(&label, 7.0, Font::Regular);
         let room = RIGHT - LEFT - label_width - 20.0;
-        let left = fit(&format!("{left} · {path}"), room, 7.0, Font::Regular);
+        let origin = computer.map(|c| format!(" · {c}")).unwrap_or_default();
+        let left = fit(
+            &format!("{left}{origin} · {path}"),
+            room,
+            7.0,
+            Font::Regular,
+        );
         doc.text(LEFT, y, 7.0, Font::Regular, WEAK, &left);
         doc.text_right(RIGHT, y, 7.0, Font::Regular, WEAK, &label);
     }

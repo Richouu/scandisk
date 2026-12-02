@@ -3,7 +3,10 @@
 //!
 //! Format binaire maison, sans dépendance, versionné :
 //! - en-tête : `SCANDISK`, version (u16, petit-boutiste), système d'origine (u8) ;
-//! - date de l'analyse, nombre d'erreurs, chemin de la racine, données de la racine ;
+//! - date de l'analyse, nombre d'erreurs ;
+//! - depuis la version 2 : poste et session de l'analyse (nom de l'ordinateur,
+//!   identifiant, nom complet, compte effectif ; chaîne vide = inconnu) ;
+//! - chemin de la racine, données de la racine ;
 //! - puis, pour chaque nœud pris **en largeur** depuis la racine : le nombre de ses
 //!   enfants, suivi de ces enfants (nom, indicateurs, tailles, date, compteurs).
 //!
@@ -17,12 +20,16 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 
+use crate::machine::Machine;
 use crate::model::{Node, NodeFlags, NodeId, Tree};
 use crate::text;
 
 const MAGIC: &[u8; 8] = b"SCANDISK";
 /// Version du format : à incrémenter à chaque changement incompatible.
-pub const VERSION: u16 = 1;
+/// 2 : poste et session de l'analyse. Les fichiers de version 1 se lisent toujours.
+pub const VERSION: u16 = 2;
+/// Plus ancienne version encore lue.
+const OLDEST_VERSION: u16 = 1;
 /// Extension conseillée des fichiers d'analyse.
 pub const EXTENSION: &str = "scandisk";
 const MAX_NODES: usize = 8_000_000;
@@ -30,12 +37,14 @@ const MAX_BYTES: usize = 1024 * 1024 * 1024;
 const MAX_NAME: u64 = 64 * 1024;
 
 /// Informations jointes à une analyse enregistrée.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SnapshotMeta {
     /// Date de l'analyse, secondes Unix.
     pub scanned_at: i64,
     /// Erreurs d'accès rencontrées pendant l'analyse.
     pub errors: u64,
+    /// Poste et session de l'analyse (inconnus pour un fichier de version 1).
+    pub machine: Machine,
 }
 
 /// Échec du chargement d'une analyse.
@@ -97,12 +106,21 @@ fn write_node_data(w: &mut impl Write, node: &Node) -> io::Result<()> {
 }
 
 /// Enregistre l'arbre (partie attachée à la racine) et ses informations.
-pub fn save(tree: &Tree, meta: SnapshotMeta, mut w: impl Write) -> io::Result<()> {
+pub fn save(tree: &Tree, meta: &SnapshotMeta, mut w: impl Write) -> io::Result<()> {
     w.write_all(MAGIC)?;
     w.write_all(&VERSION.to_le_bytes())?;
     w.write_all(&[u8::from(cfg!(windows))])?;
     write_varint(&mut w, zigzag(meta.scanned_at))?;
     write_varint(&mut w, meta.errors)?;
+    let machine = &meta.machine;
+    for field in [
+        &machine.computer,
+        &machine.user,
+        &machine.full_name,
+        &machine.run_as,
+    ] {
+        write_bytes(&mut w, field.as_deref().unwrap_or_default().as_bytes())?;
+    }
     write_bytes(&mut w, tree.root_path().as_os_str().as_encoded_bytes())?;
     write_node_data(&mut w, tree.root())?;
     let mut queue = VecDeque::from([NodeId::ROOT]);
@@ -220,14 +238,27 @@ fn load_with_limits(
     let mut version = [0u8; 2];
     r.read_exact(&mut version)?;
     let version = u16::from_le_bytes(version);
-    if version != VERSION {
+    if !(OLDEST_VERSION..=VERSION).contains(&version) {
         return Err(SnapshotError::Version { found: version });
     }
     let _origin = read_u8(&mut r)?;
-    let meta = SnapshotMeta {
+    let mut meta = SnapshotMeta {
         scanned_at: unzigzag(read_varint(&mut r)?),
         errors: read_varint(&mut r)?,
+        machine: Machine::default(),
     };
+    if version >= 2 {
+        let mut field = || -> Result<Option<String>, SnapshotError> {
+            let bytes = read_bytes(&mut r, &mut bytes_left, false)?;
+            Ok(Some(String::from_utf8_lossy(&bytes).into_owned()).filter(|s| !s.is_empty()))
+        };
+        meta.machine = Machine {
+            computer: field()?,
+            user: field()?,
+            full_name: field()?,
+            run_as: field()?,
+        };
+    }
     if max_nodes == 0 {
         return Err(SnapshotError::Limit);
     }
@@ -302,7 +333,7 @@ mod tests {
             .unwrap();
         }
         let mut bytes = Vec::new();
-        save(&tree, SnapshotMeta::default(), &mut bytes).unwrap();
+        save(&tree, &SnapshotMeta::default(), &mut bytes).unwrap();
         let name_budget = if cfg!(windows) { 21_000 } else { 7_000 };
         for (nodes, bytes_budget) in [(4, usize::MAX), (5, name_budget)] {
             let Err(error) = load_with_limits(bytes.as_slice(), nodes, bytes_budget) else {
@@ -317,13 +348,43 @@ mod tests {
     fn truncated_children_do_not_fit_the_declared_count() {
         let tree = Tree::new(PathBuf::from("/r"), None);
         let mut bytes = Vec::new();
-        save(&tree, SnapshotMeta::default(), &mut bytes).unwrap();
+        save(&tree, &SnapshotMeta::default(), &mut bytes).unwrap();
         bytes.truncate(bytes.len() - 4);
         write_varint(&mut bytes, (MAX_NODES - 1) as u64).unwrap();
         assert!(matches!(
             load(bytes.as_slice()),
             Err(SnapshotError::Io { source }) if source.kind() == io::ErrorKind::UnexpectedEof
         ));
+    }
+
+    #[test]
+    fn machine_round_trips_and_version_1_files_still_load() {
+        let tree = Tree::new(PathBuf::from("/r"), None);
+        let meta = SnapshotMeta {
+            scanned_at: 1_700_000_000,
+            errors: 4,
+            machine: Machine {
+                computer: Some("PC-COMPTA".into()),
+                user: Some("jdupont".into()),
+                full_name: Some("Jean Dupont é".into()),
+                run_as: Some("root".into()),
+            },
+        };
+        let mut bytes = Vec::new();
+        save(&tree, &meta, &mut bytes).unwrap();
+        assert_eq!(load(bytes.as_slice()).unwrap().1, meta);
+
+        // Fichier de version 1 : même contenu, sans le bloc du poste (4 chaînes vides
+        // juste après la date et le nombre d'erreurs, codés ici sur un octet chacun).
+        let mut v1 = Vec::new();
+        save(&tree, &SnapshotMeta::default(), &mut v1).unwrap();
+        assert_eq!(&v1[13..17], &[0, 0, 0, 0]);
+        v1.drain(13..17);
+        v1[8..10].copy_from_slice(&1u16.to_le_bytes());
+        let (loaded, old) = load(v1.as_slice()).unwrap();
+        assert_eq!(loaded.root_path(), tree.root_path());
+        assert_eq!(old.machine, Machine::default());
+        assert_eq!(old.machine.computer_label(), "inconnu");
     }
 
     #[test]
@@ -340,7 +401,7 @@ mod tests {
         ));
         let tree = Tree::new(PathBuf::from("/r"), None);
         let mut buf = Vec::new();
-        save(&tree, SnapshotMeta::default(), &mut buf).unwrap();
+        save(&tree, &SnapshotMeta::default(), &mut buf).unwrap();
         buf.truncate(buf.len() - 2);
         assert!(load(buf.as_slice()).is_err(), "fichier tronqué");
     }

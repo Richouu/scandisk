@@ -242,6 +242,17 @@ $cmp = & $Cli 'C:\Windows' --depth 0 --top 0 -q --compare $snap | Out-String
 $snapOk = (Test-Path $snap) -and ((Get-Item $snap).Length -gt 100000)
 $htmlOk = (Test-Path $html) -and ((Get-Content -Raw -Encoding UTF8 $html) -match "Rapport d'occupation disque")
 Check 'Analyse enregistrée, comparée et rapport HTML' ($snapOk -and $htmlOk -and ($cmp -match 'Évolution depuis')) "analyse $((Get-Item $snap).Length) o, rapport $((Get-Item $html).Length) o"
+# Poste et session : nom de l'ordinateur et utilisateur de la session dans le rapport, le
+# résumé du CLI et la comparaison (les deux postes).
+$computer = [regex]::Escape($env:COMPUTERNAME)
+$user = [regex]::Escape($env:USERNAME)
+$htmlText = Get-Content -Raw -Encoding UTF8 $html
+$summary = & $Cli 'C:\Windows\Web' --depth 0 --top 0 | Out-String
+$machineOk = ($htmlText -match "Ordinateur : <b>$computer</b> · Session : <b>$user") -and
+    ($summary -match "Ordinateur\s+$computer") -and ($summary -match "Session\s+$user") -and
+    ($cmp -match "Avant\s+Ordinateur : $computer · Session : $user") -and
+    ($cmp -match "Maintenant\s+Ordinateur : $computer · Session : $user")
+Check 'Poste et session dans le rapport HTML, le résumé et la comparaison' $machineOk "$env:COMPUTERNAME, $env:USERNAME"
 # Répartition par type de tout C:\ (relevé, pas un test) : part des « Autres ».
 Log '--- Types de fichiers de C:\ ---'
 $types = & $Cli 'C:\' --types --depth 0 --top 0 2>$null

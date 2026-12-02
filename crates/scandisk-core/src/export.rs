@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde::ser::{SerializeMap, SerializeSeq, Serializer};
 
 use crate::analysis::{SizeKind, sorted_children};
+use crate::machine::Machine;
 use crate::model::{NodeFlags, NodeId, Tree};
 use crate::text;
 
@@ -44,15 +45,19 @@ pub fn flag_labels(flags: NodeFlags) -> Vec<&'static str> {
 }
 
 /// Informations globales jointes à l'export.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ExportMeta {
     pub errors: u64,
     pub cancelled: bool,
     /// Date du scan, secondes Unix.
     pub scanned_at: i64,
+    /// Poste et session de l'analyse.
+    pub machine: Machine,
 }
 
-/// Écrit l'arbre en JSON : `{ "format", "root", "errors", "cancelled", "tree": {...} }`.
+/// Écrit l'arbre en JSON : `{ "format", "root", "scanned_at", "machine", "errors",
+/// "cancelled", "tree": {...} }`. `machine` : `computer`, `user`, `full_name` et `run_as`,
+/// `null` si inconnus.
 pub fn write_json<W: Write>(
     tree: &Tree,
     meta: ExportMeta,
@@ -60,10 +65,11 @@ pub fn write_json<W: Write>(
     writer: W,
 ) -> serde_json::Result<()> {
     let mut ser = serde_json::Serializer::pretty(writer);
-    let mut map = ser.serialize_map(Some(6))?;
+    let mut map = ser.serialize_map(Some(7))?;
     map.serialize_entry("format", &JSON_FORMAT_VERSION)?;
     map.serialize_entry("root", &tree.root_path().to_string_lossy())?;
     map.serialize_entry("scanned_at", &meta.scanned_at)?;
+    map.serialize_entry("machine", &meta.machine)?;
     map.serialize_entry("errors", &meta.errors)?;
     map.serialize_entry("cancelled", &meta.cancelled)?;
     map.serialize_entry(
@@ -139,17 +145,28 @@ impl Serialize for JsonChildren<'_> {
 }
 
 /// Écrit l'arbre en CSV (séparateur « ; », lisible directement par Excel en français).
-/// Parcours en profondeur, enfants triés par taille décroissante.
-pub fn write_csv<W: Write>(tree: &Tree, max_depth: Option<usize>, writer: W) -> csv::Result<()> {
+/// Parcours en profondeur, enfants triés par taille décroissante. Chaque ligne se termine
+/// par l'ordinateur et la session de l'analyse : des CSV de plusieurs postes mis bout à
+/// bout restent attribuables.
+pub fn write_csv<W: Write>(
+    tree: &Tree,
+    machine: &Machine,
+    max_depth: Option<usize>,
+    writer: W,
+) -> csv::Result<()> {
     let mut out = csv::WriterBuilder::new()
         .delimiter(b';')
         .from_writer(writer);
     out.write_record(text::CSV_HEADERS)?;
+    let origin = [
+        machine.computer_label().to_string(),
+        machine.session_label(),
+    ];
     // Pile explicite : (nœud, profondeur). Les enfants sont empilés à l'envers pour
     // ressortir dans l'ordre décroissant.
     let mut stack = vec![(NodeId::ROOT, 0usize)];
     while let Some((id, depth)) = stack.pop() {
-        write_csv_row(&mut out, tree, id, depth)?;
+        write_csv_row(&mut out, tree, id, depth, &origin)?;
         if max_depth.is_none_or(|max| depth < max) {
             let children = sorted_children(tree, id, SizeKind::Logical);
             stack.extend(children.into_iter().rev().map(|c| (c, depth + 1)));
@@ -164,6 +181,7 @@ fn write_csv_row<W: Write>(
     tree: &Tree,
     id: NodeId,
     depth: usize,
+    origin: &[String; 2],
 ) -> csv::Result<()> {
     let node = tree.get(id);
     let kind = if node.flags.contains(NodeFlags::LINK) {
@@ -192,5 +210,7 @@ fn write_csv_row<W: Write>(
         &node.dirs.to_string(),
         &modified,
         &flag_labels(node.flags).join(", "),
+        &origin[0],
+        &origin[1],
     ])
 }

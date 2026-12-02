@@ -245,9 +245,10 @@ fn truncated_or_corrupted_snapshots_never_panic() {
     let mut bytes = Vec::new();
     snapshot::save(
         &tree,
-        SnapshotMeta {
+        &SnapshotMeta {
             scanned_at: 1,
             errors: 2,
+            machine: scandisk_core::Machine::current(),
         },
         &mut bytes,
     )
