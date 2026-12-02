@@ -11,6 +11,7 @@ pub mod duplicates;
 pub mod export;
 pub mod filter;
 pub mod handle;
+pub mod machine;
 pub mod mft;
 pub mod model;
 pub mod pdf;
@@ -26,6 +27,7 @@ pub mod units;
 
 pub use analysis::SizeKind;
 pub use handle::{ScanEvent, ScanHandle, ScanSummary, spawn_scan};
+pub use machine::Machine;
 pub use model::{Node, NodeFlags, NodeId, Tree};
 pub use progress::{CancelToken, Progress, ProgressSnapshot};
 pub use scan::{ScanError, ScanOptions, ScanOutcome, scan};

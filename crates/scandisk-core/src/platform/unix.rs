@@ -6,6 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use super::{FileId, FileInfo, MountTable, Space, Volume, VolumeKind};
+use crate::machine::Machine;
 
 /// Taille d'un bloc pour `st_blocks` (toujours 512 octets, quelle que soit la taille de
 /// bloc du système de fichiers).
@@ -286,9 +287,165 @@ pub fn relaunch_elevated(_args: &[String]) -> std::io::Result<()> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
 
+// --- Poste et session -------------------------------------------------------------------
+
+/// Compte désigné par son nom ou par son numéro.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Account {
+    Name(String),
+    Uid(u32),
+}
+
+/// Compte trouvé dans la base des utilisateurs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UserEntry {
+    name: String,
+    /// Premier champ du GECOS (nom complet), s'il est renseigné.
+    full_name: Option<String>,
+}
+
+/// Utilisateur de la session : celui qui a lancé `sudo` (`SUDO_USER`) ou `pkexec`
+/// (`PKEXEC_UID`), sinon l'utilisateur de connexion (`/proc/self/loginuid`, qui survit à
+/// `su`), sinon le compte effectif du processus.
+fn session_account(
+    sudo_user: Option<&str>,
+    pkexec_uid: Option<&str>,
+    loginuid: Option<&str>,
+    euid: u32,
+) -> Account {
+    if let Some(name) = sudo_user.map(str::trim).filter(|n| !n.is_empty()) {
+        return Account::Name(name.to_string());
+    }
+    let uid = |value: Option<&str>| value.and_then(|v| v.trim().parse::<u32>().ok());
+    if let Some(uid) = uid(pkexec_uid) {
+        return Account::Uid(uid);
+    }
+    // 4294967295 : aucun utilisateur de connexion (processus lancé hors session).
+    match uid(loginuid).filter(|&u| u != u32::MAX) {
+        Some(uid) => Account::Uid(uid),
+        None => Account::Uid(euid),
+    }
+}
+
+/// Cherche un compte dans un contenu au format `/etc/passwd`.
+fn find_account(passwd: &str, who: &Account) -> Option<UserEntry> {
+    passwd.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        let name = fields.next()?;
+        let uid = fields.nth(1)?.parse::<u32>().ok()?;
+        let gecos = fields.nth(1).unwrap_or_default();
+        let found = match who {
+            Account::Name(n) => n == name,
+            Account::Uid(u) => *u == uid,
+        };
+        found.then(|| UserEntry {
+            name: name.to_string(),
+            full_name: gecos
+                .split(',')
+                .next()
+                .map(str::trim)
+                .filter(|f| !f.is_empty())
+                .map(str::to_string),
+        })
+    })
+}
+
+/// Compte absent de `/etc/passwd` (annuaire LDAP, sssd…) : on demande à `getent`.
+fn getent_account(who: &Account) -> Option<UserEntry> {
+    let key = match who {
+        Account::Name(n) => n.clone(),
+        Account::Uid(u) => u.to_string(),
+    };
+    let output = std::process::Command::new("getent")
+        .args(["passwd", &key])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    find_account(&String::from_utf8_lossy(&output.stdout), who)
+}
+
+/// Poste et session : nom d'hôte, utilisateur de la session et son nom complet (champ
+/// GECOS), compte effectif s'il diffère (`root` sous `sudo`).
+pub fn machine() -> Machine {
+    let env = |key: &str| std::env::var(key).ok();
+    let loginuid = std::fs::read_to_string("/proc/self/loginuid").ok();
+    let euid = rustix::process::geteuid().as_raw();
+    let session = session_account(
+        env("SUDO_USER").as_deref(),
+        env("PKEXEC_UID").as_deref(),
+        loginuid.as_deref(),
+        euid,
+    );
+    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let lookup = |who: &Account| find_account(&passwd, who).or_else(|| getent_account(who));
+    let account_name = |who: &Account| match who {
+        Account::Name(n) => n.clone(),
+        Account::Uid(u) => u.to_string(),
+    };
+    let user = lookup(&session);
+    let effective = lookup(&Account::Uid(euid))
+        .map(|e| e.name)
+        .or_else(|| env("USER"))
+        .unwrap_or_else(|| euid.to_string());
+    Machine {
+        computer: Some(
+            rustix::system::uname()
+                .nodename()
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        user: Some(
+            user.as_ref()
+                .map_or_else(|| account_name(&session), |u| u.name.clone()),
+        ),
+        full_name: user.and_then(|u| u.full_name),
+        run_as: Some(effective),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\n\
+raphael:x:1000:1000:Raphael Martin,,,:/home/raphael:/bin/zsh\n\
+sansnom:x:1001:1001::/home/sansnom:/bin/sh\n";
+
+    #[test]
+    fn session_is_the_user_behind_sudo_pkexec_or_login() {
+        let session = |sudo, pkexec, login| session_account(sudo, pkexec, login, 0);
+        assert_eq!(
+            session(Some("raphael"), Some("1001"), Some("1002")),
+            Account::Name("raphael".into())
+        );
+        assert_eq!(session(Some(" "), Some("1001"), None), Account::Uid(1001));
+        assert_eq!(session(None, None, Some("1000\n")), Account::Uid(1000));
+        assert_eq!(session(None, None, Some("4294967295")), Account::Uid(0));
+        assert_eq!(session(None, Some("abc"), None), Account::Uid(0));
+    }
+
+    #[test]
+    fn accounts_are_found_by_name_or_uid_with_their_full_name() {
+        let raphael = UserEntry {
+            name: "raphael".into(),
+            full_name: Some("Raphael Martin".into()),
+        };
+        assert_eq!(
+            find_account(PASSWD, &Account::Uid(1000)),
+            Some(raphael.clone())
+        );
+        assert_eq!(
+            find_account(PASSWD, &Account::Name("raphael".into())),
+            Some(raphael)
+        );
+        assert_eq!(
+            find_account(PASSWD, &Account::Uid(1001)).and_then(|u| u.full_name),
+            None
+        );
+        assert_eq!(find_account(PASSWD, &Account::Uid(4242)), None);
+        assert_eq!(find_account("ligne:cassée", &Account::Uid(0)), None);
+    }
 
     const SAMPLE: &[u8] = b"22 1 0:21 / / rw,relatime shared:1 - btrfs /dev/nvme0n1p2 rw\n\
 23 22 0:22 / /proc rw,nosuid - proc proc rw\n\

@@ -41,6 +41,14 @@ pub const CSV_HEADERS: [&str; 9] = [
     "Indicateurs",
 ];
 
+// --- Poste et session de l'analyse ---------------------------------------------------
+
+pub const MACHINE_COMPUTER: &str = "Ordinateur";
+pub const MACHINE_SESSION: &str = "Session";
+pub const MACHINE_UNKNOWN_COMPUTER: &str = "inconnu";
+pub const MACHINE_UNKNOWN_SESSION: &str = "inconnue";
+pub const MACHINE_RUN_AS: &str = "analyse lancée en tant que";
+
 // --- CLI -----------------------------------------------------------------------------
 
 pub const CLI_ABOUT: &str = "ScanDisk — analyse de l'occupation disque (taille logique et allouée, \

@@ -23,12 +23,26 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use super::{FileId, FileInfo, MountTable, Space, Volume, VolumeKind, round_up};
+use crate::machine::Machine;
 use crate::mft::{self, MftEntry, MftError, apply_fixups, parse_record};
+use windows_sys::Win32::NetworkManagement::NetManagement::{
+    NetApiBufferFree, NetUserGetInfo, USER_INFO_10,
+};
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::RemoteDesktop::{
+    ProcessIdToSessionId, WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS, WTSDomainName, WTSFreeMemory,
+    WTSGetActiveConsoleSessionId, WTSQuerySessionInformationW, WTSUserName,
+};
+use windows_sys::Win32::System::SystemInformation::{
+    COMPUTER_NAME_FORMAT, ComputerNameDnsHostname, ComputerNameNetBIOS, GetComputerNameExW,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, OpenProcessToken,
+};
+use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -525,6 +539,141 @@ fn store(entries: &mut [MftEntry], index: usize, parsed: mft::ParsedRecord) {
         mft::merge_into(slot, earlier);
     } else {
         mft::merge_into(slot, parsed.entry);
+    }
+}
+
+// --- Poste et session ----------------------------------------------------------------
+
+/// Texte d'un tampon UTF-16, arrêté au premier NUL.
+fn from_wide(wide: &[u16]) -> String {
+    String::from_utf16_lossy(&wide[..wide.iter().position(|&c| c == 0).unwrap_or(wide.len())])
+}
+
+/// Nom de l'ordinateur au format demandé (nom DNS avec sa casse, ou nom NetBIOS).
+fn computer_name(format: COMPUTER_NAME_FORMAT) -> Option<String> {
+    let mut buf = vec![0u16; 256];
+    let mut len = u32::try_from(buf.len()).ok()?;
+    // SAFETY: `buf` est un tampon inscriptible de `len` unités UTF-16 ; `len` reçoit le
+    // nombre d'unités écrites, NUL exclu.
+    let ok = unsafe { GetComputerNameExW(format, buf.as_mut_ptr(), &mut len) };
+    if ok == 0 {
+        return None;
+    }
+    Some(from_wide(&buf[..(len as usize).min(buf.len())])).filter(|n| !n.is_empty())
+}
+
+/// Compte sous lequel tourne le processus (`SYSTEM` pour un service).
+fn process_user() -> Option<String> {
+    let mut buf = vec![0u16; 257];
+    let mut len = u32::try_from(buf.len()).ok()?;
+    // SAFETY: `buf` est un tampon inscriptible de `len` unités UTF-16.
+    let ok = unsafe { GetUserNameW(buf.as_mut_ptr(), &mut len) };
+    (ok != 0).then(|| from_wide(&buf)).filter(|n| !n.is_empty())
+}
+
+/// Une information texte d'une session Windows.
+fn session_string(session: u32, class: WTS_INFO_CLASS) -> Option<String> {
+    let mut buf: *mut u16 = ptr::null_mut();
+    let mut bytes = 0u32;
+    // SAFETY: serveur local ; `buf` reçoit un tampon alloué par le système, libéré par
+    // `WTSFreeMemory` plus bas ; `bytes` est une variable locale.
+    let ok = unsafe {
+        WTSQuerySessionInformationW(
+            WTS_CURRENT_SERVER_HANDLE,
+            session,
+            class,
+            &mut buf,
+            &mut bytes,
+        )
+    };
+    if ok == 0 || buf.is_null() {
+        return None;
+    }
+    // SAFETY: le tampon renvoyé contient `bytes` octets, soit `bytes / 2` unités UTF-16.
+    let text = from_wide(unsafe { std::slice::from_raw_parts(buf, bytes as usize / 2) });
+    // SAFETY: tampon alloué par `WTSQuerySessionInformationW`, libéré une seule fois.
+    unsafe { WTSFreeMemory(buf.cast()) };
+    Some(text)
+}
+
+/// Utilisateur connecté à la session Windows du processus, avec son domaine. Pour un
+/// processus de la session 0 (service, SYSTEM), la session ouverte sur la console.
+fn session_user() -> Option<(String, String)> {
+    let mut session = 0u32;
+    // SAFETY: identifiant du processus courant ; `session` est une variable locale.
+    let ok = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) };
+    if ok == 0 {
+        return None;
+    }
+    if session == 0 {
+        // SAFETY: fonction sans argument.
+        session = unsafe { WTSGetActiveConsoleSessionId() };
+        if session == u32::MAX {
+            return None;
+        }
+    }
+    let user = session_string(session, WTSUserName).filter(|u| !u.is_empty())?;
+    Some((
+        user,
+        session_string(session, WTSDomainName).unwrap_or_default(),
+    ))
+}
+
+/// Nom complet d'un compte local (base SAM de l'ordinateur), s'il est renseigné. Les
+/// comptes de domaine ne sont pas interrogés : il faudrait joindre le contrôleur.
+fn local_full_name(user: &str) -> Option<String> {
+    let name = wide_str(user);
+    let mut buf: *mut u8 = ptr::null_mut();
+    // SAFETY: nom terminé par NUL ; serveur local (pointeur nul) ; `buf` reçoit un
+    // tampon alloué par le système, libéré par `NetApiBufferFree` plus bas.
+    let status = unsafe { NetUserGetInfo(ptr::null(), name.as_ptr(), 10, &mut buf) };
+    if status != 0 || buf.is_null() {
+        return None;
+    }
+    // SAFETY: au niveau 10, le tampon est un `USER_INFO_10` dont les chaînes sont
+    // terminées par NUL et vivent jusqu'à `NetApiBufferFree`.
+    let full = unsafe {
+        let info = &*buf.cast::<USER_INFO_10>();
+        let text = info.usri10_full_name;
+        if text.is_null() {
+            String::new()
+        } else {
+            let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
+        }
+    };
+    // SAFETY: tampon alloué par `NetUserGetInfo`, libéré une seule fois.
+    unsafe { NetApiBufferFree(buf.cast()) };
+    Some(full).filter(|f| !f.trim().is_empty())
+}
+
+/// Poste et session : nom de l'ordinateur, utilisateur connecté à la session (même si
+/// ScanDisk tourne sous un autre compte administrateur ou sous SYSTEM), son nom complet
+/// pour un compte local, et le compte effectif s'il diffère.
+pub fn machine() -> Machine {
+    let env = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
+    let netbios = computer_name(ComputerNameNetBIOS).or_else(|| env("COMPUTERNAME"));
+    let computer = computer_name(ComputerNameDnsHostname).or_else(|| netbios.clone());
+    let effective = process_user().or_else(|| env("USERNAME"));
+    let (login, domain) = match session_user() {
+        Some(found) => found,
+        None => (effective.clone().unwrap_or_default(), String::new()),
+    };
+    // Compte local : domaine vide ou égal au nom NetBIOS de l'ordinateur.
+    let local = domain.is_empty()
+        || netbios
+            .as_ref()
+            .is_some_and(|n| n.eq_ignore_ascii_case(&domain));
+    let user = if local {
+        login.clone()
+    } else {
+        format!("{domain}\\{login}")
+    };
+    Machine {
+        computer,
+        full_name: local.then(|| local_full_name(&login)).flatten(),
+        run_as: effective.filter(|e| !e.eq_ignore_ascii_case(&login)),
+        user: Some(user),
     }
 }
 
