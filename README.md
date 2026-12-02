@@ -2,7 +2,7 @@
 
 Analyse de l'occupation disque pour Linux et Windows, équivalent libre de TreeSize. Priorités, dans l'ordre : exactitude des tailles, rapidité du scan, faible consommation mémoire, puis interface.
 
-Version actuelle : **0.2.0**. Licence : GPL-3.0-or-later.
+Version actuelle : **0.2.1** (nouveautés : `CHANGELOG.md`, ou Aide › Nouveautés dans ScanDisk). Licence : GPL-3.0-or-later.
 
 ## Fonctions
 
@@ -30,7 +30,7 @@ Une analyse enregistrée sert à consulter et comparer, pas à agir : la mise à
 
 ```bash
 sh packaging/source-tarball.sh            # dist/scandisk-<version>.tar.gz
-cp dist/scandisk-0.2.0.tar.gz packaging/arch/
+cp dist/scandisk-0.2.1.tar.gz packaging/arch/
 cd packaging/arch && makepkg -si
 ```
 
