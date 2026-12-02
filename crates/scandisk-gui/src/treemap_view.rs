@@ -33,6 +33,10 @@ const HEADER_MAX_DEPTH: u16 = 2;
 /// Marge intérieure d'un dossier (réduite dans les niveaux profonds).
 const PAD: f32 = 2.0;
 const DEEP_PAD: f32 = 1.0;
+/// Types repris dans la légende au-dessus de la carte.
+const LEGEND_TYPES: usize = 7;
+/// Arrondi des rectangles assez grands pour qu'il se voie.
+const ROUND: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TileKind {
@@ -182,7 +186,7 @@ impl TreemapView {
             return;
         }
         for tile in &self.tiles {
-            paint_tile(&painter, tree, tile, &visuals);
+            paint_tile(&painter, tree, tile, &visuals, opts);
         }
 
         // Élément sélectionné : double cadre (contraste garanti sur toutes les couleurs).
@@ -211,6 +215,26 @@ impl TreemapView {
             );
         }
         self.interactions(ui, tree, &response, hovered, opts, menu, actions, events);
+    }
+
+    /// Types de fichiers qui occupent le plus de place dans la carte affichée.
+    fn legend(&self) -> Vec<Category> {
+        let mut areas: Vec<(Category, f32)> = Vec::new();
+        for tile in &self.tiles {
+            if let TileKind::File(category) = tile.kind {
+                let area = tile.rect.area();
+                match areas.iter_mut().find(|(c, _)| *c == category) {
+                    Some((_, total)) => *total += area,
+                    None => areas.push((category, area)),
+                }
+            }
+        }
+        areas.sort_by(|a, b| b.1.total_cmp(&a.1));
+        areas
+            .into_iter()
+            .take(LEGEND_TYPES)
+            .map(|(c, _)| c)
+            .collect()
     }
 
     /// Rectangle le plus profond sous le pointeur (les enfants sont rangés après leur
@@ -318,8 +342,37 @@ impl TreemapView {
                     events.push(TreemapEvent::Zoom(id));
                 }
             }
+            // Légende des types les plus présents dans la carte, tant qu'elle tient à
+            // droite du fil d'Ariane (dessinée de droite à gauche).
+            let font = egui::TextStyle::Small.resolve(ui.style());
+            let width = |text: &str| {
+                ui.painter()
+                    .layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            };
+            let mut room = ui.available_width() - width(text::GUI_TREEMAP_LEGEND) - 24.0;
+            let legend: Vec<Category> = self
+                .legend()
+                .into_iter()
+                .take_while(|category| {
+                    room -= width(category.label()) + 24.0;
+                    room > 0.0
+                })
+                .collect();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(text::GUI_TREEMAP_HINT).small().weak());
+                ui.spacing_mut().item_spacing.x = 10.0;
+                for &category in legend.iter().rev() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let (swatch, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                        ui.painter()
+                            .rect_filled(swatch, 2.0, style::category_color(category));
+                        ui.label(egui::RichText::new(category.label()).small());
+                    });
+                }
+                ui.label(egui::RichText::new(text::GUI_TREEMAP_LEGEND).small().weak())
+                    .on_hover_text(text::GUI_TREEMAP_HINT);
             });
         });
     }
@@ -393,7 +446,13 @@ fn layout(tree: &Tree, root: NodeId, area: Rect, basis: SizeKind) -> Vec<Tile> {
     tiles
 }
 
-fn paint_tile(painter: &egui::Painter, tree: &Tree, tile: &Tile, visuals: &egui::Visuals) {
+fn paint_tile(
+    painter: &egui::Painter,
+    tree: &Tree,
+    tile: &Tile,
+    visuals: &egui::Visuals,
+    opts: DisplayOptions,
+) {
     let separator = visuals.extreme_bg_color;
     match tile.kind {
         TileKind::Dir => {
@@ -403,10 +462,10 @@ fn paint_tile(painter: &egui::Painter, tree: &Tree, tile: &Tile, visuals: &egui:
             } else {
                 visuals.panel_fill
             };
-            painter.rect_filled(tile.rect, 2.0, fill);
+            painter.rect_filled(tile.rect, ROUND, fill);
             painter.rect_stroke(
                 tile.rect,
-                2.0,
+                ROUND,
                 Stroke::new(1.0, separator),
                 StrokeKind::Inside,
             );
@@ -427,23 +486,40 @@ fn paint_tile(painter: &egui::Painter, tree: &Tree, tile: &Tile, visuals: &egui:
         TileKind::File(category) => {
             // Légère variation de teinte avec la profondeur : les blocs restent distincts.
             let color = shade(style::category_color(category), tile.depth);
-            painter.rect_filled(tile.rect, 1.0, color);
+            let round = if tile.rect.width() > 10.0 && tile.rect.height() > 10.0 {
+                ROUND
+            } else {
+                1.0
+            };
+            painter.rect_filled(tile.rect, round, color);
             if tile.rect.width() > 4.0 && tile.rect.height() > 4.0 {
                 painter.rect_stroke(
                     tile.rect,
-                    1.0,
-                    Stroke::new(0.5, separator),
+                    round,
+                    Stroke::new(1.0, separator),
                     StrokeKind::Inside,
                 );
             }
-            if tile.rect.width() > 70.0 && tile.rect.height() > 18.0 {
-                painter.with_clip_rect(tile.rect.shrink(3.0)).text(
-                    Pos2::new(tile.rect.left() + 4.0, tile.rect.top() + 3.0),
+            // Nom dans les cases assez grandes, et sa taille dessous si la place le permet.
+            if tile.rect.width() > 60.0 && tile.rect.height() > 18.0 {
+                let text_painter = painter.with_clip_rect(tile.rect.shrink(3.0));
+                let ink = readable_on(color);
+                text_painter.text(
+                    Pos2::new(tile.rect.left() + 5.0, tile.rect.top() + 4.0),
                     Align2::LEFT_TOP,
                     tree.get(tile.id).name().to_string_lossy(),
-                    FontId::proportional(11.5),
-                    readable_on(color),
+                    FontId::proportional(style::SMALL_SIZE),
+                    ink,
                 );
+                if tile.rect.height() > 36.0 {
+                    text_painter.text(
+                        Pos2::new(tile.rect.left() + 5.0, tile.rect.top() + 19.0),
+                        Align2::LEFT_TOP,
+                        format_size(opts.basis.of(tree.get(tile.id)), opts.units),
+                        FontId::proportional(style::SMALL_SIZE - 1.0),
+                        ink.gamma_multiply(0.85),
+                    );
+                }
             }
         }
     }

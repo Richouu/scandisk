@@ -1,13 +1,13 @@
-//! Diagramme circulaire « où est stocké quoi » pour le dossier choisi dans
-//! l'arborescence, en deux modes :
+//! Anneau « où est stocké quoi » pour le dossier choisi dans l'arborescence, avec la
+//! taille totale au centre et une légende cliquable dessous, en deux modes :
 //! - **Dossiers** : sous-dossiers, fichiers directs, autres et, pour un disque entier,
 //!   l'espace non analysé et l'espace libre. Clic sur la part d'un dossier : il est
 //!   sélectionné et détaillé à son tour ; clic droit : actions de l'arborescence.
 //! - **Types de fichiers** : place de chaque catégorie (vidéos, images, archives…) dans
 //!   tout le dossier. Clic : ouvre l'onglet Types sur ce dossier.
 //!
-//! Étiquettes à l'extérieur, reliées à leur part par un trait (légende dessous si la
-//! place manque).
+//! Les dossiers sont en nuances de la couleur d'accent, du plus gros au plus petit ;
+//! les types gardent leur couleur fixe. Une ligne de la légende se clique comme sa part.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::time::{Duration, Instant};
@@ -50,23 +50,16 @@ pub(crate) enum Item {
 /// Répartition par type mise en cache : (dossier, taille de référence, calcul, parts).
 type TypesCache = (NodeId, SizeKind, Instant, Vec<(Category, u64)>);
 
-/// Couleurs des parts (sous-dossiers et fichiers), dans l'ordre des tailles.
-const PALETTE: [Color32; 9] = [
-    Color32::from_rgb(0x2b, 0x7b, 0xb9),
-    Color32::from_rgb(0x1b, 0xb6, 0xa8),
-    Color32::from_rgb(0xf4, 0xa2, 0x3c),
-    Color32::from_rgb(0x8e, 0x5c, 0xc8),
-    Color32::from_rgb(0xe0, 0x5a, 0x5a),
-    Color32::from_rgb(0x5a, 0xb0, 0x4e),
-    Color32::from_rgb(0xd9, 0x6c, 0xb5),
-    Color32::from_rgb(0x9a, 0x7b, 0x4f),
-    Color32::from_rgb(0x4f, 0xa3, 0xd9),
-];
-/// Rayon en dessous duquel les étiquettes extérieures ne tiennent plus : on n'affiche
-/// alors que le disque, et les infobulles.
-const MIN_LABELLED_RADIUS: f32 = 70.0;
-/// Écart entre le cercle et les étiquettes.
-const LABEL_GAP: f32 = 26.0;
+/// Rayon du trou de l'anneau, en part du rayon extérieur.
+const HOLE: f32 = 0.62;
+/// Rayon extérieur de l'anneau : bornes, et écart avec la légende.
+const MIN_RADIUS: f32 = 30.0;
+const MAX_RADIUS: f32 = 150.0;
+const LEGEND_GAP: f32 = 12.0;
+/// Part minimale de la hauteur laissée à l'anneau quand la légende est longue.
+const MIN_RING_SHARE: f32 = 0.45;
+/// Part de la couleur de fond mêlée à l'accent pour la plus petite part d'un dossier.
+const LIGHTEST: f32 = 0.7;
 /// Agrandissement de la part survolée.
 const HOVER_GROW: f32 = 6.0;
 
@@ -96,6 +89,9 @@ pub struct ChartView {
     pub(crate) placed: Vec<Placed>,
     pub(crate) center: Pos2,
     pub(crate) radius: f32,
+    /// Zone de la légende et hauteur d'une de ses lignes.
+    legend: egui::Rect,
+    legend_row: f32,
     types_cache: Option<TypesCache>,
     /// L'arbre a changé depuis le dernier calcul par type.
     types_stale: bool,
@@ -112,6 +108,8 @@ impl Default for ChartView {
             placed: Vec::new(),
             center: Pos2::ZERO,
             radius: 0.0,
+            legend: egui::Rect::NOTHING,
+            legend_row: 20.0,
         }
     }
 }
@@ -254,68 +252,102 @@ impl ChartView {
             .iter()
             .map(|p| label_lines(tree, p, total, opts))
             .collect();
-        let font = FontId::proportional(13.0);
-        let label_width = labels
-            .iter()
-            .flatten()
-            .map(|line| {
-                ui.painter()
-                    .layout_no_wrap(line.clone(), font.clone(), Color32::WHITE)
-                    .size()
-                    .x
-            })
-            .fold(0.0, f32::max);
-        let side_room = label_width + LABEL_GAP + 12.0;
-        let labelled_radius = ((area.width() - 2.0 * side_room) / 2.0)
-            .min(area.height() / 2.0 - 30.0)
-            .min(260.0);
-        let with_labels = labelled_radius >= MIN_LABELLED_RADIUS;
-        let row = ui.fonts_mut(|f| f.row_height(&font)) + 5.0;
-        let legend_height = labels.len() as f32 * row + 12.0;
-        if with_labels {
-            self.radius = labelled_radius;
-            self.center = area.center();
-        } else {
-            // Trop étroit pour les étiquettes extérieures : cercle en haut, légende dessous.
-            let margin = HOVER_GROW + 4.0;
-            self.radius = (area.width() / 2.0 - margin)
-                .min((area.height() - legend_height) / 2.0 - margin)
-                .clamp(10.0, 220.0);
-            self.center = Pos2::new(area.center().x, area.top() + margin + self.radius);
-        }
+        // Anneau en haut, légende cliquable dessous (une ligne par part).
+        let font = FontId::proportional(style::BODY_SIZE);
+        self.legend_row = ui.fonts_mut(|f| f.row_height(&font)) + 9.0;
+        // L'anneau garde au moins MIN_RING_SHARE de la hauteur ; la légende prend le reste,
+        // quitte à ne montrer que les plus grosses parts (les autres restent dans l'anneau).
+        let legend_height = (labels.len() as f32 * self.legend_row)
+            .min(area.height() * (1.0 - MIN_RING_SHARE) - LEGEND_GAP)
+            .max(0.0);
+        let margin = HOVER_GROW + 6.0;
+        self.radius = (area.width() / 2.0 - margin)
+            .min((area.height() - legend_height - LEGEND_GAP) / 2.0 - margin)
+            .clamp(MIN_RADIUS, MAX_RADIUS);
+        self.center = Pos2::new(area.center().x, area.top() + margin + self.radius);
+        // Légende : seulement des lignes entières.
+        let legend_top = self.center.y + self.radius + margin + LEGEND_GAP / 2.0;
+        let rows = ((area.bottom() - legend_top) / self.legend_row)
+            .floor()
+            .max(0.0);
+        self.legend = egui::Rect::from_min_max(
+            Pos2::new(area.left() + 4.0, legend_top),
+            Pos2::new(area.right() - 4.0, legend_top + rows * self.legend_row),
+        );
         let radius = self.radius;
 
         let hovered = response
             .hover_pos()
-            .and_then(|pos| self.slice_at(pos))
+            .and_then(|pos| self.item_at(pos))
             .map(|i| (i, self.placed[i]));
         let painter = ui.painter_at(area);
-        let background = ui.visuals().panel_fill;
-        let dark = ui.visuals().dark_mode;
+        let visuals = ui.visuals();
+        let background = visuals.panel_fill;
+        let colors = slice_colors(&self.placed, visuals.dark_mode);
         for (i, placed) in self.placed.iter().enumerate() {
             let grow = if hovered.is_some_and(|(h, _)| h == i) {
                 HOVER_GROW
             } else {
                 0.0
             };
-            let color = slice_color(placed.item, i, dark);
-            draw_slice(&painter, self.center, radius + grow, placed, color);
+            draw_slice(
+                &painter,
+                self.center,
+                radius * HOLE,
+                radius + grow,
+                placed,
+                colors[i],
+            );
         }
-        // Séparateurs entre parts et bord adouci (le maillage n'est pas anticrénelé).
+        // Séparateurs entre parts et bords adoucis (le maillage n'est pas anticrénelé).
         if self.placed.len() > 1 {
             for placed in &self.placed {
-                let edge = point(self.center, radius + HOVER_GROW, placed.start);
-                painter.line_segment([self.center, edge], Stroke::new(1.5, background));
+                let inner = point(self.center, radius * HOLE - 1.0, placed.start);
+                let outer = point(self.center, radius + HOVER_GROW, placed.start);
+                painter.line_segment([inner, outer], Stroke::new(1.5, background));
             }
         }
         painter.circle_stroke(self.center, radius, Stroke::new(1.0, background));
+        painter.circle_stroke(self.center, radius * HOLE, Stroke::new(1.0, background));
 
-        if with_labels {
-            self.draw_labels(ui, &painter, &labels, &font);
-        } else {
-            let top = self.center.y + radius + HOVER_GROW + 12.0;
-            self.draw_legend(ui, &painter, &labels, &font, area.left() + 8.0, top, row);
+        // Au centre : la taille totale et le dossier.
+        if radius * HOLE > 36.0 {
+            painter.text(
+                self.center - Vec2::new(0.0, 8.0),
+                Align2::CENTER_CENTER,
+                format_size(total, opts.units),
+                FontId::proportional(style::KEY_SIZE),
+                visuals.strong_text_color(),
+            );
+            let root = tree.root_path();
+            let name = if folder == NodeId::ROOT {
+                root.file_name()
+                    .unwrap_or(root.as_os_str())
+                    .to_string_lossy()
+            } else {
+                tree.get(folder).name().to_string_lossy()
+            };
+            painter
+                .with_clip_rect(egui::Rect::from_center_size(
+                    self.center + Vec2::new(0.0, 14.0),
+                    Vec2::new(radius * HOLE * 1.7, 20.0),
+                ))
+                .text(
+                    self.center + Vec2::new(0.0, 14.0),
+                    Align2::CENTER_CENTER,
+                    name,
+                    FontId::proportional(style::SMALL_SIZE),
+                    visuals.weak_text_color(),
+                );
         }
+        self.draw_legend(
+            ui,
+            &painter,
+            &labels,
+            &colors,
+            &font,
+            hovered.map(|(i, _)| i),
+        );
         self.interactions(
             tree, folder, &response, hovered, total, opts, menu, actions, events,
         );
@@ -361,10 +393,15 @@ impl ChartView {
         });
     }
 
-    /// Indice de la part sous `pos` (part agrandie au survol comprise).
-    pub(crate) fn slice_at(&self, pos: Pos2) -> Option<usize> {
+    /// Indice de la part sous `pos`, dans l'anneau (part agrandie au survol comprise) ou
+    /// dans la légende.
+    pub(crate) fn item_at(&self, pos: Pos2) -> Option<usize> {
+        if self.legend.contains(pos) {
+            let i = ((pos.y - self.legend.top()) / self.legend_row).floor() as usize;
+            return (i < self.placed.len()).then_some(i);
+        }
         let d = pos - self.center;
-        if d.length() > self.radius + HOVER_GROW {
+        if d.length() > self.radius + HOVER_GROW || d.length() < self.radius * HOLE {
             return None;
         }
         let angle = (d.y.atan2(d.x) + FRAC_PI_2).rem_euclid(TAU);
@@ -377,100 +414,69 @@ impl ChartView {
     #[cfg(test)]
     pub(crate) fn slice_point(&self, i: usize) -> Pos2 {
         let p = self.placed[i];
-        point(self.center, self.radius * 0.6, p.start + p.sweep / 2.0)
+        point(
+            self.center,
+            self.radius * (1.0 + HOLE) / 2.0,
+            p.start + p.sweep / 2.0,
+        )
     }
 
-    /// Étiquettes de part et d'autre du cercle, reliées par un trait coudé ; les
-    /// étiquettes d'un même côté sont espacées pour ne pas se chevaucher.
-    fn draw_labels(
-        &self,
-        ui: &egui::Ui,
-        painter: &egui::Painter,
-        labels: &[[String; 2]],
-        font: &FontId,
-    ) {
-        let line_height = ui.fonts_mut(|f| f.row_height(font));
-        let block = 2.0 * line_height + 4.0;
-        let top = self.center.y - self.radius - 24.0;
-        let bottom = self.center.y + self.radius + 24.0;
-        let text_color = ui.visuals().text_color();
-        let weak = ui.visuals().weak_text_color();
-        let line_color = ui.visuals().widgets.noninteractive.fg_stroke.color;
-
-        for right in [true, false] {
-            // (indice, angle du milieu, ordonnée voulue)
-            let mut side: Vec<(usize, f32, f32)> = self
-                .placed
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (i, p.start + p.sweep / 2.0))
-                .filter(|&(_, mid)| (mid < std::f32::consts::PI) == right)
-                .map(|(i, mid)| {
-                    let anchor = point(self.center, self.radius + LABEL_GAP / 2.0, mid);
-                    (i, mid, anchor.y)
-                })
-                .collect();
-            side.sort_by(|a, b| a.2.total_cmp(&b.2));
-            spread(&mut side, block, top + block / 2.0, bottom - block / 2.0);
-
-            let x = if right {
-                self.center.x + self.radius + LABEL_GAP
-            } else {
-                self.center.x - self.radius - LABEL_GAP
-            };
-            let align = if right {
-                Align2::LEFT_CENTER
-            } else {
-                Align2::RIGHT_CENTER
-            };
-            for (i, mid, y) in side {
-                let edge = point(self.center, self.radius, mid);
-                let elbow = point(self.center, self.radius + 10.0, mid);
-                let end = Pos2::new(if right { x - 4.0 } else { x + 4.0 }, y);
-                painter.line_segment([edge, elbow], Stroke::new(1.0, line_color));
-                painter.line_segment([elbow, end], Stroke::new(1.0, line_color));
-                let [name, value] = &labels[i];
-                let name_pos = Pos2::new(x, y - line_height / 2.0);
-                let value_pos = Pos2::new(x, y + line_height / 2.0);
-                painter.text(name_pos, align, name, font.clone(), text_color);
-                painter.text(value_pos, align, value, font.clone(), weak);
-            }
-        }
+    /// Point visé pour cliquer sur la ligne `i` de la légende (tests).
+    #[cfg(test)]
+    pub(crate) fn legend_point(&self, i: usize) -> Pos2 {
+        Pos2::new(
+            self.legend.center().x,
+            self.legend.top() + (i as f32 + 0.5) * self.legend_row,
+        )
     }
 
-    /// Légende sous le cercle : pastille de couleur, nom, taille et pourcentage.
-    #[allow(clippy::too_many_arguments)]
+    /// Légende sous l'anneau : pastille, nom, et « taille · pourcentage » à droite. Une
+    /// ligne se clique comme sa part.
     fn draw_legend(
         &self,
         ui: &egui::Ui,
         painter: &egui::Painter,
         labels: &[[String; 2]],
+        colors: &[Color32],
         font: &FontId,
-        left: f32,
-        top: f32,
-        row: f32,
+        hovered: Option<usize>,
     ) {
-        let dark = ui.visuals().dark_mode;
-        let text_color = ui.visuals().text_color();
-        let weak = ui.visuals().weak_text_color();
-        for (i, (placed, [name, value])) in self.placed.iter().zip(labels).enumerate() {
-            let y = top + i as f32 * row + row / 2.0;
-            let swatch = egui::Rect::from_center_size(Pos2::new(left + 6.0, y), Vec2::splat(11.0));
-            painter.rect_filled(swatch, 2.0, slice_color(placed.item, i, dark));
-            let name_rect = painter.text(
-                Pos2::new(left + 18.0, y),
-                Align2::LEFT_CENTER,
-                name,
-                font.clone(),
-                text_color,
+        let visuals = ui.visuals();
+        let painter = painter.with_clip_rect(self.legend.intersect(painter.clip_rect()));
+        for (i, [name, value]) in labels.iter().enumerate() {
+            let row = egui::Rect::from_min_size(
+                Pos2::new(
+                    self.legend.left(),
+                    self.legend.top() + i as f32 * self.legend_row,
+                ),
+                Vec2::new(self.legend.width(), self.legend_row),
             );
-            painter.text(
-                Pos2::new(name_rect.right() + 8.0, y),
-                Align2::LEFT_CENTER,
+            if hovered == Some(i) {
+                painter.rect_filled(row, 4.0, visuals.widgets.hovered.weak_bg_fill);
+            }
+            let y = row.center().y;
+            let swatch =
+                egui::Rect::from_center_size(Pos2::new(row.left() + 12.0, y), Vec2::splat(10.0));
+            painter.rect_filled(swatch, 2.0, colors[i]);
+            let value_rect = painter.text(
+                Pos2::new(row.right() - 8.0, y),
+                Align2::RIGHT_CENTER,
                 value,
                 font.clone(),
-                weak,
+                visuals.weak_text_color(),
             );
+            painter
+                .with_clip_rect(egui::Rect::from_min_max(
+                    row.min,
+                    Pos2::new(value_rect.left() - 8.0, row.bottom()),
+                ))
+                .text(
+                    Pos2::new(row.left() + 24.0, y),
+                    Align2::LEFT_CENTER,
+                    name,
+                    font.clone(),
+                    visuals.text_color(),
+                );
         }
     }
 
@@ -537,21 +543,6 @@ impl ChartView {
     }
 }
 
-/// Répartit les ordonnées voulues (triées) pour garder un écart `gap` entre étiquettes,
-/// dans `[min, max]` autant que possible.
-fn spread(items: &mut [(usize, f32, f32)], gap: f32, min: f32, max: f32) {
-    let mut previous = f32::NEG_INFINITY;
-    for item in items.iter_mut() {
-        item.2 = item.2.max(min).max(previous + gap);
-        previous = item.2;
-    }
-    let mut next = f32::INFINITY;
-    for item in items.iter_mut().rev() {
-        item.2 = item.2.min(max).min(next - gap);
-        next = item.2;
-    }
-}
-
 /// Nom et « taille · pourcentage » d'une part.
 fn label_lines(tree: &Tree, placed: &Placed, total: u64, opts: DisplayOptions) -> [String; 2] {
     let name = match placed.item {
@@ -583,18 +574,44 @@ fn label_lines(tree: &Tree, placed: &Placed, total: u64, opts: DisplayOptions) -
     [name, value]
 }
 
-fn slice_color(item: Item, index: usize, dark: bool) -> Color32 {
-    match item {
-        Item::Folder(SliceKind::Free) if dark => Color32::from_gray(0x4a),
-        Item::Folder(SliceKind::Free) => Color32::from_gray(0xd6),
-        Item::Folder(SliceKind::Others { .. }) | Item::OtherTypes { .. } => {
-            Color32::from_gray(0x8c)
-        }
-        Item::Folder(SliceKind::Unscanned) => Color32::from_rgb(0x6b, 0x72, 0x8e),
-        Item::Folder(SliceKind::Files { .. }) => Color32::from_rgb(0xe8, 0xc9, 0x7a),
-        Item::Folder(SliceKind::Node(_)) => PALETTE[index % PALETTE.len()],
-        Item::Type(category) => style::category_color(category),
-    }
+/// Couleur de chaque part : nuances de l'accent pour les dossiers et les fichiers (de la
+/// plus foncée pour la plus grosse à la plus claire), gris pour « Autres », l'espace non
+/// analysé et l'espace libre, couleur fixe pour un type de fichiers.
+fn slice_colors(placed: &[Placed], dark: bool) -> Vec<Color32> {
+    // Vers le blanc en thème clair ; vers un gris moyen en sombre, pour que les petites
+    // parts ne se fondent pas dans le fond.
+    let lightest = if dark {
+        Color32::from_gray(0x5a)
+    } else {
+        Color32::WHITE
+    };
+    let shaded = placed
+        .iter()
+        .filter(|p| {
+            matches!(
+                p.item,
+                Item::Folder(SliceKind::Node(_) | SliceKind::Files { .. })
+            )
+        })
+        .count();
+    let mut rank = 0;
+    placed
+        .iter()
+        .map(|p| match p.item {
+            Item::Folder(SliceKind::Node(_) | SliceKind::Files { .. }) => {
+                let t = LIGHTEST * rank as f32 / shaded.saturating_sub(1).max(1) as f32;
+                rank += 1;
+                style::ACCENT.lerp_to_gamma(lightest, t)
+            }
+            Item::Folder(SliceKind::Free) if dark => Color32::from_gray(0x3a),
+            Item::Folder(SliceKind::Free) => Color32::from_gray(0xe4),
+            Item::Folder(SliceKind::Others { .. }) | Item::OtherTypes { .. } => {
+                Color32::from_gray(0x9a)
+            }
+            Item::Folder(SliceKind::Unscanned) => Color32::from_rgb(0x6b, 0x70, 0x7a),
+            Item::Type(category) => style::category_color(category),
+        })
+        .collect()
 }
 
 /// Point du cercle de centre `center` et rayon `radius`, à `angle` radians depuis midi
@@ -604,21 +621,30 @@ fn point(center: Pos2, radius: f32, angle: f32) -> Pos2 {
     center + Vec2::new(a.cos(), a.sin()) * radius
 }
 
-/// Part pleine en éventail de triangles (une part de plus d'un demi-cercle n'est pas
-/// convexe : pas de polygone convexe ici).
-fn draw_slice(painter: &egui::Painter, center: Pos2, radius: f32, placed: &Placed, color: Color32) {
+/// Part d'anneau entre les rayons `inner` et `outer`, en bande de triangles (une part
+/// de plus d'un demi-cercle n'est pas convexe : pas de polygone convexe ici).
+fn draw_slice(
+    painter: &egui::Painter,
+    center: Pos2,
+    inner: f32,
+    outer: f32,
+    placed: &Placed,
+    color: Color32,
+) {
     if placed.sweep <= 0.0 {
         return;
     }
     let steps = ((placed.sweep / 0.03).ceil() as u32).max(2);
     let mut mesh = Mesh::default();
-    mesh.colored_vertex(center, color);
     for k in 0..=steps {
         let angle = placed.start + placed.sweep * k as f32 / steps as f32;
-        mesh.colored_vertex(point(center, radius, angle), color);
+        mesh.colored_vertex(point(center, inner, angle), color);
+        mesh.colored_vertex(point(center, outer, angle), color);
     }
-    for k in 1..=steps {
-        mesh.add_triangle(0, k, k + 1);
+    for k in 0..steps {
+        let i = 2 * k;
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i + 1, i + 3, i + 2);
     }
     painter.add(egui::Shape::mesh(mesh));
 }
@@ -628,25 +654,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn labels_are_spread_apart_within_bounds() {
-        let mut items = vec![(0, 0.0, 100.0), (1, 0.0, 101.0), (2, 0.0, 102.0)];
-        spread(&mut items, 30.0, 0.0, 1000.0);
-        let ys: Vec<f32> = items.iter().map(|i| i.2).collect();
-        assert_eq!(ys, vec![100.0, 130.0, 160.0]);
-
-        // Trop près du bas : tout remonte.
-        let mut items = vec![(0, 0.0, 190.0), (1, 0.0, 195.0)];
-        spread(&mut items, 30.0, 0.0, 200.0);
-        let ys: Vec<f32> = items.iter().map(|i| i.2).collect();
-        assert_eq!(ys, vec![170.0, 200.0]);
-    }
-
-    #[test]
     fn angles_start_at_noon_clockwise() {
         let c = Pos2::new(100.0, 100.0);
         let top = point(c, 10.0, 0.0);
         let right = point(c, 10.0, FRAC_PI_2);
         assert!((top - Pos2::new(100.0, 90.0)).length() < 1e-4);
         assert!((right - Pos2::new(110.0, 100.0)).length() < 1e-4);
+    }
+
+    /// Dossiers en nuances de l'accent, de la plus foncée (la plus grosse part) à la plus
+    /// claire ; l'espace libre reste gris.
+    #[test]
+    fn folder_slices_are_shades_of_the_accent() {
+        let part = |kind| Placed {
+            item: Item::Folder(kind),
+            size: 1,
+            start: 0.0,
+            sweep: 0.0,
+        };
+        let placed = [
+            part(SliceKind::Node(NodeId::ROOT)),
+            part(SliceKind::Node(NodeId::ROOT)),
+            part(SliceKind::Files { count: 2 }),
+            part(SliceKind::Free),
+        ];
+        let colors = slice_colors(&placed, false);
+        assert_eq!(colors[0], style::ACCENT);
+        let lightness = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
+        assert!(lightness(colors[0]) < lightness(colors[1]));
+        assert!(lightness(colors[1]) < lightness(colors[2]));
+        assert_eq!(colors[3], Color32::from_gray(0xe4));
     }
 }

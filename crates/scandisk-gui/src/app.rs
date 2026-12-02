@@ -1913,12 +1913,23 @@ mod tests {
         let sum: u64 = h.session().chart.placed.iter().map(|p| p.size).sum();
         assert_eq!(sum, 100_000, "les parts font la capacité du disque");
 
-        // Fenêtre étroite : légende sous le cercle au lieu des étiquettes extérieures.
+        // Fenêtre étroite : l'anneau et sa légende gardent une taille lisible.
         h.size = Vec2::new(700.0, 800.0);
         h.frame(vec![]);
         let chart = &h.session().chart;
-        assert!(chart.radius >= 40.0, "cercle trop petit : {}", chart.radius);
+        assert!(chart.radius >= 40.0, "anneau trop petit : {}", chart.radius);
         h.size = Vec2::new(1200.0, 800.0);
+        h.frame(vec![]);
+
+        // Une ligne de la légende se clique comme sa part ; le trou de l'anneau, non.
+        let center = h.session().chart.center;
+        h.click(center, PointerButton::Primary);
+        assert_eq!(h.session().view.selected, None);
+        let point = h.session().chart.legend_point(0);
+        h.click(point, PointerButton::Primary);
+        assert_eq!(h.session().view.selected, Some(h.id_of("Beta")));
+        h.app.session.as_mut().expect("session").view.selected = None;
+        h.frame(vec![]);
 
         // Mode « Types de fichiers » : une part par catégorie, sans l'espace du disque ;
         // clic sur une part : onglet Types sur ce dossier.
