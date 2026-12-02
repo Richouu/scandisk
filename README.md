@@ -2,14 +2,15 @@
 
 Analyse de l'occupation disque pour Linux et Windows, équivalent libre de TreeSize. Priorités, dans l'ordre : exactitude des tailles, rapidité du scan, faible consommation mémoire, puis interface.
 
-Version actuelle : **0.2.1** (nouveautés : `CHANGELOG.md`, ou Aide › Nouveautés dans ScanDisk). Licence : GPL-3.0-or-later.
+Version actuelle : **0.3.0** (nouveautés : `CHANGELOG.md`, ou Réglages › Nouveautés dans ScanDisk). Licence : GPL-3.0-or-later.
 
 ## Fonctions
 
-- Arborescence triée par taille (logique et allouée), treemap, bandeau du disque et diagramme par types.
+- Barre latérale (écrans, lecteurs, analyses récentes) et ligne de résumé avec l'occupation du disque.
+- Arborescence triée par taille (logique et allouée), anneau par dossiers ou par types, carte des tailles.
 - Plus gros fichiers, répartition par type et par âge, filtres par motif, taille et date.
 - Recherche de doublons, par entonnoir : même taille, puis début du fichier, puis hash `blake3`.
-- Exports CSV, JSON, HTML autonome, PDF (A4), d'une sélection ou d'une arborescence complète.
+- Rapports PDF (A4) et HTML autonome avec le nom du client, du PC et de la session, et exports CSV et JSON, d'une sélection ou d'une arborescence complète.
 - Analyses enregistrées (`.scandisk`) et comparaison de deux analyses pour voir ce qui a grossi.
 
 ### Règles d'exactitude
@@ -30,7 +31,7 @@ Une analyse enregistrée sert à consulter et comparer, pas à agir : la mise à
 
 ```bash
 sh packaging/source-tarball.sh            # dist/scandisk-<version>.tar.gz
-cp dist/scandisk-0.2.1.tar.gz packaging/arch/
+cp dist/scandisk-0.3.0.tar.gz packaging/arch/
 cd packaging/arch && makepkg -si
 ```
 

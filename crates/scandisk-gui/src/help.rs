@@ -1,4 +1,4 @@
-//! Aide › Nouveautés : le journal `CHANGELOG.md` (intégré au binaire), annoncé après
+//! Réglages › Nouveautés : le journal `CHANGELOG.md` (intégré au binaire), annoncé après
 //! chaque mise à jour, comme dans NetScout.
 
 use eframe::egui;

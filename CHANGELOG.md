@@ -1,7 +1,19 @@
 # Nouveautés de ScanDisk
 
-Ce fichier est affiché tel quel dans Aide › Nouveautés : un titre « ## » par version,
+Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
 puis une ligne « - » par changement.
+
+## 0.3.0 — 3 décembre 2026
+
+- Nouvelle présentation, plus sobre. Une barre latérale remplace le ruban : les écrans de l'analyse, les lecteurs avec leur jauge (un clic lance l'analyse) et les dernières analyses enregistrées. En haut, une ligne résume l'analyse avec la barre d'occupation du disque.
+- Les icônes sont dessinées par ScanDisk au lieu d'être des emoji : identiques sous Linux et sous Windows, sans police à installer.
+- L'anneau est en nuances d'une seule couleur, le plus gros dossier ressort seul. La carte des tailles s'affiche à côté, d'un clic dans la barre d'outils.
+- Tableaux plus aérés, dates relatives (« il y a 3 j ») et pastilles pour les éléments particuliers (accès refusé, en ligne uniquement…). Thèmes clair et sombre revus ; tout tient sur un écran de 1366 × 768.
+- Types : la plus grosse catégorie s'ouvre d'office, un champ cherche un type ou une extension, et les fichiers sont listés avec leur dossier et leur date.
+- Doublons : la place récupérable en tête. Dans chaque groupe, le plus ancien exemplaire est marqué « À garder » ; les autres ont un bouton Corbeille.
+- Rapports : nom du client en tête des rapports PDF et HTML, aperçu du rapport avant de le produire, et liste des derniers rapports (un clic les ouvre).
+- Les écrans vides s'expliquent : analyse en cours, dossier vide, aucun fichier ne correspond, aucun doublon.
+- Les nouveautés sont dans Réglages › Nouveautés.
 
 ## 0.2.1 — 2 décembre 2026
 

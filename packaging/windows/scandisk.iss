@@ -3,7 +3,7 @@
 ; fichiers) et IconFile (icône générée par build.rs).
 
 #ifndef AppVersion
-  #define AppVersion "0.2.1"
+  #define AppVersion "0.3.0"
 #endif
 #ifndef StageDir
   #error StageDir doit désigner le dossier préparé par build-windows.sh

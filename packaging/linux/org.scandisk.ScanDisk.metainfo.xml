@@ -25,6 +25,13 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.0" date="2026-12-03">
+      <description>
+        <p>Nouvelle présentation : barre latérale, ligne de résumé avec l'occupation du disque,
+          icônes dessinées, écrans Types, Doublons et Rapports revus, client nommé dans les
+          rapports.</p>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-02">
       <description>
         <p>Nom du PC et session de l'utilisateur dans les rapports, liste des nouveautés,
