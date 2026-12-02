@@ -225,6 +225,7 @@ fn run() -> Result<()> {
             tree: &tree,
             scanned_at,
             machine: machine.clone(),
+            client: None,
             errors: progress.errors,
             units: view.units,
             kind: view.sort,

@@ -1,14 +1,41 @@
-//! Écran « Rapports » : portée et contenu, puis rapport PDF ou HTML pour le client, ou
-//! données CSV et JSON.
+//! Écran « Rapports » : client, format, portée et niveaux à gauche, avec les rapports
+//! récents dessous ; aperçu du rapport à droite (sous le formulaire si la fenêtre est
+//! étroite).
 
-use eframe::egui;
-use scandisk_core::{NodeId, text};
+use std::path::PathBuf;
 
-use super::{ExportKind, ScanDiskApp, chart_folder};
+use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Vec2};
+use scandisk_core::analysis::{SizeKind, sorted_children};
+use scandisk_core::categories::{Category, type_stats};
+use scandisk_core::filter::now_secs;
+use scandisk_core::{NodeId, Tree, format_size, text};
+
+use super::{ExportKind, ScanDiskApp, chart_folder, session_errors};
 use crate::icons::{self, Icon};
+use crate::{actions, format, style};
 
-/// Largeur maximale des cartes de l'écran.
-const CARD_WIDTH: f32 = 620.0;
+/// Largeur du formulaire, et largeurs de l'aperçu placé à sa droite.
+const FORM_WIDTH: f32 = 520.0;
+const PREVIEW_MIN_WIDTH: f32 = 340.0;
+const PREVIEW_MAX_WIDTH: f32 = 520.0;
+/// Espace entre deux champs côte à côte, et entre deux groupes de champs.
+const GAP: f32 = 12.0;
+/// Hauteur d'une ligne de l'aperçu et des rapports récents.
+const ROW: f32 = 22.0;
+/// Largeur des barres et des tailles dans l'aperçu.
+const PREVIEW_BAR: f32 = 90.0;
+const PREVIEW_SIZE: f32 = 72.0;
+/// Lignes de l'aperçu.
+const PREVIEW_FOLDERS: usize = 6;
+const PREVIEW_TYPES: usize = 3;
+
+/// Formats proposés, dans l'ordre du sélecteur.
+const FORMATS: [(ExportKind, &str); 4] = [
+    (ExportKind::Pdf, text::GUI_RB_PDF),
+    (ExportKind::Html, text::GUI_RB_HTML),
+    (ExportKind::Csv, text::GUI_RB_CSV),
+    (ExportKind::Json, text::GUI_RB_JSON),
+];
 
 /// Choix de l'étendue de l'arborescence exportée : (arborescence, niveaux).
 const LEVEL_CHOICES: [(bool, Option<usize>); 6] = [
@@ -29,28 +56,135 @@ fn levels_label(full: bool, levels: Option<usize>) -> String {
     }
 }
 
-/// Carte : titre discret, puis son contenu.
-fn card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new()
-        .fill(ui.visuals().faint_bg_color)
-        .corner_radius(8)
-        .inner_margin(egui::Margin::same(12))
-        .show(ui, |ui| {
-            ui.set_width((ui.available_width() - 24.0).min(CARD_WIDTH));
-            ui.label(egui::RichText::new(title).strong());
-            ui.add_space(6.0);
-            add(ui);
-        });
-    ui.add_space(10.0);
+/// Libellé discret au-dessus d'un champ.
+fn field_label(ui: &mut egui::Ui, label: &str) {
+    ui.label(RichText::new(label).weak());
+}
+
+/// Cellule de largeur fixe, contenu aligné selon `layout`.
+fn cell<R>(
+    ui: &mut egui::Ui,
+    width: f32,
+    layout: Layout,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.allocate_ui_with_layout(Vec2::new(width, ROW), layout, |ui| {
+        ui.set_min_size(Vec2::new(width, ROW));
+        add(ui)
+    })
+    .inner
+}
+
+fn left() -> Layout {
+    Layout::left_to_right(Align::Center)
+}
+
+/// Barre de proportion fine (aperçu).
+fn thin_bar(ui: &mut egui::Ui, width: f32, fraction: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW), Sense::hover());
+    let bar = egui::Rect::from_center_size(rect.center(), Vec2::new(width, 4.0));
+    let painter = ui.painter();
+    painter.rect_filled(bar, 2.0, ui.visuals().faint_bg_color);
+    if fraction > 0.0 {
+        let filled = egui::Rect::from_min_size(
+            bar.min,
+            Vec2::new(bar.width() * fraction.clamp(0.02, 1.0), bar.height()),
+        );
+        painter.rect_filled(filled, 2.0, color);
+    }
+}
+
+fn fraction(part: u64, whole: u64) -> f32 {
+    if whole == 0 {
+        0.0
+    } else {
+        (part as f64 / whole as f64).clamp(0.0, 1.0) as f32
+    }
+}
+
+/// Données de l'aperçu, calculées une fois par dossier exporté (`Session::report_preview`,
+/// remis à `None` quand l'arbre ou la taille de référence change).
+pub(super) struct ReportPreview {
+    /// Dossier exporté.
+    scope: NodeId,
+    /// Son chemin et sa taille.
+    path: String,
+    total: u64,
+    /// Ses plus gros éléments : nom et taille.
+    pub(super) folders: Vec<(String, u64)>,
+    /// Ses plus grosses catégories de fichiers : catégorie et taille.
+    types: Vec<(Category, u64)>,
+}
+
+impl ReportPreview {
+    fn compute(tree: &Tree, scope: NodeId, kind: SizeKind) -> ReportPreview {
+        let folders = sorted_children(tree, scope, kind)
+            .into_iter()
+            .take(PREVIEW_FOLDERS)
+            .map(|id| {
+                let node = tree.get(id);
+                (node.name().to_string_lossy().into_owned(), kind.of(node))
+            })
+            .collect();
+        let types = type_stats(tree, scope, kind)
+            .categories
+            .into_iter()
+            .take(PREVIEW_TYPES)
+            .map(|c| {
+                let size = match kind {
+                    SizeKind::Logical => c.total.logical,
+                    SizeKind::Allocated => c.total.allocated,
+                };
+                (c.category, size)
+            })
+            .collect();
+        ReportPreview {
+            scope,
+            path: tree.path(scope).to_string_lossy().into_owned(),
+            total: kind.of(tree.get(scope)),
+            folders,
+            types,
+        }
+    }
 }
 
 impl ScanDiskApp {
     pub(super) fn reports_screen(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(GAP);
+        let wide = ui.available_width() >= FORM_WIDTH + 3.0 * GAP + PREVIEW_MIN_WIDTH;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if wide {
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(FORM_WIDTH);
+                            self.report_form(ui);
+                            self.recent_reports(ui);
+                        });
+                        ui.add_space(2.0 * GAP);
+                        ui.vertical(|ui| {
+                            ui.set_width((ui.available_width() - GAP).min(PREVIEW_MAX_WIDTH));
+                            self.report_preview(ui);
+                        });
+                    });
+                } else {
+                    ui.vertical(|ui| {
+                        ui.set_width((ui.available_width() - GAP).min(FORM_WIDTH));
+                        self.report_form(ui);
+                        ui.add_space(2.0 * GAP);
+                        self.report_preview(ui);
+                        self.recent_reports(ui);
+                    });
+                }
+            });
+    }
+
+    /// Client et poste, format, portée et niveaux, puis le bouton qui produit le fichier.
+    fn report_form(&mut self, ui: &mut egui::Ui) {
+        let half = (ui.available_width() - GAP) / 2.0;
         let enabled = self.session.is_some() && !self.busy() && self.export_rx.is_none();
-        let scope = self.export_scope();
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new(text::GUI_REPORTS_INTRO).weak());
-        ui.add_space(10.0);
+        let machine = self.session.as_ref().map(|s| s.machine.clone());
         // Nom du dossier qui serait exporté avec « Dossier sélectionné ».
         let folder_name = self.session.as_ref().map(|session| {
             let tree = session.lock();
@@ -61,85 +195,413 @@ impl ScanDiskApp {
                 tree.get(id).name().to_string_lossy().into_owned()
             }
         });
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                card(ui, text::GUI_GROUP_SCOPE, |ui| {
-                    ui.radio_value(
-                        &mut self.export_selection,
-                        false,
-                        text::GUI_EXPORT_SCOPE_ALL,
-                    );
-                    let label = match &folder_name {
-                        Some(name) => format!("{} : {name}", text::GUI_EXPORT_SCOPE_SELECTION),
-                        None => text::GUI_EXPORT_SCOPE_SELECTION.to_string(),
-                    };
-                    ui.radio_value(&mut self.export_selection, true, label)
-                        .on_hover_text(text::GUI_EXPORT_SCOPE_HINT);
-                });
-                card(ui, text::GUI_GROUP_CONTENT, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(text::GUI_EXPORT_LEVELS);
-                        let listing = &mut self.export_listing;
-                        let current = levels_label(listing.full, listing.levels);
-                        egui::ComboBox::from_id_salt("export_levels")
-                            .selected_text(current)
-                            .show_ui(ui, |ui| {
-                                for (full, levels) in LEVEL_CHOICES {
-                                    let selected =
-                                        listing.full == full && (!full || listing.levels == levels);
-                                    if ui
-                                        .selectable_label(selected, levels_label(full, levels))
-                                        .clicked()
-                                    {
-                                        listing.full = full;
-                                        listing.levels = levels;
-                                    }
-                                }
-                            })
-                            .response
-                            .on_hover_text(text::GUI_EXPORT_LEVELS_HINT);
-                    });
-                    ui.add_enabled(
-                        self.export_listing.full,
-                        egui::Checkbox::new(
-                            &mut self.export_listing.files,
-                            text::GUI_EXPORT_WITH_FILES,
-                        ),
-                    );
-                });
-                let mut chosen = None;
-                card(ui, text::GUI_GROUP_REPORT, |ui| {
-                    ui.horizontal(|ui| {
-                        if icons::button_enabled(ui, enabled, Icon::Report, text::GUI_RB_PDF)
-                            .clicked()
-                        {
-                            chosen = Some(ExportKind::Pdf);
-                        }
-                        if icons::button_enabled(ui, enabled, Icon::Report, text::GUI_RB_HTML)
-                            .clicked()
-                        {
-                            chosen = Some(ExportKind::Html);
-                        }
-                    });
-                });
-                card(ui, text::GUI_GROUP_DATA, |ui| {
-                    ui.horizontal(|ui| {
-                        if icons::button_enabled(ui, enabled, Icon::Table, text::GUI_RB_CSV)
-                            .clicked()
-                        {
-                            chosen = Some(ExportKind::Csv);
-                        }
-                        if icons::button_enabled(ui, enabled, Icon::Code, text::GUI_RB_JSON)
-                            .clicked()
-                        {
-                            chosen = Some(ExportKind::Json);
-                        }
-                    });
-                });
-                if let Some(kind) = chosen {
-                    self.export(kind, scope);
+
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            ui.vertical(|ui| {
+                ui.set_width(half);
+                field_label(ui, text::GUI_REPORT_CLIENT);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.report_client)
+                        .hint_text(text::GUI_REPORT_CLIENT_HINT)
+                        .desired_width(half),
+                );
+            });
+            ui.vertical(|ui| {
+                ui.set_width(half);
+                field_label(ui, text::GUI_REPORT_COMPUTER);
+                let shown = machine
+                    .as_ref()
+                    .map(|m| format!("{} · {}", m.computer_label(), m.session_label()))
+                    .unwrap_or_default();
+                let field = egui::Frame::new()
+                    .fill(ui.visuals().faint_bg_color)
+                    .corner_radius(6)
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(half - 12.0);
+                        ui.add(egui::Label::new(shown).truncate());
+                    })
+                    .response;
+                if let Some(machine) = &machine {
+                    field.on_hover_text(machine.summary());
                 }
+                ui.label(RichText::new(text::GUI_REPORT_COMPUTER_NOTE).small().weak());
+            });
+        });
+
+        ui.add_space(GAP);
+        field_label(ui, text::GUI_REPORT_FORMAT);
+        egui::Frame::new()
+            .fill(ui.visuals().faint_bg_color)
+            .corner_radius(6)
+            .inner_margin(egui::Margin::same(2))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (kind, label) in FORMATS {
+                        ui.selectable_value(&mut self.report_format, kind, label);
+                    }
+                });
+            });
+
+        ui.add_space(GAP);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            ui.vertical(|ui| {
+                ui.set_width(half);
+                field_label(ui, text::GUI_GROUP_SCOPE);
+                let selection = match &folder_name {
+                    Some(name) => format!("{} : {name}", text::GUI_EXPORT_SCOPE_SELECTION),
+                    None => text::GUI_EXPORT_SCOPE_SELECTION.to_string(),
+                };
+                let current = if self.export_selection {
+                    selection.clone()
+                } else {
+                    text::GUI_EXPORT_SCOPE_ALL.to_string()
+                };
+                egui::ComboBox::from_id_salt("report_scope")
+                    .width(half)
+                    .truncate()
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.export_selection,
+                            false,
+                            text::GUI_EXPORT_SCOPE_ALL,
+                        );
+                        ui.selectable_value(&mut self.export_selection, true, selection)
+                            .on_hover_text(text::GUI_EXPORT_SCOPE_HINT);
+                    });
+            });
+            ui.vertical(|ui| {
+                ui.set_width(half);
+                field_label(ui, text::GUI_EXPORT_LEVELS);
+                let listing = &mut self.export_listing;
+                let current = levels_label(listing.full, listing.levels);
+                egui::ComboBox::from_id_salt("export_levels")
+                    .width(half)
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for (full, levels) in LEVEL_CHOICES {
+                            let selected =
+                                listing.full == full && (!full || listing.levels == levels);
+                            if ui
+                                .selectable_label(selected, levels_label(full, levels))
+                                .clicked()
+                            {
+                                listing.full = full;
+                                listing.levels = levels;
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(text::GUI_EXPORT_LEVELS_HINT);
+                ui.add_enabled(
+                    self.export_listing.full,
+                    egui::Checkbox::new(
+                        &mut self.export_listing.files,
+                        text::GUI_EXPORT_WITH_FILES,
+                    ),
+                );
+            });
+        });
+
+        ui.add_space(GAP);
+        let data = matches!(self.report_format, ExportKind::Csv | ExportKind::Json);
+        let label = if data {
+            text::GUI_REPORT_EXPORT_DATA
+        } else {
+            text::GUI_REPORT_GENERATE
+        };
+        let button =
+            egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(style::ACCENT);
+        let mut generate = false;
+        ui.horizontal(|ui| {
+            generate = ui.add_enabled(enabled, button).clicked();
+            if let Some(dir) = self.prefs.recent_reports.first().and_then(|p| p.parent()) {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{} {}", text::GUI_REPORT_SAVED_IN, dir.display()))
+                            .small()
+                            .weak(),
+                    )
+                    .truncate(),
+                );
+            }
+        });
+        if generate {
+            let scope = self.export_scope();
+            self.export(self.report_format, scope);
+        }
+    }
+
+    /// Rapports produits récemment (ceux qui existent encore) : ouvrir, ou afficher dans
+    /// le gestionnaire de fichiers.
+    fn recent_reports(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(2.0 * GAP);
+        ui.label(RichText::new(text::GUI_REPORT_RECENT).strong());
+        ui.add_space(4.0);
+        let reports: Vec<(PathBuf, Option<i64>)> = self
+            .prefs
+            .recent_reports
+            .iter()
+            .filter_map(|path| {
+                let modified = std::fs::metadata(path).ok()?.modified().ok();
+                let secs = modified
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .and_then(|d| i64::try_from(d.as_secs()).ok());
+                Some((path.clone(), secs))
+            })
+            .collect();
+        if reports.is_empty() {
+            ui.label(RichText::new(text::GUI_REPORT_RECENT_EMPTY).weak());
+            return;
+        }
+        let width = ui.available_width();
+        let name_w = (width * 0.48).floor();
+        let date_w = 96.0;
+        let reveal_w = icons::SIZE + 12.0;
+        let folder_w = (width - name_w - date_w - reveal_w - 3.0 * 8.0).max(40.0);
+        ui.horizontal(|ui| {
+            for (title, w) in [
+                (text::GUI_REPORT_COL_NAME, name_w),
+                (text::GUI_REPORT_COL_FOLDER, folder_w),
+                (text::GUI_REPORT_COL_DATE, date_w),
+            ] {
+                cell(ui, w, left(), |ui| {
+                    ui.label(RichText::new(title).small().weak());
+                });
+            }
+        });
+        ui.separator();
+        let now = now_secs();
+        for (path, modified) in reports {
+            ui.horizontal(|ui| {
+                cell(ui, name_w, left(), |ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::splat(icons::SIZE), Sense::hover());
+                    let icon = match path.extension().and_then(|e| e.to_str()) {
+                        Some("csv") => Icon::Table,
+                        Some("json") => Icon::Code,
+                        _ => Icon::Report,
+                    };
+                    icons::paint(ui.painter(), rect, icon, ui.visuals().weak_text_color());
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let link = ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(name).color(ui.visuals().hyperlink_color),
+                            )
+                            .truncate()
+                            .sense(Sense::click()),
+                        )
+                        .on_hover_text(format!(
+                            "{}\n{}",
+                            path.display(),
+                            text::GUI_REPORT_OPEN_HINT
+                        ));
+                    if link.clicked() {
+                        actions::open(&path);
+                    }
+                });
+                cell(ui, folder_w, left(), |ui| {
+                    let folder = path
+                        .parent()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
+                    ui.add(egui::Label::new(RichText::new(folder).weak()).truncate());
+                });
+                cell(ui, date_w, left(), |ui| {
+                    ui.label(RichText::new(format::relative_date(modified, now)).weak());
+                });
+                if icons::icon_button(ui, Icon::Reveal, text::GUI_MENU_REVEAL).clicked() {
+                    actions::reveal(&path);
+                }
+            });
+        }
+    }
+
+    /// Aperçu du rapport tel qu'il sera produit : en-tête, poste, disque, dossiers
+    /// principaux, types et doublons (dossiers seuls pour les données CSV et JSON).
+    fn report_preview(&mut self, ui: &mut egui::Ui) {
+        let format = self.report_format;
+        let (units, kind) = (self.display.units, self.display.basis);
+        let client = self.report_client.trim().to_string();
+        let scope = self.export_scope().unwrap_or(NodeId::ROOT);
+        let busy = self.busy();
+        let visuals = ui.visuals().clone();
+        egui::Frame::new()
+            .fill(visuals.extreme_bg_color)
+            .stroke(visuals.widgets.noninteractive.bg_stroke)
+            .corner_radius(8)
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let Some(session) = self.session.as_mut() else {
+                    ui.label(RichText::new(text::GUI_REPORT_PREVIEW_EMPTY).weak());
+                    return;
+                };
+                if busy {
+                    ui.label(RichText::new(text::GUI_REPORT_PREVIEW_WAIT).weak());
+                    return;
+                }
+                if session
+                    .report_preview
+                    .as_ref()
+                    .is_none_or(|p| p.scope != scope)
+                {
+                    let preview = ReportPreview::compute(&session.lock(), scope, kind);
+                    session.report_preview = Some(preview);
+                }
+                let whole = scope == NodeId::ROOT;
+                let errors = if whole { session_errors(session) } else { 0 };
+                let duplicates = session
+                    .duplicates
+                    .current_report()
+                    .map(|r| (r.groups.len(), r.wasted()));
+                let disk = session.disk.as_ref().filter(|_| whole).map(|d| d.space);
+                let (scanned_at, machine) = (session.scanned_at, session.machine.clone());
+                let Some(preview) = session.report_preview.as_ref() else {
+                    return;
+                };
+                let small = |s: &str| RichText::new(s).small().weak();
+                let size = |bytes: u64| format_size(bytes, units);
+
+                ui.horizontal(|ui| {
+                    ui.add(egui::Label::new(small(&client)).truncate());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(small(&format::date(Some(scanned_at))));
+                    });
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(text::REPORT_TITLE)
+                        .size(style::KEY_SIZE - 3.0)
+                        .strong(),
+                );
+                ui.add(egui::Label::new(RichText::new(&preview.path).strong()).truncate());
+                let line = format!(
+                    "{} · {} · {} {}",
+                    machine.computer_label(),
+                    machine.session_label(),
+                    size(preview.total),
+                    text::GUI_REPORT_ANALYSED
+                );
+                ui.add(egui::Label::new(small(&line)).truncate())
+                    .on_hover_text(machine.summary());
+                if let Some(space) = disk {
+                    let (rect, _) = ui
+                        .allocate_exact_size(Vec2::new(ui.available_width(), 10.0), Sense::hover());
+                    let bar =
+                        egui::Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 6.0));
+                    let painter = ui.painter();
+                    painter.rect_filled(bar, 3.0, visuals.faint_bg_color);
+                    let used = space.total.saturating_sub(space.free);
+                    let used_w = bar.width() * fraction(used, space.total);
+                    let analysed_w = bar.width() * fraction(preview.total.min(used), space.total);
+                    let color = style::usage_color(fraction(used, space.total));
+                    painter.rect_filled(
+                        egui::Rect::from_min_size(bar.min, Vec2::new(used_w, bar.height())),
+                        3.0,
+                        style::translucent(color, 110),
+                    );
+                    painter.rect_filled(
+                        egui::Rect::from_min_size(bar.min, Vec2::new(analysed_w, bar.height())),
+                        3.0,
+                        color,
+                    );
+                }
+
+                let section = |ui: &mut egui::Ui, title: &str| {
+                    ui.add_space(GAP);
+                    ui.label(small(title));
+                };
+                let row = |ui: &mut egui::Ui, name: &str, part: u64, color: Color32| {
+                    ui.horizontal(|ui| {
+                        let name_w = ui.available_width() - PREVIEW_BAR - PREVIEW_SIZE - 16.0;
+                        cell(ui, name_w.max(40.0), left(), |ui| {
+                            ui.add(egui::Label::new(name).truncate());
+                        });
+                        thin_bar(ui, PREVIEW_BAR, fraction(part, preview.total), color);
+                        cell(
+                            ui,
+                            PREVIEW_SIZE,
+                            Layout::right_to_left(Align::Center),
+                            |ui| {
+                                ui.label(size(part));
+                            },
+                        );
+                    });
+                };
+
+                if matches!(format, ExportKind::Csv | ExportKind::Json) {
+                    ui.add_space(GAP);
+                    let note = if format == ExportKind::Csv {
+                        text::GUI_REPORT_PREVIEW_CSV
+                    } else {
+                        text::GUI_REPORT_PREVIEW_JSON
+                    };
+                    ui.label(RichText::new(note).weak());
+                }
+                section(ui, text::GUI_REPORT_PREVIEW_FOLDERS);
+                for (name, part) in &preview.folders {
+                    row(ui, name, *part, style::ACCENT);
+                }
+                if matches!(format, ExportKind::Pdf | ExportKind::Html) {
+                    if !preview.types.is_empty() {
+                        section(ui, text::GUI_REPORT_PREVIEW_TYPES);
+                        for (category, part) in &preview.types {
+                            row(
+                                ui,
+                                category.label(),
+                                *part,
+                                style::category_color(*category),
+                            );
+                        }
+                    }
+                    if whole {
+                        section(ui, text::GUI_REPORT_PREVIEW_DUPLICATES);
+                        let summary = match duplicates {
+                            Some((groups, wasted)) => format!(
+                                "{} {} · {} {}",
+                                format::count(groups as u64),
+                                text::GUI_DUP_GROUPS,
+                                size(wasted),
+                                text::GUI_DUP_RECOVERABLE
+                            ),
+                            _ => text::GUI_REPORT_PREVIEW_NO_DUPLICATES.to_string(),
+                        };
+                        ui.label(summary);
+                    }
+                    if errors > 0 {
+                        section(ui, text::REPORT_ERRORS);
+                        ui.label(format!(
+                            "{} · {}",
+                            format::count(errors),
+                            text::GUI_REPORT_PREVIEW_ERRORS
+                        ));
+                    }
+                }
+                ui.add_space(GAP);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(small(&format!(
+                        "{} {}",
+                        text::REPORT_FOOTER,
+                        env!("CARGO_PKG_VERSION")
+                    )));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let label = FORMATS
+                            .iter()
+                            .find(|(k, _)| *k == format)
+                            .map_or("", |(_, label)| label);
+                        ui.label(small(label));
+                    });
+                });
             });
     }
 }

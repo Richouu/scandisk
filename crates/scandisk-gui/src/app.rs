@@ -109,6 +109,8 @@ struct Session {
     machine: Machine,
     /// Fichier d'où l'analyse a été rouverte, le cas échéant.
     loaded_from: Option<PathBuf>,
+    /// Aperçu de l'écran « Rapports » (`None` = à recalculer).
+    report_preview: Option<reports::ReportPreview>,
 }
 
 impl Session {
@@ -144,6 +146,7 @@ impl Session {
             scanned_at: now_secs(),
             machine: Machine::current(),
             loaded_from: None,
+            report_preview: None,
         }
     }
 
@@ -170,6 +173,7 @@ impl Session {
         self.treemap.invalidate();
         self.chart.invalidate();
         self.error_paths = None;
+        self.report_preview = None;
     }
 }
 
@@ -207,6 +211,9 @@ pub struct ScanDiskApp {
     export_listing: Listing,
     /// Écran « Rapports » : exporter seulement le dossier sélectionné.
     export_selection: bool,
+    /// Écran « Rapports » : client nommé en tête du rapport, et format choisi.
+    report_client: String,
+    report_format: ExportKind,
     /// Mode portable : préférences à côté de l'exécutable (voir `prefs`).
     portable: bool,
     /// Droits administrateur (Windows) : sans eux, pas de lecture directe de la MFT.
@@ -278,6 +285,8 @@ impl ScanDiskApp {
             auto_compare: None,
             export_listing,
             export_selection: false,
+            report_client: String::new(),
+            report_format: ExportKind::Pdf,
             portable: crate::prefs::is_portable(),
             elevated: platform::is_elevated(),
             window_checked: false,
@@ -405,6 +414,8 @@ impl ScanDiskApp {
                     Ok(path) => {
                         if path.extension().is_some_and(|e| e == snapshot::EXTENSION) {
                             self.remember_scan(&path, true);
+                        } else {
+                            self.remember_report(&path);
                         }
                         self.info(format!("{} {}", text::GUI_EXPORT_DONE, path.display()));
                     }
@@ -584,11 +595,15 @@ impl ScanDiskApp {
         let machine = session.machine.clone();
         let (units, kind_size) = (self.display.units, self.display.basis);
         let listing = self.export_listing;
+        let client = Some(self.report_client.trim())
+            .filter(|c| !c.is_empty())
+            .map(str::to_owned);
         let (tx, rx) = crossbeam_channel::bounded(1);
         std::thread::spawn(move || {
             let options = ExportOptions {
                 scanned_at,
                 machine,
+                client,
                 errors,
                 units,
                 size_kind: kind_size,
@@ -674,6 +689,15 @@ impl ScanDiskApp {
             self.prefs.recent_scans.retain(|p| p != path);
         }
         if self.prefs.recent_scans != before {
+            self.prefs_dirty_since.get_or_insert_with(Instant::now);
+        }
+    }
+
+    /// Ajoute un rapport ou un export écrit en tête des rapports récents.
+    fn remember_report(&mut self, path: &Path) {
+        let before = self.prefs.recent_reports.clone();
+        self.prefs.remember_report(path);
+        if self.prefs.recent_reports != before {
             self.prefs_dirty_since.get_or_insert_with(Instant::now);
         }
     }
@@ -829,6 +853,7 @@ impl ScanDiskApp {
             s.ages.invalidate();
             s.search.invalidate();
             s.chart.invalidate();
+            s.report_preview = None;
         }
     }
 
@@ -1340,6 +1365,7 @@ fn write_export(
         tree,
         scanned_at: options.scanned_at,
         machine: options.machine.clone(),
+        client: options.client.as_deref(),
         errors: options.errors,
         units: options.units,
         kind: options.size_kind,
@@ -1385,6 +1411,8 @@ fn write_export(
 struct ExportOptions {
     scanned_at: i64,
     machine: Machine,
+    /// Client nommé en tête des rapports HTML et PDF.
+    client: Option<String>,
     errors: u64,
     units: UnitSystem,
     size_kind: SizeKind,
@@ -2501,6 +2529,63 @@ mod tests {
         h.frame(vec![]);
         assert!(h.row_rect("Beta").right() > 1300.0);
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn reports_screen_previews_the_report_and_lists_the_ones_written() {
+        let dir = sample_dir("rapports");
+        let out = std::env::temp_dir().join(format!(
+            "scandisk-ui-rapports-ecrits-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(&out).expect("création");
+        let mut h = Harness::new(&dir);
+        h.size = Vec2::new(1366.0, 768.0);
+        h.app.session.as_mut().expect("session").tab = Tab::Reports;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let names = |h: &Harness| -> Vec<String> {
+            let preview = h.session().report_preview.as_ref().expect("aperçu");
+            preview.folders.iter().map(|f| f.0.clone()).collect()
+        };
+        assert_eq!(names(&h), ["Beta", "Gamma.txt", "alpha"]);
+        // « Dossier sélectionné » : l'aperçu suit le dossier exporté.
+        let inner = h.id_of("inner");
+        h.app.session.as_mut().expect("session").view.selected = Some(inner);
+        h.app.export_selection = true;
+        h.frame(vec![]);
+        assert_eq!(names(&h), ["big.bin"]);
+        h.app.export_selection = false;
+
+        // Le client est nommé en tête du rapport, et le fichier rejoint les rapports
+        // récents (le plus récent d'abord, une seule fois).
+        h.app.report_client = "  Cabinet Dupuis ".into();
+        let html = out.join("rapport.html");
+        for path in [&html, &out.join("donnees.csv"), &html] {
+            let kind = if path.extension().is_some_and(|e| e == "csv") {
+                ExportKind::Csv
+            } else {
+                ExportKind::Html
+            };
+            h.app.export_to(kind, path.clone(), None);
+            for _ in 0..500 {
+                h.frame(vec![]);
+                if h.app.export_rx.is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let written = fs::read_to_string(&html).expect("rapport");
+        assert!(written.contains("Client : <b>Cabinet Dupuis</b>"), "client");
+        assert_eq!(
+            h.app.prefs.recent_reports,
+            [html.clone(), out.join("donnees.csv")]
+        );
+        h.frame(vec![]);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+        fs::remove_dir_all(&out).expect("nettoyage");
     }
 
     #[test]

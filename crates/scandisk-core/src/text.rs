@@ -47,6 +47,8 @@ pub const CSV_HEADERS: [&str; 11] = [
 
 pub const MACHINE_COMPUTER: &str = "Ordinateur";
 pub const MACHINE_SESSION: &str = "Session";
+/// Client à qui le rapport est remis (en tête des rapports HTML et PDF).
+pub const REPORT_CLIENT: &str = "Client";
 pub const MACHINE_UNKNOWN_COMPUTER: &str = "inconnu";
 pub const MACHINE_UNKNOWN_SESSION: &str = "inconnue";
 pub const MACHINE_RUN_AS: &str = "analyse lancée en tant que";
@@ -464,10 +466,7 @@ pub const GUI_NEWS_CHANGED: &str = "Ce qui a changé :";
 pub const GUI_NEWS_CLOSE: &str = "Fermer";
 pub const GUI_VERSION: &str = "Version";
 pub const GUI_GROUP_SIZES: &str = "Tailles";
-pub const GUI_GROUP_REPORT: &str = "Rapport";
-pub const GUI_GROUP_DATA: &str = "Données";
 pub const GUI_GROUP_SCOPE: &str = "Portée";
-pub const GUI_GROUP_CONTENT: &str = "Contenu du rapport";
 pub const GUI_GROUP_THEME: &str = "Thème";
 pub const GUI_GROUP_SCAN_OPTIONS: &str = "Analyse (appliqué au prochain scan)";
 pub const GUI_RB_RESCAN: &str = "Réanalyser";
@@ -525,15 +524,41 @@ pub const GUI_SUM_ERROR_MANY: &str = "éléments inaccessibles";
 pub const GUI_SUM_UNSCANNED: &str = "Non analysé (inaccessible ou hors de l'analyse)";
 pub const GUI_SUM_REST_OF_DISK: &str = "Reste du disque";
 pub const GUI_SUM_FREE_LEGEND: &str = "Libre";
-pub const GUI_REPORTS_INTRO: &str =
-    "Rapport pour le client (PDF ou page web), ou données brutes pour un tableur.";
+pub const GUI_REPORT_CLIENT: &str = "Client";
+pub const GUI_REPORT_CLIENT_HINT: &str = "Nom du client (facultatif)";
+pub const GUI_REPORT_COMPUTER: &str = "Ordinateur";
+pub const GUI_REPORT_COMPUTER_NOTE: &str = "Repris du nom du PC et de la session de l'analyse";
+pub const GUI_REPORT_FORMAT: &str = "Format";
+pub const GUI_REPORT_GENERATE: &str = "Générer le rapport…";
+pub const GUI_REPORT_EXPORT_DATA: &str = "Exporter les données…";
+pub const GUI_REPORT_SAVED_IN: &str = "Dernier enregistrement dans";
+pub const GUI_REPORT_RECENT: &str = "Rapports récents";
+pub const GUI_REPORT_RECENT_EMPTY: &str =
+    "Aucun rapport pour l'instant : chaque rapport produit s'affiche ici avec son emplacement.";
+pub const GUI_REPORT_COL_NAME: &str = "Fichier";
+pub const GUI_REPORT_COL_FOLDER: &str = "Dossier";
+pub const GUI_REPORT_COL_DATE: &str = "Créé";
+pub const GUI_REPORT_OPEN_HINT: &str = "Ouvrir avec l'application par défaut";
+pub const GUI_REPORT_PREVIEW_EMPTY: &str = "L'aperçu du rapport s'affiche après une analyse.";
+pub const GUI_REPORT_PREVIEW_WAIT: &str = "L'aperçu s'affiche à la fin de l'analyse.";
+pub const GUI_REPORT_PREVIEW_CSV: &str =
+    "Tableau pour Excel : une ligne par élément, sur les niveaux de sous-dossiers choisis.";
+pub const GUI_REPORT_PREVIEW_JSON: &str =
+    "Données structurées : l'arborescence sur les niveaux choisis, avec le poste et la date.";
+pub const GUI_REPORT_PREVIEW_FOLDERS: &str = "Dossiers principaux";
+pub const GUI_REPORT_PREVIEW_TYPES: &str = "Types";
+pub const GUI_REPORT_PREVIEW_DUPLICATES: &str = "Doublons";
+pub const GUI_REPORT_PREVIEW_NO_DUPLICATES: &str =
+    "Recherche non lancée : section absente du rapport";
+pub const GUI_REPORT_ANALYSED: &str = "analysés";
+pub const GUI_REPORT_PREVIEW_ERRORS: &str = "listés à la fin du rapport";
 pub const GUI_EXPORT_SCOPE_ALL: &str = "Toute l'analyse";
 pub const GUI_EXPORT_SCOPE_SELECTION: &str = "Dossier sélectionné";
 pub const GUI_EXPORT_SCOPE_HINT: &str =
     "N'exporter que ce dossier et tout son contenu (clic droit sur un dossier : même chose)";
 
 pub const GUI_EXPORT_WITH_FILES: &str = "Avec les fichiers";
-pub const GUI_EXPORT_LEVELS: &str = "Sous-dossiers :";
+pub const GUI_EXPORT_LEVELS: &str = "Sous-dossiers";
 pub const GUI_EXPORT_LEVELS_HINT: &str = "Jusqu'où descendre dans l'arborescence exportée (PDF, HTML, CSV, JSON). « 1 niveau » : pour C:\\Users, la liste des comptes sans leur contenu.";
 pub const GUI_EXPORT_LEVELS_TOP: &str = "Les plus volumineux";
 pub const GUI_EXPORT_LEVELS_ALL: &str = "Tous les niveaux";

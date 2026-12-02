@@ -66,6 +66,9 @@ pub struct Prefs {
     pub seen_version: Option<String>,
     /// Analyses enregistrées ou rouvertes récemment, la plus récente d'abord.
     pub recent_scans: Vec<PathBuf>,
+    /// Rapports et exports produits récemment (écran « Rapports »), le plus récent
+    /// d'abord.
+    pub recent_reports: Vec<PathBuf>,
 }
 
 impl Default for Prefs {
@@ -90,20 +93,30 @@ impl Default for Prefs {
             window_position: None,
             seen_version: None,
             recent_scans: Vec::new(),
+            recent_reports: Vec::new(),
         }
     }
 }
 
-/// Nombre d'analyses récentes gardées dans la barre latérale.
+/// Nombre d'analyses récentes gardées dans la barre latérale (et de rapports récents).
 pub const RECENT_SCANS: usize = 5;
 
 impl Prefs {
     /// Place `path` en tête des analyses récentes (sans doublon, au plus [`RECENT_SCANS`]).
     pub fn remember_scan(&mut self, path: &Path) {
-        self.recent_scans.retain(|p| p != path);
-        self.recent_scans.insert(0, path.to_path_buf());
-        self.recent_scans.truncate(RECENT_SCANS);
+        push_recent(&mut self.recent_scans, path);
     }
+
+    /// Place `path` en tête des rapports récents (même règle que les analyses).
+    pub fn remember_report(&mut self, path: &Path) {
+        push_recent(&mut self.recent_reports, path);
+    }
+}
+
+fn push_recent(list: &mut Vec<PathBuf>, path: &Path) {
+    list.retain(|p| p != path);
+    list.insert(0, path.to_path_buf());
+    list.truncate(RECENT_SCANS);
 }
 
 /// Fichier déposé par l'installateur Windows à côté de l'exécutable : copie installée.

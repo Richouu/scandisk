@@ -26,6 +26,15 @@ pub fn reveal(path: &Path) {
     });
 }
 
+/// Ouvre un fichier avec l'application par défaut (lecteur PDF, navigateur…), dans un
+/// thread pour ne pas figer l'interface.
+pub fn open(path: &Path) {
+    let path = path.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = opener::open(&path);
+    });
+}
+
 #[cfg(windows)]
 fn reveal_selected(path: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;

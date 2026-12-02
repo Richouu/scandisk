@@ -734,6 +734,7 @@ fn html_report_is_self_contained_and_escaped() {
         tree: &out.tree,
         scanned_at: 1_700_000_000,
         machine: Default::default(),
+        client: None,
         errors: 0,
         units: UnitSystem::Binary,
         kind: SizeKind::Logical,
@@ -782,6 +783,7 @@ fn subtree_export_lists_the_whole_branch_in_html_and_pdf() {
         tree: &sub,
         scanned_at: 1_700_000_000,
         machine: Default::default(),
+        client: None,
         errors: 0,
         units: UnitSystem::Binary,
         kind: SizeKind::Logical,
@@ -922,6 +924,7 @@ fn reports_and_exports_name_the_computer_and_the_session() {
         tree: &tree,
         scanned_at: meta.scanned_at,
         machine,
+        client: None,
         errors: 0,
         units: UnitSystem::Binary,
         kind: SizeKind::Logical,
@@ -943,6 +946,28 @@ fn reports_and_exports_name_the_computer_and_the_session() {
         html(Machine::default())
             .contains("Ordinateur : <b>inconnu</b> · Session : <b>inconnue</b>")
     );
+    assert!(!known.contains("Client :"));
+
+    // Client facultatif : nommé dans le titre et en tête, avant le poste.
+    let for_client = ReportInput {
+        client: Some("Cabinet <Dupuis>"),
+        ..input(meta.machine.clone())
+    };
+    let mut client_html = Vec::new();
+    write_html(&for_client, &mut client_html).unwrap();
+    let client_html = String::from_utf8(client_html).unwrap();
+    assert!(
+        client_html
+            .contains("<title>Rapport d'occupation disque — Cabinet &lt;Dupuis&gt; — PC-COMPTA — ")
+    );
+    let client_line = client_html
+        .find("Client : <b>Cabinet &lt;Dupuis&gt;</b>")
+        .expect("client");
+    assert!(client_line < client_html.find("Ordinateur : <b>PC-COMPTA</b>").unwrap());
+    let mut client_pdf = Vec::new();
+    write_pdf(&for_client, &mut client_pdf).unwrap();
+    let in_pdf = |needle: &[u8]| client_pdf.windows(needle.len()).any(|w| w == needle);
+    assert!(in_pdf(b"Client : Cabinet <Dupuis>"));
 
     let mut pdf = Vec::new();
     write_pdf(&input(meta.machine.clone()), &mut pdf).unwrap();

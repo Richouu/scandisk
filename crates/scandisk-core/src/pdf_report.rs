@@ -135,10 +135,13 @@ impl Layout {
 /// Écrit le rapport PDF complet.
 pub fn write_pdf(input: &ReportInput<'_>, w: impl Write) -> io::Result<()> {
     let path = input.tree.root_path().to_string_lossy().into_owned();
-    let title = match &input.machine.computer {
-        Some(computer) => format!("{} — {computer} — {path}", text::REPORT_TITLE),
-        None => format!("{} — {path}", text::REPORT_TITLE),
-    };
+    let title: String = [input.client, input.machine.computer.as_deref()]
+        .into_iter()
+        .flatten()
+        .fold(text::REPORT_TITLE.to_string(), |title, part| {
+            format!("{title} — {part}")
+        });
+    let title = format!("{title} — {path}");
     let mut layout = Layout {
         doc: Document::new(&title),
         y: TOP,
@@ -172,6 +175,12 @@ fn summary(layout: &mut Layout, input: &ReportInput<'_>, path: &str) {
     );
     doc.text(LEFT, layout.y, 8.5, Font::Regular, WEAK, &date);
     layout.y += 12.0;
+    if let Some(client) = input.client {
+        let client = format!("{} : {client}", text::REPORT_CLIENT);
+        let client = fit(&client, RIGHT - LEFT, 9.0, Font::Bold);
+        doc.text(LEFT, layout.y, 9.0, Font::Bold, INK, &client);
+        layout.y += 12.0;
+    }
     let machine = fit(&input.machine.summary(), RIGHT - LEFT, 9.0, Font::Bold);
     doc.text(LEFT, layout.y, 9.0, Font::Bold, INK, &machine);
     layout.y += 12.0;

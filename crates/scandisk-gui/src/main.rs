@@ -45,6 +45,7 @@ fn main() -> eframe::Result {
             Some("--ages") => start_tab = app::Tab::Ages,
             Some("--search") => start_tab = app::Tab::Search,
             Some("--duplicates") => start_tab = app::Tab::Duplicates,
+            Some("--reports") => start_tab = app::Tab::Reports,
             _ => initial = Some(std::path::PathBuf::from(arg)),
         }
     }

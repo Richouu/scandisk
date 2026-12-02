@@ -63,6 +63,8 @@ pub struct ReportInput<'a> {
     pub scanned_at: i64,
     /// Poste et session de l'analyse (ceux d'origine pour une analyse rouverte).
     pub machine: Machine,
+    /// Client à qui le rapport est remis (facultatif), nommé en tête du rapport.
+    pub client: Option<&'a str>,
     pub errors: u64,
     pub units: UnitSystem,
     pub kind: SizeKind,
@@ -218,12 +220,11 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
         w,
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
     )?;
-    let title_computer = input
-        .machine
-        .computer
-        .as_deref()
+    let title_computer: String = [input.client, input.machine.computer.as_deref()]
+        .into_iter()
+        .flatten()
         .map(|c| format!(" — {}", escape(c)))
-        .unwrap_or_default();
+        .collect();
     writeln!(
         w,
         "<title>{}{title_computer} — {path}</title>",
@@ -240,6 +241,14 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
         text::REPORT_SCANNED_ON,
         escape(&local_date(input.scanned_at))
     )?;
+    if let Some(client) = input.client {
+        writeln!(
+            w,
+            "<div class=\"machine\">{} : <b>{}</b></div>",
+            text::REPORT_CLIENT,
+            escape(client)
+        )?;
+    }
     writeln!(
         w,
         "<div class=\"machine\">{} : <b>{}</b> · {} : <b>{}</b></div></header>",
