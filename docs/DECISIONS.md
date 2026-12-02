@@ -459,6 +459,13 @@ Demande de l'auteur : savoir à qui appartient le PC analysé. Chaque analyse po
 - Une analyse rouverte, exportée ou comparée garde le poste d'origine, même ouverte sur un autre PC.
 - Aucune nouvelle crate : `rustix` et `windows-sys` étaient déjà là (fonctions `NetManagement`, `RemoteDesktop`, `SystemInformation` et `WindowsProgramming` ajoutées), `Cargo.lock` inchangé.
 
+## 2026-12-02 — Refonte visuelle de la 0.3.0 (variante « Sobre »)
+
+Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), avec la **carte des tailles de la variante Dense** en second diagramme. Le travail avance par étapes, un commit chacune, sans nouvelle crate.
+
+- **Palette** : une seule couleur d'accent, le bleu `#3b5bdb` (au lieu du turquoise), et des gris neutres. Les couleurs vives sont réservées aux données (une couleur fixe par type de fichier, déjà commune à la fenêtre et au rapport HTML). L'orange et le rouge ne servent plus qu'aux alertes : la jauge d'un disque reste bleue jusqu'à 90 %, puis passe à l'orange, et au rouge à 95 % (avant : orange dès 75 %, si bien qu'un disque rempli à 82 % avait l'air en danger). Sélection et survol en bleu très pâle plutôt qu'en turquoise saturé.
+- **Texte** : trois tailles, 20 px pour la taille clé, 13 px pour le texte et 12 px pour le texte secondaire (avant : 14,5 px partout et 22 px pour le titre). Espacements de 4, 8 et 16 px. La police reste celle d'egui : charger Inter ou Segoe UI demanderait d'embarquer un fichier de police, pour un gain faible.
+
 ## Pistes pour une prochaine version
 
 - **Parcours Windows sans droits administrateur plus rapide** (demandé le 2026-11-16, reporté par l'utilisateur). Aujourd'hui, chaque fichier est ouvert (`CreateFileW`) pour lire son identité (liens durs) et sa taille compressée (WOF) : c'est l'essentiel du temps, environ 60 000 éléments/s dans la VM. Piste : énumérer chaque dossier par `GetFileInformationByHandleEx(FileIdExtdDirectoryInfo)` ou `NtQueryDirectoryFile`. On obtient en une fois l'identité (dédoublonnage des liens durs par un ensemble d'identifiants, sans nombre de liens), la taille logique, la taille allouée et les attributs. Il ne faudrait ouvrir un fichier qu'en cas de doute (compressé, creux, point d'analyse, taille allouée nulle pour une taille logique non nulle). Risque : le pilote WOF masque les fichiers compressés dans l'énumération. À valider fichier par fichier contre `GetCompressedFileSizeW` sur System32 et les cas de test (`run-tests.ps1`, section « Cohérence de la taille allouée ») avant de l'activer.
