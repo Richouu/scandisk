@@ -79,6 +79,12 @@ pub const CLI_HEADER_FILES: &str = "Fichiers";
 pub const CLI_HEADER_DIRS: &str = "Dossiers";
 pub const CLI_HEADER_NAME: &str = "Nom";
 
+pub const CLI_ERROR: &str = "Erreur :";
+pub const CLI_IO_NOT_FOUND: &str = "introuvable";
+pub const CLI_IO_DENIED: &str = "accès refusé";
+pub const CLI_IO_EXISTS: &str = "existe déjà";
+pub const CLI_IO_READ_ONLY: &str = "support en lecture seule";
+pub const CLI_IO_FULL: &str = "plus de place sur le support";
 pub const CLI_SUMMARY_ROOT: &str = "Dossier";
 pub const CLI_SUMMARY_SIZE: &str = "Taille";
 pub const CLI_SUMMARY_ALLOCATED: &str = "Allouée";

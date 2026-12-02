@@ -4,6 +4,7 @@
 use std::fs::File;
 use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -103,7 +104,52 @@ impl View {
     }
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{} {}", text::CLI_ERROR, error_message(&error));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Message d'une erreur : chaque cause une seule fois (une cause souvent déjà citée par
+/// le message qui l'enveloppe), et les erreurs système courantes en français.
+fn error_message(error: &anyhow::Error) -> String {
+    let mut message = String::new();
+    for cause in error.chain() {
+        let text = cause.to_string();
+        if message.contains(&text) {
+            continue;
+        }
+        if !message.is_empty() {
+            message.push_str(" : ");
+        }
+        message.push_str(&text);
+    }
+    for cause in error.chain() {
+        if let Some(io) = cause.downcast_ref::<io::Error>() {
+            if let Some(french) = io_error_text(io.kind()) {
+                message = message.replace(&io.to_string(), french);
+            }
+        }
+    }
+    message
+}
+
+fn io_error_text(kind: io::ErrorKind) -> Option<&'static str> {
+    match kind {
+        io::ErrorKind::NotFound => Some(text::CLI_IO_NOT_FOUND),
+        io::ErrorKind::PermissionDenied => Some(text::CLI_IO_DENIED),
+        io::ErrorKind::AlreadyExists => Some(text::CLI_IO_EXISTS),
+        io::ErrorKind::ReadOnlyFilesystem => Some(text::CLI_IO_READ_ONLY),
+        io::ErrorKind::StorageFull => Some(text::CLI_IO_FULL),
+        _ => None,
+    }
+}
+
+fn run() -> Result<()> {
     let args = Args::parse();
     let view = View {
         units: if args.decimal {
@@ -678,4 +724,34 @@ fn print_top(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Avant : « Error: Impossible de lire /x : No such file or directory (os error 2) »,
+    /// puis « Caused by: » et la même cause répétée.
+    #[test]
+    fn errors_are_in_french_without_repeated_causes() {
+        let missing = anyhow::Error::new(scandisk_core::ScanError::Root {
+            path: PathBuf::from("/nexistepas"),
+            source: io::Error::from(io::ErrorKind::NotFound),
+        });
+        assert_eq!(
+            error_message(&missing),
+            "Impossible de lire /nexistepas : introuvable"
+        );
+        let denied: Result<()> = Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+        let denied = denied
+            .context("Échec de l'export rapport.csv")
+            .err()
+            .map(|e| error_message(&e));
+        assert_eq!(
+            denied.as_deref(),
+            Some("Échec de l'export rapport.csv : accès refusé")
+        );
+        let other = anyhow::anyhow!("autre");
+        assert_eq!(error_message(&other), "autre");
+    }
 }
