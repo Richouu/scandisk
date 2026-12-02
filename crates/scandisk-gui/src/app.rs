@@ -23,15 +23,15 @@ use scandisk_core::{
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 
-mod ribbon;
-
-use ribbon::RibbonTab;
+mod reports;
+mod sidebar;
+mod toolbar;
 
 use crate::actions;
 use crate::age_view::AgeView;
 use crate::changes_view::{ChangesView, Comparison};
 use crate::chart_view::{ChartEvent, ChartMode, ChartView};
-use crate::disk::{self, DiskInfo};
+use crate::disk::DiskInfo;
 use crate::duplicates_view::DuplicatesView;
 use crate::format;
 use crate::help;
@@ -74,6 +74,7 @@ pub enum Tab {
     Search,
     Duplicates,
     Changes,
+    Reports,
 }
 
 struct Session {
@@ -204,10 +205,8 @@ pub struct ScanDiskApp {
     pub auto_compare: Option<PathBuf>,
     /// Contenu des rapports HTML et PDF (arborescence complète, fichiers).
     export_listing: Listing,
-    /// Bandeau « Exporter » : exporter seulement le dossier sélectionné.
+    /// Écran « Rapports » : exporter seulement le dossier sélectionné.
     export_selection: bool,
-    /// Onglet affiché du bandeau.
-    ribbon_tab: RibbonTab,
     /// Mode portable : préférences à côté de l'exécutable (voir `prefs`).
     portable: bool,
     /// Droits administrateur (Windows) : sans eux, pas de lecture directe de la MFT.
@@ -217,7 +216,8 @@ pub struct ScanDiskApp {
     /// Dernière taille du contenu et position de la fenêtre, en pixels logiques.
     window_size: Option<[f32; 2]>,
     window_position: Option<[f32; 2]>,
-    /// Dialogue des nouveautés ouvert (annonce après une mise à jour, ou Aide › Nouveautés).
+    /// Dialogue des nouveautés ouvert (annonce après une mise à jour, ou Réglages ›
+    /// Nouveautés).
     news: Option<help::News>,
 }
 
@@ -278,7 +278,6 @@ impl ScanDiskApp {
             auto_compare: None,
             export_listing,
             export_selection: false,
-            ribbon_tab: RibbonTab::default(),
             portable: crate::prefs::is_portable(),
             elevated: platform::is_elevated(),
             window_checked: false,
@@ -403,7 +402,12 @@ impl ScanDiskApp {
             if let Ok(result) = rx.try_recv() {
                 self.export_rx = None;
                 match result {
-                    Ok(path) => self.info(format!("{} {}", text::GUI_EXPORT_DONE, path.display())),
+                    Ok(path) => {
+                        if path.extension().is_some_and(|e| e == snapshot::EXTENSION) {
+                            self.remember_scan(&path, true);
+                        }
+                        self.info(format!("{} {}", text::GUI_EXPORT_DONE, path.display()));
+                    }
                     Err(e) => self.error(e),
                 }
             }
@@ -545,9 +549,10 @@ impl ScanDiskApp {
         self.export_to(kind, path, scope);
     }
 
-    /// Dossier exporté par le bandeau : la sélection si l'option « dossier sélectionné »
-    /// est cochée (dossier de la sélection pour un fichier), sinon l'analyse entière.
-    fn ribbon_export_scope(&self) -> Option<NodeId> {
+    /// Dossier exporté par l'écran « Rapports » : la sélection si l'option « dossier
+    /// sélectionné » est cochée (dossier de la sélection pour un fichier), sinon l'analyse
+    /// entière.
+    fn export_scope(&self) -> Option<NodeId> {
         if !self.export_selection {
             return None;
         }
@@ -639,6 +644,7 @@ impl ScanDiskApp {
                 });
                 session.scanned_at = meta.scanned_at;
                 session.machine = meta.machine;
+                self.remember_scan(&path, true);
                 session.loaded_from = Some(path);
                 // Analyse d'une autre date, voire d'une autre machine : l'espace actuel du
                 // disque n'aurait pas de sens à côté.
@@ -647,11 +653,28 @@ impl ScanDiskApp {
                 self.trash_request = None;
                 self.message = None;
             }
-            Err(e) => self.error(format!(
-                "{} {} : {e}",
-                text::GUI_OPEN_FAILED,
-                path.display()
-            )),
+            Err(e) => {
+                self.remember_scan(&path, false);
+                self.error(format!(
+                    "{} {} : {e}",
+                    text::GUI_OPEN_FAILED,
+                    path.display()
+                ));
+            }
+        }
+    }
+
+    /// Ajoute `path` en tête des analyses récentes (`keep`) ou l'en retire (fichier
+    /// illisible ou disparu).
+    fn remember_scan(&mut self, path: &Path, keep: bool) {
+        let before = self.prefs.recent_scans.clone();
+        if keep {
+            self.prefs.remember_scan(path);
+        } else {
+            self.prefs.recent_scans.retain(|p| p != path);
+        }
+        if self.prefs.recent_scans != before {
+            self.prefs_dirty_since.get_or_insert_with(Instant::now);
         }
     }
 
@@ -870,7 +893,7 @@ impl ScanDiskApp {
                     .weak(),
                 );
             } else if let Some(summary) = &session.summary {
-                // Les chiffres clés sont dans le bandeau de résumé : ici, la durée seule.
+                // Les chiffres clés sont dans la ligne de résumé : ici, la durée seule.
                 let head = if summary.cancelled {
                     text::GUI_STATUS_CANCELLED
                 } else {
@@ -1038,10 +1061,13 @@ impl ScanDiskApp {
         }
         self.update_title(&ctx);
 
-        let mut ribbon_actions = Vec::new();
-        egui::Panel::top("ribbon").show(ui, |ui| {
+        egui::Panel::left("sidebar")
+            .resizable(false)
+            .exact_size(sidebar::WIDTH)
+            .show(ui, |ui| self.sidebar(ui));
+        egui::Panel::top("toolbar").show(ui, |ui| {
             ui.add_space(4.0);
-            ribbon_actions = self.ribbon(ui);
+            self.toolbar(ui);
             ui.add_space(4.0);
         });
         if self.message.is_some() {
@@ -1057,173 +1083,169 @@ impl ScanDiskApp {
 
         let mut view_actions = Vec::new();
         let mut home_action = None;
-        egui::CentralPanel::default().show(ui, |ui| match self.session.as_mut() {
-            Some(session) => {
-                let menu = session.menu_state();
-                let busy = menu.busy();
-                summary_bar(ui, session, self.display);
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let has_changes = session.changes.comparison.is_some();
-                    if !has_changes && session.tab == Tab::Changes {
-                        session.tab = Tab::Tree;
-                    }
-                    for (tab, icon, label) in [
-                        (Tab::Tree, Icon::Tree, text::GUI_TAB_TREE),
-                        (Tab::Types, Icon::Grid, text::GUI_TAB_TYPES),
-                        (Tab::Ages, Icon::Clock, text::GUI_TAB_AGES),
-                        (Tab::Search, Icon::Search, text::GUI_TAB_SEARCH),
-                        (Tab::Duplicates, Icon::Duplicates, text::GUI_TAB_DUPLICATES),
-                        (Tab::Changes, Icon::Compare, text::GUI_TAB_CHANGES),
-                    ] {
-                        if (tab != Tab::Changes || has_changes)
-                            && icons::selectable(ui, session.tab == tab, icon, label).clicked()
-                        {
-                            session.tab = tab;
-                        }
-                    }
-                });
-                ui.add_space(4.0);
-                let tree = Arc::clone(&session.tree);
-                let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
-                match session.tab {
-                    Tab::Tree => {
-                        session.view.refresh(&tree, busy, self.display.basis);
-                        // Arborescence à gauche, diagramme à droite ; carte des tailles en
-                        // dessous (séparateur déplaçable) si elle est affichée.
-                        let total = ui.available_height();
-                        let width = ui.available_width();
-                        let top_height = if session.show_treemap {
-                            (total * (1.0 - session.treemap_ratio)).clamp(
-                                TREE_MIN_HEIGHT,
-                                (total - TREEMAP_MIN_HEIGHT).max(TREE_MIN_HEIGHT),
-                            )
-                        } else {
-                            total
-                        };
-                        let chart_width = if session.show_chart {
-                            chart_width(width)
-                        } else {
-                            0.0
-                        };
-                        let tree_width = if session.show_chart {
-                            width - chart_width - CHART_GAP
-                        } else {
-                            width
-                        };
-                        let mut chart_events = Vec::new();
-                        ui.allocate_ui_with_layout(
-                            egui::Vec2::new(width, top_height),
-                            egui::Layout::left_to_right(egui::Align::Min),
-                            |ui| {
-                                ui.set_height(top_height);
-                                ui.allocate_ui_with_layout(
-                                    egui::Vec2::new(tree_width, top_height),
-                                    egui::Layout::top_down(egui::Align::Min),
-                                    |ui| {
-                                        ui.set_width(tree_width);
-                                        ui.set_height(top_height);
-                                        session.view.show(
-                                            ui,
-                                            &tree,
-                                            self.display,
-                                            menu,
-                                            &mut view_actions,
-                                        );
-                                    },
-                                );
-                                if session.show_chart {
-                                    ui.separator();
+        if let Some(session) = self.session.as_mut() {
+            if session.tab == Tab::Changes && session.changes.comparison.is_none() {
+                session.tab = Tab::Tree;
+            }
+        }
+        egui::CentralPanel::default().show(ui, |ui| {
+            if self.session.as_ref().is_some_and(|s| s.tab == Tab::Reports) {
+                self.reports_screen(ui);
+                return;
+            }
+            match self.session.as_mut() {
+                Some(session) => {
+                    let menu = session.menu_state();
+                    let busy = menu.busy();
+                    summary_bar(ui, session, self.display);
+                    ui.add_space(8.0);
+                    let tree = Arc::clone(&session.tree);
+                    let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
+                    match session.tab {
+                        Tab::Tree => {
+                            session.view.refresh(&tree, busy, self.display.basis);
+                            // Arborescence à gauche, diagramme à droite ; carte des tailles en
+                            // dessous (séparateur déplaçable) si elle est affichée.
+                            let total = ui.available_height();
+                            let width = ui.available_width();
+                            let top_height = if session.show_treemap {
+                                (total * (1.0 - session.treemap_ratio)).clamp(
+                                    TREE_MIN_HEIGHT,
+                                    (total - TREEMAP_MIN_HEIGHT).max(TREE_MIN_HEIGHT),
+                                )
+                            } else {
+                                total
+                            };
+                            let chart_width = if session.show_chart {
+                                chart_width(width)
+                            } else {
+                                0.0
+                            };
+                            let tree_width = if session.show_chart {
+                                width - chart_width - CHART_GAP
+                            } else {
+                                width
+                            };
+                            let mut chart_events = Vec::new();
+                            ui.allocate_ui_with_layout(
+                                egui::Vec2::new(width, top_height),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.set_height(top_height);
                                     ui.allocate_ui_with_layout(
-                                        egui::Vec2::new(chart_width, top_height),
+                                        egui::Vec2::new(tree_width, top_height),
                                         egui::Layout::top_down(egui::Align::Min),
                                         |ui| {
-                                            ui.set_width(chart_width);
+                                            ui.set_width(tree_width);
                                             ui.set_height(top_height);
-                                            let folder = chart_folder(&tree, session.view.selected);
-                                            let disk = session
-                                                .disk
-                                                .as_ref()
-                                                .filter(|d| d.whole && folder == NodeId::ROOT)
-                                                .map(|d| DiskShare {
-                                                    // Place réelle sur le disque : taille
-                                                    // allouée, quel que soit l'affichage.
-                                                    unscanned: d
-                                                        .used()
-                                                        .saturating_sub(tree.root().allocated),
-                                                    free: d.space.free,
-                                                });
-                                            session.chart.show(
+                                            session.view.show(
                                                 ui,
                                                 &tree,
                                                 self.display,
-                                                folder,
-                                                disk,
                                                 menu,
                                                 &mut view_actions,
-                                                &mut chart_events,
                                             );
                                         },
                                     );
-                                }
-                            },
-                        );
-                        for ChartEvent::Select(id) in chart_events {
-                            session.view.focus(&tree, id);
-                        }
-                        if session.show_treemap {
-                            splitter(ui, &mut session.treemap_ratio, total);
-                            let mut events = Vec::new();
-                            session.treemap.show(
-                                ui,
-                                &tree,
-                                self.display,
-                                session.view.selected,
-                                menu,
-                                &mut view_actions,
-                                &mut events,
+                                    if session.show_chart {
+                                        ui.separator();
+                                        ui.allocate_ui_with_layout(
+                                            egui::Vec2::new(chart_width, top_height),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                ui.set_width(chart_width);
+                                                ui.set_height(top_height);
+                                                let folder =
+                                                    chart_folder(&tree, session.view.selected);
+                                                let disk = session
+                                                    .disk
+                                                    .as_ref()
+                                                    .filter(|d| d.whole && folder == NodeId::ROOT)
+                                                    .map(|d| DiskShare {
+                                                        // Place réelle sur le disque : taille
+                                                        // allouée, quel que soit l'affichage.
+                                                        unscanned: d
+                                                            .used()
+                                                            .saturating_sub(tree.root().allocated),
+                                                        free: d.space.free,
+                                                    });
+                                                session.chart.show(
+                                                    ui,
+                                                    &tree,
+                                                    self.display,
+                                                    folder,
+                                                    disk,
+                                                    menu,
+                                                    &mut view_actions,
+                                                    &mut chart_events,
+                                                );
+                                            },
+                                        );
+                                    }
+                                },
                             );
-                            for event in events {
-                                match event {
-                                    TreemapEvent::Select(id) => session.view.focus(&tree, id),
-                                    TreemapEvent::Zoom(id) => session.treemap.set_root(id),
+                            for ChartEvent::Select(id) in chart_events {
+                                session.view.focus(&tree, id);
+                            }
+                            if session.show_treemap {
+                                splitter(ui, &mut session.treemap_ratio, total);
+                                let mut events = Vec::new();
+                                session.treemap.show(
+                                    ui,
+                                    &tree,
+                                    self.display,
+                                    session.view.selected,
+                                    menu,
+                                    &mut view_actions,
+                                    &mut events,
+                                );
+                                for event in events {
+                                    match event {
+                                        TreemapEvent::Select(id) => session.view.focus(&tree, id),
+                                        TreemapEvent::Zoom(id) => session.treemap.set_root(id),
+                                    }
                                 }
                             }
                         }
-                    }
-                    Tab::Ages => {
-                        session
-                            .ages
-                            .show(ui, &tree, self.display, menu, &mut view_actions);
-                    }
-                    Tab::Changes => {
-                        session
-                            .changes
-                            .show(ui, &tree, self.display, &mut view_actions);
-                    }
-                    Tab::Duplicates => {
-                        session
-                            .duplicates
-                            .show(ui, &tree, self.display, menu, &mut view_actions);
-                    }
-                    Tab::Search => {
-                        session
-                            .search
-                            .show(ui, &tree, self.display, menu, &mut view_actions);
-                    }
-                    Tab::Types => {
-                        session
-                            .types
-                            .show(ui, &tree, self.display, menu, &mut view_actions);
+                        Tab::Ages => {
+                            session
+                                .ages
+                                .show(ui, &tree, self.display, menu, &mut view_actions);
+                        }
+                        Tab::Changes => {
+                            session
+                                .changes
+                                .show(ui, &tree, self.display, &mut view_actions);
+                        }
+                        Tab::Duplicates => {
+                            session.duplicates.show(
+                                ui,
+                                &tree,
+                                self.display,
+                                menu,
+                                &mut view_actions,
+                            );
+                        }
+                        Tab::Search => {
+                            session
+                                .search
+                                .show(ui, &tree, self.display, menu, &mut view_actions);
+                        }
+                        Tab::Types => {
+                            session
+                                .types
+                                .show(ui, &tree, self.display, menu, &mut view_actions);
+                        }
+                        Tab::Reports => {}
                     }
                 }
-            }
-            None => {
-                home_action = home::show(ui, self.volumes.as_deref(), self.display.units);
+                None => {
+                    home_action = home::show(ui, self.volumes.as_deref(), self.display.units);
+                }
             }
         });
 
-        for action in ribbon_actions.into_iter().chain(view_actions) {
+        for action in view_actions {
             self.handle_action(&ctx, action);
         }
         match home_action {
@@ -1467,19 +1489,87 @@ fn zoom_controls(ui: &mut egui::Ui) {
     }
 }
 
-/// Bandeau de résumé d'une analyse : chemin, puis cartes Taille / Allouée / Fichiers /
-/// Dossiers / Erreurs (la carte des erreurs liste les éléments inaccessibles au survol).
+/// Éléments de la racine montrés un par un dans la barre d'occupation.
+const BAR_ITEMS: usize = 8;
+/// Hauteur de la barre d'occupation.
+const BAR_HEIGHT: f32 = 10.0;
+
+/// Part de la barre d'occupation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Segment {
+    /// N-ième plus gros élément de la racine.
+    Item(usize),
+    /// Le reste de l'analyse.
+    Rest,
+    /// Espace occupé du disque, hors de l'analyse.
+    Unscanned,
+    /// Espace libre du disque.
+    Free,
+}
+
+/// Parts de la barre d'occupation, en octets : les plus gros éléments de la racine
+/// (`sizes`, du plus gros au plus petit), le reste de l'analyse (`analysed` en tout),
+/// puis, si le disque est connu, l'espace occupé hors de l'analyse et l'espace libre.
+fn bar_segments(sizes: &[u64], analysed: u64, disk: Option<&DiskInfo>) -> Vec<(Segment, u64)> {
+    let mut segments: Vec<(Segment, u64)> = sizes
+        .iter()
+        .take(BAR_ITEMS)
+        .enumerate()
+        .map(|(i, &size)| (Segment::Item(i), size))
+        .collect();
+    let shown: u64 = segments.iter().map(|&(_, size)| size).sum();
+    segments.push((Segment::Rest, analysed.saturating_sub(shown)));
+    if let Some(disk) = disk {
+        segments.push((Segment::Unscanned, disk.used().saturating_sub(analysed)));
+        segments.push((Segment::Free, disk.space.free));
+    }
+    segments.retain(|&(_, size)| size > 0);
+    segments
+}
+
+/// Couleur d'une part : les mêmes nuances de l'accent et les mêmes gris que l'anneau.
+fn segment_color(segment: Segment, items: usize, dark: bool) -> egui::Color32 {
+    let lightest = if dark {
+        egui::Color32::from_gray(0x5a)
+    } else {
+        egui::Color32::WHITE
+    };
+    match segment {
+        Segment::Item(i) => {
+            let t = 0.75 * i as f32 / items.saturating_sub(1).max(1) as f32;
+            style::ACCENT.lerp_to_gamma(lightest, t)
+        }
+        Segment::Rest => egui::Color32::from_gray(0x9a),
+        Segment::Unscanned => egui::Color32::from_rgb(0x6b, 0x70, 0x7a),
+        Segment::Free if dark => egui::Color32::from_gray(0x3a),
+        Segment::Free => egui::Color32::from_gray(0xe4),
+    }
+}
+
+/// Ligne de résumé d'une analyse : taille clé, nombres de fichiers et de dossiers,
+/// éléments inaccessibles (listés au survol) ; dossier analysé et disque ; barre
+/// d'occupation du disque et sa légende.
 fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions) {
     let busy = session.job.is_some();
-    let (root_path, logical, allocated, files, dirs) = {
+    let (root_path, logical, allocated, files, dirs, items) = {
         let tree = session.lock();
         let root = tree.root();
+        let mut items: Vec<(u64, String)> = tree
+            .children(NodeId::ROOT)
+            .map(|id| {
+                let node = tree.get(id);
+                (node.allocated, node.name().to_string_lossy().into_owned())
+            })
+            .collect();
+        items.sort_unstable_by_key(|item| std::cmp::Reverse(item.0));
+        items.truncate(BAR_ITEMS);
         (
             tree.root_path().to_string_lossy().into_owned(),
             root.logical,
             root.allocated,
             u64::from(root.files),
             u64::from(root.dirs),
+            items,
         )
     };
     let errors = match (&session.job, &session.summary) {
@@ -1496,84 +1586,184 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
         drop(tree);
         session.error_paths = Some(paths);
     }
+    let units = display.units;
+    let key = match display.basis {
+        SizeKind::Logical => logical,
+        SizeKind::Allocated => allocated,
+    };
 
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(&root_path).size(17.0).strong());
+        ui.label(
+            egui::RichText::new(format_size(key, units))
+                .size(style::KEY_SIZE)
+                .strong(),
+        )
+        .on_hover_text(format!(
+            "{} {}",
+            text::GUI_SUM_ALLOCATED_HINT,
+            format_size(allocated, units)
+        ));
         if busy {
             ui.spinner();
             ui.label(egui::RichText::new(text::GUI_SUM_SCANNING).weak());
         }
-    });
-    ui.label(egui::RichText::new(session.machine.summary()).weak());
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        stat_card(
-            ui,
-            &format_size(logical, display.units),
-            text::GUI_SUM_SIZE,
-            None,
-        );
-        stat_card(
-            ui,
-            &format_size(allocated, display.units),
-            text::GUI_SUM_ALLOCATED,
-            None,
-        );
-        stat_card(ui, &format::count(files), text::GUI_SUM_FILES, None);
-        stat_card(ui, &format::count(dirs), text::GUI_SUM_DIRS, None);
-        let error_color = (errors > 0).then(|| ui.visuals().error_fg_color);
-        let card = stat_card(
-            ui,
-            &format::count(errors),
-            text::GUI_SUM_ERRORS,
-            error_color,
-        );
-        if let Some(paths) = session.error_paths.as_ref().filter(|p| !p.is_empty()) {
-            card.on_hover_ui(|ui| {
-                ui.label(egui::RichText::new(text::GUI_ERRORS_TOOLTIP).strong());
-                for path in paths.iter().take(ERRORS_LISTED) {
-                    ui.label(path.to_string_lossy());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if errors > 0 {
+                let label = format!(
+                    "{} {}",
+                    format::count(errors),
+                    if errors == 1 {
+                        text::GUI_SUM_ERROR_ONE
+                    } else {
+                        text::GUI_SUM_ERROR_MANY
+                    }
+                );
+                let width = crate::view::badge_width(ui.painter(), &label);
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::Vec2::new(width, 20.0), egui::Sense::hover());
+                crate::view::badge(
+                    ui.painter(),
+                    rect.left_center(),
+                    &label,
+                    crate::view::Tone::Warning,
+                    ui.visuals(),
+                );
+                if let Some(paths) = session.error_paths.as_ref().filter(|p| !p.is_empty()) {
+                    response.on_hover_ui(|ui| {
+                        ui.label(egui::RichText::new(text::GUI_ERRORS_TOOLTIP).strong());
+                        for path in paths.iter().take(ERRORS_LISTED) {
+                            ui.label(path.to_string_lossy());
+                        }
+                        if paths.len() > ERRORS_LISTED {
+                            ui.label(format!(
+                                "… {} {}",
+                                paths.len() - ERRORS_LISTED,
+                                text::GUI_ERRORS_MORE
+                            ));
+                        }
+                    });
                 }
-                if paths.len() > ERRORS_LISTED {
-                    ui.label(format!(
-                        "… {} {}",
-                        paths.len() - ERRORS_LISTED,
-                        text::GUI_ERRORS_MORE
-                    ));
-                }
-            });
-        }
+                ui.add_space(4.0);
+            }
+            ui.label(format!(
+                "{} {}",
+                format::count(dirs),
+                text::GUI_SUM_DIRS_LOWER
+            ));
+            ui.label(format!(
+                "{} {}",
+                format::count(files),
+                text::GUI_SUM_FILES_LOWER
+            ));
+        });
     });
-    if let Some(disk) = &session.disk {
-        ui.add_space(6.0);
-        disk::bar(ui, disk, display.units);
-    }
-}
 
-/// Une carte de chiffre clé : grande valeur, libellé discret en dessous.
-fn stat_card(
-    ui: &mut egui::Ui,
-    value: &str,
-    label: &str,
-    color: Option<egui::Color32>,
-) -> egui::Response {
-    egui::Frame::new()
-        .fill(ui.visuals().faint_bg_color)
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(14, 8))
-        .show(ui, |ui| {
-            ui.set_min_width(118.0);
-            ui.vertical(|ui| {
-                let mut text = egui::RichText::new(value).size(20.0).strong();
-                if let Some(color) = color {
-                    text = text.color(color);
-                }
-                ui.label(text);
-                ui.label(egui::RichText::new(label).small().weak());
-            });
+    let disk = session.disk.as_ref();
+    let mut line = format!("{} {root_path}", text::GUI_SUM_ANALYSED_IN);
+    if let Some(disk) = disk {
+        let mount = if disk.whole {
+            String::new()
+        } else {
+            format!("{} : ", disk.mount.display())
+        };
+        line.push_str(&format!(
+            " · {mount}{} {} {} · {} {}",
+            format_size(disk.used(), units),
+            text::GUI_SUM_USED_OF,
+            format_size(disk.space.total, units),
+            format_size(disk.space.free, units),
+            text::GUI_SUM_FREE,
+        ));
+    }
+    ui.add(egui::Label::new(egui::RichText::new(&line).weak()).truncate())
+        .on_hover_text(&line);
+    ui.add_space(6.0);
+
+    // Barre d'occupation : taille allouée, comme la place réelle sur le disque.
+    let sizes: Vec<u64> = items.iter().map(|&(size, _)| size).collect();
+    let segments = bar_segments(&sizes, allocated, disk);
+    let total: u64 = segments.iter().map(|&(_, size)| size).sum();
+    let dark = ui.visuals().dark_mode;
+    let (rect, response) = ui.allocate_exact_size(
+        egui::Vec2::new(ui.available_width(), BAR_HEIGHT),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    let mut hovered = None;
+    if total > 0 {
+        let mut x = rect.left();
+        let last = segments.len() - 1;
+        for (i, &(segment, size)) in segments.iter().enumerate() {
+            let width = rect.width() * size as f32 / total as f32;
+            let part = egui::Rect::from_min_max(
+                egui::pos2(x, rect.top()),
+                egui::pos2(x + width, rect.bottom()),
+            );
+            let corner = egui::CornerRadius {
+                nw: if i == 0 { 4 } else { 0 },
+                sw: if i == 0 { 4 } else { 0 },
+                ne: if i == last { 4 } else { 0 },
+                se: if i == last { 4 } else { 0 },
+            };
+            painter.rect_filled(part, corner, segment_color(segment, items.len(), dark));
+            if response
+                .hover_pos()
+                .is_some_and(|p| part.x_range().contains(p.x))
+            {
+                hovered = Some((segment, size));
+            }
+            x += width;
+        }
+    }
+    let unscanned_label = if disk.is_some_and(|d| d.whole) {
+        text::GUI_SUM_UNSCANNED
+    } else {
+        text::GUI_SUM_REST_OF_DISK
+    };
+    if let Some((segment, size)) = hovered {
+        let name = match segment {
+            Segment::Item(i) => items[i].1.as_str(),
+            Segment::Rest => text::GUI_CHART_OTHERS,
+            Segment::Unscanned => unscanned_label,
+            Segment::Free => text::GUI_SUM_FREE_LEGEND,
+        };
+        response.on_hover_text(format!(
+            "{name} : {} ({})",
+            format_size(size, units),
+            scandisk_core::units::format_percent(size, total)
+        ));
+    }
+
+    // Légende de ce qui n'est pas dans l'analyse.
+    let legend: Vec<(Segment, u64, &str)> = segments
+        .iter()
+        .filter_map(|&(segment, size)| match segment {
+            Segment::Unscanned => Some((segment, size, unscanned_label)),
+            Segment::Free => Some((segment, size, text::GUI_SUM_FREE_LEGEND)),
+            _ => None,
         })
-        .response
-        .interact(egui::Sense::hover())
+        .collect();
+    if !legend.is_empty() {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for (segment, size, label) in legend {
+                let (square, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(10.0), egui::Sense::hover());
+                ui.painter().rect_filled(
+                    square.shrink(1.0),
+                    2.0,
+                    segment_color(segment, items.len(), dark),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{label} {}", format_size(size, units)))
+                        .small()
+                        .weak(),
+                );
+                ui.add_space(8.0);
+            }
+        });
+    }
 }
 
 /// Tests de l'interface sans fenêtre : egui exécuté avec des entrées simulées.
@@ -2153,11 +2343,11 @@ mod tests {
         let written = fs::read_to_string(out.join("beta1.csv")).expect("export absent");
         assert!(written.contains("inner") && !written.contains("big.bin"));
 
-        // Bandeau : la portée suit l'option « Dossier sélectionné ».
+        // Écran « Rapports » : la portée suit l'option « Dossier sélectionné ».
         h.app.session.as_mut().expect("session").view.selected = Some(h.id_of("big.bin"));
-        assert_eq!(h.app.ribbon_export_scope(), None);
+        assert_eq!(h.app.export_scope(), None);
         h.app.export_selection = true;
-        assert_eq!(h.app.ribbon_export_scope(), Some(h.id_of("inner")));
+        assert_eq!(h.app.export_scope(), Some(h.id_of("inner")));
 
         // Réouverture de l'analyse enregistrée : ancienne taille de big.bin.
         h.app.open_snapshot_file(saved);
@@ -2166,6 +2356,96 @@ mod tests {
         assert_eq!(h.total(Some("big.bin")), 5000);
         fs::remove_dir_all(&dir).expect("nettoyage");
         fs::remove_dir_all(&out).expect("nettoyage");
+    }
+
+    #[test]
+    fn occupancy_bar_shows_the_biggest_items_then_the_rest_of_the_disk() {
+        let sizes: Vec<u64> = (1..=10).rev().map(|n| n * 100).collect();
+        let disk = DiskInfo {
+            mount: PathBuf::from("/"),
+            space: platform::Space {
+                total: 10_000,
+                free: 3_000,
+            },
+            whole: true,
+        };
+        let segments = bar_segments(&sizes, 6_000, Some(&disk));
+        let kinds: Vec<Segment> = segments.iter().map(|&(s, _)| s).collect();
+        let mut expected: Vec<Segment> = (0..BAR_ITEMS).map(Segment::Item).collect();
+        expected.extend([Segment::Rest, Segment::Unscanned, Segment::Free]);
+        assert_eq!(kinds, expected);
+        // Huit plus gros éléments (1000 à 300), le reste de l'analyse, l'espace occupé
+        // hors de l'analyse (7000 utilisés − 6000 analysés), puis l'espace libre.
+        let sizes_of: Vec<u64> = segments.iter().map(|&(_, size)| size).collect();
+        assert_eq!(
+            sizes_of,
+            [1000, 900, 800, 700, 600, 500, 400, 300, 800, 1000, 3000]
+        );
+        // Sans disque connu (analyse rouverte) et sans reste : les éléments seuls.
+        assert_eq!(
+            bar_segments(&[700, 300], 1_000, None),
+            [(Segment::Item(0), 700), (Segment::Item(1), 300)]
+        );
+    }
+
+    #[test]
+    fn saved_scans_are_listed_until_their_file_disappears() {
+        let dir = sample_dir("recentes");
+        let out = std::env::temp_dir().join(format!(
+            "scandisk-ui-recentes-sortie-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(&out).expect("création");
+        let mut h = Harness::new(&dir);
+        let saved = out.join("client.scandisk");
+        h.app.export_to(ExportKind::Snapshot, saved.clone(), None);
+        for _ in 0..500 {
+            h.frame(vec![]);
+            if h.app.export_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(h.app.prefs.recent_scans, std::slice::from_ref(&saved));
+        assert!(h.app.prefs_dirty_since.is_some(), "liste à enregistrer");
+        // Fichier supprimé : l'ouverture échoue et l'analyse sort de la liste.
+        fs::remove_file(&saved).expect("suppression");
+        h.app.open_snapshot_file(saved);
+        assert!(h.app.message.as_ref().is_some_and(|m| m.error));
+        assert!(h.app.prefs.recent_scans.is_empty());
+        fs::remove_dir_all(&dir).expect("nettoyage");
+        fs::remove_dir_all(&out).expect("nettoyage");
+    }
+
+    #[test]
+    fn every_screen_fits_beside_the_sidebar_on_a_small_screen() {
+        let dir = sample_dir("ecran");
+        let mut h = Harness::new(&dir);
+        h.size = Vec2::new(1366.0, 768.0);
+        for tab in [
+            Tab::Reports,
+            Tab::Types,
+            Tab::Ages,
+            Tab::Search,
+            Tab::Duplicates,
+            Tab::Tree,
+        ] {
+            h.app.session.as_mut().expect("session").tab = tab;
+            h.frame(vec![]);
+            h.frame(vec![]);
+        }
+        // Vue d'ensemble : le tableau commence à droite de la barre latérale, sous la
+        // barre d'outils et la ligne de résumé, assez haut pour garder de la place.
+        let row = h.row_rect("Beta");
+        assert!(row.left() >= sidebar::WIDTH, "{row:?}");
+        assert!(row.top() > 100.0 && row.top() < 260.0, "{row:?}");
+        // Sans anneau, le tableau prend toute la largeur restante.
+        h.app.session.as_mut().expect("session").show_chart = false;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!(h.row_rect("Beta").right() > 1300.0);
+        fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
     #[test]

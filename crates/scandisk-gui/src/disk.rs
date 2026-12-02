@@ -1,14 +1,9 @@
 //! Disque qui contient le dossier analysé : capacité, espace utilisé et libre, affichés
-//! en bandeau au-dessus de l'arborescence (et espace libre du diagramme circulaire).
+//! dans la ligne de résumé (barre d'occupation) et dans l'anneau (espace libre).
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Sense, Vec2};
 use scandisk_core::platform::{self, Space, Volume};
-use scandisk_core::{UnitSystem, format_size, text};
-
-use crate::icons::{self, Icon};
-use crate::style;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskInfo {
@@ -47,46 +42,6 @@ fn containing_mount(volumes: &[Volume], root: &Path) -> Option<PathBuf> {
         .filter(|m| root.starts_with(m))
         .max_by_key(|m| m.components().count())
         .cloned()
-}
-
-/// Bandeau « C:\ [barre] 262 Gio utilisés · 690 Gio libres · 952 Gio au total ».
-pub fn bar(ui: &mut egui::Ui, disk: &DiskInfo, units: UnitSystem) {
-    let used = disk.used();
-    let fraction = if disk.space.total == 0 {
-        0.0
-    } else {
-        used as f32 / disk.space.total as f32
-    };
-    ui.horizontal(|ui| {
-        icons::label(
-            ui,
-            Icon::Drive,
-            egui::RichText::new(disk.mount.to_string_lossy()).strong(),
-        );
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(240.0, 14.0), Sense::hover());
-        let painter = ui.painter();
-        painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
-        let mut filled = rect;
-        filled.set_width(rect.width() * fraction.clamp(0.0, 1.0));
-        painter.rect_filled(filled, 4.0, style::usage_color(fraction));
-        response.on_hover_text(format!(
-            "{} {}",
-            scandisk_core::units::format_percent(used, disk.space.total),
-            text::GUI_DISK_USED
-        ));
-        ui.label(format!(
-            "{} {} · {} {} · {} {}",
-            format_size(used, units),
-            text::GUI_DISK_USED,
-            format_size(disk.space.free, units),
-            text::GUI_DISK_FREE,
-            format_size(disk.space.total, units),
-            text::GUI_DISK_TOTAL,
-        ));
-        if !disk.whole {
-            ui.label(egui::RichText::new(text::GUI_DISK_CONTAINING).weak());
-        }
-    });
 }
 
 #[cfg(test)]

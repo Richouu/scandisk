@@ -1,0 +1,304 @@
+//! Barre latérale : analyse d'un dossier, écrans de l'analyse (Vue d'ensemble, Types,
+//! Âge, Recherche, Doublons, Évolution, Rapports), lecteurs avec leur jauge d'occupation,
+//! analyses enregistrées récemment.
+
+use std::path::PathBuf;
+
+use eframe::egui::{self, Align2, Color32, FontId, Rect, Sense, Vec2, pos2};
+use scandisk_core::platform::Volume;
+use scandisk_core::{UnitSystem, format_size, text};
+
+use super::{ExportKind, ScanDiskApp, Tab};
+use crate::home;
+use crate::icons::{self, Icon};
+use crate::style;
+
+/// Largeur de la barre latérale.
+pub(super) const WIDTH: f32 = 220.0;
+/// Hauteur d'une ligne et d'un lecteur (nom, jauge, chiffres).
+const ITEM_HEIGHT: f32 = 28.0;
+const DRIVE_HEIGHT: f32 = 48.0;
+/// Retrait du libellé, après l'icône.
+const TEXT_LEFT: f32 = 34.0;
+
+/// Écrans d'une analyse, dans l'ordre de la barre latérale.
+const SCREENS: [(Tab, Icon, &str); 7] = [
+    (Tab::Tree, Icon::Tree, text::GUI_NAV_OVERVIEW),
+    (Tab::Types, Icon::Grid, text::GUI_NAV_TYPES),
+    (Tab::Ages, Icon::Clock, text::GUI_NAV_AGES),
+    (Tab::Search, Icon::Search, text::GUI_NAV_SEARCH),
+    (Tab::Duplicates, Icon::Duplicates, text::GUI_NAV_DUPLICATES),
+    (Tab::Changes, Icon::Compare, text::GUI_NAV_CHANGES),
+    (Tab::Reports, Icon::Report, text::GUI_NAV_REPORTS),
+];
+
+/// Titre d'un écran, repris par la barre d'outils.
+pub(super) fn screen_title(tab: Tab) -> &'static str {
+    SCREENS
+        .iter()
+        .find(|(t, ..)| *t == tab)
+        .map_or(text::GUI_NAV_OVERVIEW, |&(_, _, label)| label)
+}
+
+/// Fond et couleur d'une ligne cliquable selon son état.
+fn colors(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    selected: bool,
+    enabled: bool,
+) -> (Color32, Color32) {
+    let v = ui.visuals();
+    let fill = if selected {
+        v.selection.bg_fill
+    } else if enabled && response.hovered() {
+        v.widgets.hovered.weak_bg_fill
+    } else {
+        Color32::TRANSPARENT
+    };
+    let ink = if !enabled {
+        v.weak_text_color()
+    } else if selected {
+        v.selection.stroke.color
+    } else {
+        v.text_color()
+    };
+    (fill, ink)
+}
+
+/// Ligne pleine largeur : icône et libellé (coupé s'il est trop long), fond accentué si
+/// elle est choisie.
+fn item(
+    ui: &mut egui::Ui,
+    selected: bool,
+    enabled: bool,
+    icon: Icon,
+    label: &str,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), ITEM_HEIGHT), sense);
+    if ui.is_rect_visible(rect) {
+        let (fill, ink) = colors(ui, &response, selected, enabled);
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 6.0, fill);
+        icons::paint(
+            &painter,
+            Rect::from_center_size(
+                pos2(rect.left() + 17.0, rect.center().y),
+                Vec2::splat(icons::SIZE),
+            ),
+            icon,
+            ink,
+        );
+        painter.text(
+            pos2(rect.left() + TEXT_LEFT, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(style::BODY_SIZE),
+            ink,
+        );
+    }
+    response
+}
+
+/// Titre de section, discret.
+fn heading(ui: &mut egui::Ui, label: &str) {
+    ui.add_space(14.0);
+    ui.label(egui::RichText::new(label).small().weak());
+    ui.add_space(2.0);
+}
+
+/// Lecteur : icône, point de montage et nom, jauge d'occupation, « 389 Gio sur 476 Gio ».
+fn drive(
+    ui: &mut egui::Ui,
+    volume: &Volume,
+    units: UnitSystem,
+    selected: bool,
+    enabled: bool,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), DRIVE_HEIGHT), sense);
+    if ui.is_rect_visible(rect) {
+        let (fill, ink) = colors(ui, &response, selected, enabled);
+        let visuals = ui.visuals().clone();
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 6.0, fill);
+        let top = rect.top() + 14.0;
+        let (icon, _) = home::kind_label(volume.kind);
+        icons::paint(
+            &painter,
+            Rect::from_center_size(pos2(rect.left() + 17.0, top), Vec2::splat(icons::SIZE)),
+            icon,
+            ink,
+        );
+        let mut name = volume.mount_point.to_string_lossy().into_owned();
+        // Sous Linux, le « nom » est le périphérique (/dev/…) : rien d'utile à montrer.
+        if !volume.label.is_empty() && !volume.label.starts_with("/dev/") {
+            name = format!("{name} · {}", volume.label);
+        }
+        painter.text(
+            pos2(rect.left() + TEXT_LEFT, top),
+            Align2::LEFT_CENTER,
+            name,
+            FontId::proportional(style::BODY_SIZE),
+            ink,
+        );
+        if let Some(space) = volume.space.filter(|s| s.total > 0) {
+            let used = space.total.saturating_sub(space.free);
+            let fraction = used as f32 / space.total as f32;
+            let bar = Rect::from_min_max(
+                pos2(rect.left() + TEXT_LEFT, top + 10.0),
+                pos2(rect.right() - 10.0, top + 14.0),
+            );
+            painter.rect_filled(bar, 2.0, visuals.extreme_bg_color);
+            let mut filled = bar;
+            filled.set_width(bar.width() * fraction.clamp(0.0, 1.0));
+            painter.rect_filled(filled, 2.0, style::usage_color(fraction));
+            painter.text(
+                pos2(rect.left() + TEXT_LEFT, top + 24.0),
+                Align2::LEFT_CENTER,
+                format!(
+                    "{} {} {}",
+                    format_size(used, units),
+                    text::GUI_SIDE_OF,
+                    format_size(space.total, units)
+                ),
+                FontId::proportional(style::SMALL_SIZE),
+                visuals.weak_text_color(),
+            );
+        }
+    }
+    response
+}
+
+impl ScanDiskApp {
+    /// Dessine la barre latérale et exécute l'action choisie.
+    pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) {
+        let busy = self.busy();
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+            ui.painter().rect_filled(rect, 4.0, style::ACCENT);
+            ui.label(egui::RichText::new(text::GUI_APP_TITLE).strong().size(15.0));
+        });
+        ui.add_space(10.0);
+        if icons::button_enabled(ui, !busy, Icon::FolderOpen, text::GUI_PICK_FOLDER).clicked() {
+            self.pick_folder();
+        }
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.screens(ui);
+                self.drives(ui, busy);
+                self.saved(ui, busy);
+                ui.add_space(8.0);
+            });
+    }
+
+    /// Écrans de l'analyse affichée (grisés sans analyse ; « Évolution » après une
+    /// comparaison seulement).
+    fn screens(&mut self, ui: &mut egui::Ui) {
+        let current = self.session.as_ref().map(|s| s.tab);
+        let has_changes = self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.changes.comparison.is_some());
+        for (tab, icon, label) in SCREENS {
+            if tab == Tab::Changes && !has_changes {
+                continue;
+            }
+            if item(ui, current == Some(tab), current.is_some(), icon, label).clicked() {
+                if let Some(session) = self.session.as_mut() {
+                    session.tab = tab;
+                }
+            }
+        }
+    }
+
+    /// Lecteurs : un clic lance l'analyse du lecteur entier.
+    fn drives(&mut self, ui: &mut egui::Ui, busy: bool) {
+        ui.horizontal(|ui| {
+            heading(ui, text::GUI_SIDE_DRIVES);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
+                if icons::icon_button(ui, Icon::Refresh, text::GUI_SIDE_DRIVES_REFRESH).clicked() {
+                    self.refresh_volumes();
+                }
+            });
+        });
+        let Some(volumes) = self.volumes.as_deref() else {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(egui::RichText::new(text::GUI_HOME_LOADING).weak());
+            });
+            return;
+        };
+        let analysed = self
+            .session
+            .as_ref()
+            .map(|s| s.lock().root_path().to_path_buf());
+        let mut chosen: Option<PathBuf> = None;
+        for g in home::group(volumes) {
+            let volume = g.primary;
+            let selected = analysed.as_deref() == Some(volume.mount_point.as_path());
+            let response = drive(ui, volume, self.display.units, selected, !busy)
+                .on_hover_text(volume.mount_point.to_string_lossy());
+            if response.clicked() {
+                chosen = Some(volume.mount_point.clone());
+            }
+        }
+        if let Some(path) = chosen {
+            self.start_scan(&path);
+        }
+    }
+
+    /// Analyses enregistrées récemment, puis ouvrir, enregistrer et comparer.
+    fn saved(&mut self, ui: &mut egui::Ui, busy: bool) {
+        heading(ui, text::GUI_SIDE_SAVED);
+        let mut chosen = None;
+        for path in &self.prefs.recent_scans {
+            let name = path
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.to_string_lossy().into_owned());
+            if item(ui, false, !busy, Icon::Clock, &name)
+                .on_hover_text(path.to_string_lossy())
+                .clicked()
+            {
+                chosen = Some(path.clone());
+            }
+        }
+        if let Some(path) = chosen {
+            self.open_snapshot_file(path);
+        }
+        let has_session = self.session.is_some();
+        if item(ui, false, !busy, Icon::FolderOpen, text::GUI_SIDE_OPEN)
+            .on_hover_text(text::GUI_SIDE_OPEN_HINT)
+            .clicked()
+        {
+            self.open_snapshot();
+        }
+        let can_save = has_session && !busy;
+        if item(ui, false, can_save, Icon::Save, text::GUI_SIDE_SAVE)
+            .on_hover_text(text::GUI_SIDE_SAVE_HINT)
+            .clicked()
+        {
+            self.export(ExportKind::Snapshot, None);
+        }
+        if item(ui, false, can_save, Icon::Compare, text::GUI_SIDE_COMPARE)
+            .on_hover_text(text::GUI_SIDE_COMPARE_HINT)
+            .clicked()
+        {
+            self.compare_snapshot();
+        }
+    }
+}

@@ -64,6 +64,8 @@ pub struct Prefs {
     pub window_position: Option<[f32; 2]>,
     /// Dernière version dont les nouveautés ont été vues (absente avant la 0.2.1).
     pub seen_version: Option<String>,
+    /// Analyses enregistrées ou rouvertes récemment, la plus récente d'abord.
+    pub recent_scans: Vec<PathBuf>,
 }
 
 impl Default for Prefs {
@@ -87,7 +89,20 @@ impl Default for Prefs {
             window_size: None,
             window_position: None,
             seen_version: None,
+            recent_scans: Vec::new(),
         }
+    }
+}
+
+/// Nombre d'analyses récentes gardées dans la barre latérale.
+pub const RECENT_SCANS: usize = 5;
+
+impl Prefs {
+    /// Place `path` en tête des analyses récentes (sans doublon, au plus [`RECENT_SCANS`]).
+    pub fn remember_scan(&mut self, path: &Path) {
+        self.recent_scans.retain(|p| p != path);
+        self.recent_scans.insert(0, path.to_path_buf());
+        self.recent_scans.truncate(RECENT_SCANS);
     }
 }
 
@@ -320,6 +335,20 @@ mod tests {
         assert_eq!(migrated, legacy_prefs);
         assert_eq!(preferred, current_prefs);
         assert_eq!(original, legacy_prefs);
+    }
+
+    #[test]
+    fn recent_scans_keep_the_latest_first_without_duplicates() {
+        let mut prefs = Prefs::default();
+        for name in ["a", "b", "c", "b", "d", "e", "f"] {
+            prefs.remember_scan(Path::new(name));
+        }
+        let names: Vec<_> = prefs
+            .recent_scans
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["f", "e", "d", "b", "c"]);
     }
 
     #[test]

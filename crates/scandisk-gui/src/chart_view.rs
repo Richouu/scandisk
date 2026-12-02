@@ -381,11 +381,40 @@ impl ChartView {
                 }
             }
             ui.add_space(6.0);
-            ui.label(egui::RichText::new(tree.path(folder).to_string_lossy()).strong());
             let basis = match opts.basis {
                 SizeKind::Logical => text::GUI_CHART_LOGICAL,
                 SizeKind::Allocated => text::GUI_CHART_ALLOCATED,
             };
+            // Chemin coupé s'il est trop long : la taille de référence et la case de
+            // l'espace libre restent visibles, et le panneau garde sa largeur.
+            let width_of = |ui: &egui::Ui, label: &str| {
+                ui.painter()
+                    .layout_no_wrap(
+                        label.to_string(),
+                        egui::FontId::proportional(style::BODY_SIZE),
+                        egui::Color32::WHITE,
+                    )
+                    .size()
+                    .x
+            };
+            let spacing = ui.spacing().item_spacing.x;
+            let mut reserved = width_of(ui, basis) + spacing;
+            if can_show_free {
+                reserved += width_of(ui, text::GUI_CHART_SHOW_FREE)
+                    + ui.spacing().icon_width
+                    + ui.spacing().icon_spacing
+                    + spacing;
+            }
+            let path_width = (ui.available_width() - reserved).max(40.0);
+            ui.scope(|ui| {
+                ui.set_max_width(path_width);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(tree.path(folder).to_string_lossy()).strong(),
+                    )
+                    .truncate(),
+                );
+            });
             ui.label(egui::RichText::new(basis).weak());
             if can_show_free {
                 ui.checkbox(&mut self.show_free, text::GUI_CHART_SHOW_FREE);

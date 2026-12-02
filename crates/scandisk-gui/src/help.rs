@@ -120,7 +120,7 @@ fn begin_with(
     })
 }
 
-/// Tout le journal, pour Aide › Nouveautés.
+/// Tout le journal, pour Réglages › Nouveautés.
 pub fn all() -> News {
     News {
         intro: None,

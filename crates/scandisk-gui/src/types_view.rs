@@ -22,8 +22,11 @@ use crate::view::{
 const FILES_SHOWN: usize = 200;
 /// Largeurs des colonnes numériques du tableau des types : taille, allouée, %, fichiers.
 const TYPE_COLUMNS: [f32; 4] = [86.0, 86.0, 130.0, 84.0];
-/// Largeur minimale de la colonne « Type » (libellés de catégorie complets).
+/// Largeur de la colonne « Type » qui montre les libellés de catégorie complets, et
+/// largeur en dessous de laquelle elle ne descend pas (libellés coupés) quand la liste des
+/// fichiers manque de place (petit écran, à côté de la barre latérale).
 const TYPE_NAME_MIN: f32 = 300.0;
+const TYPE_NAME_SHORT: f32 = 180.0;
 /// Largeur minimale laissée à la liste des fichiers.
 const FILES_MIN_WIDTH: f32 = 360.0;
 
@@ -165,10 +168,10 @@ impl TypesView {
         ui.add_space(8.0);
 
         let total_width = ui.available_width();
-        let table_min = TYPE_NAME_MIN + TYPE_COLUMNS.iter().sum::<f32>();
+        let columns: f32 = TYPE_COLUMNS.iter().sum();
         let left_width = (total_width * 0.55)
-            .max(table_min)
-            .min((total_width - FILES_MIN_WIDTH).max(table_min));
+            .max(TYPE_NAME_MIN + columns)
+            .min((total_width - FILES_MIN_WIDTH).max(TYPE_NAME_SHORT + columns));
         let height = ui.available_height();
         ui.horizontal_top(|ui| {
             // Disposition verticale explicite : sinon la zone hérite de la disposition
@@ -241,7 +244,7 @@ impl TypesView {
         let rows = self.rows();
         let whole = self.stats.as_ref().map_or(0, |s| s.total.size(opts.basis));
         let name_width =
-            (ui.available_width() - TYPE_COLUMNS.iter().sum::<f32>()).max(TYPE_NAME_MIN);
+            (ui.available_width() - TYPE_COLUMNS.iter().sum::<f32>()).max(TYPE_NAME_SHORT);
         header(
             ui,
             name_width,

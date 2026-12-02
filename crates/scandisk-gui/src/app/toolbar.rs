@@ -1,0 +1,213 @@
+//! Barre d'outils au-dessus de l'écran : titre de l'écran et poste analysé à gauche ;
+//! diagrammes affichés, analyse, rapport et réglages à droite.
+
+use eframe::egui::{self, PopupCloseBehavior};
+use scandisk_core::{SizeKind, UnitSystem, text};
+
+use super::{ScanDiskApp, Tab, sidebar, zoom_controls};
+use crate::icons::{self, Icon};
+
+/// Largeur du menu des réglages.
+const SETTINGS_WIDTH: f32 = 300.0;
+
+impl ScanDiskApp {
+    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
+        let busy = self.busy();
+        ui.horizontal(|ui| {
+            ui.set_min_height(30.0);
+            // De droite à gauche : les boutons d'abord, le titre prend la place restante.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.settings_menu(ui);
+                let can_report = self.session.is_some() && !busy;
+                if icons::button_enabled(ui, can_report, Icon::Report, text::GUI_TB_REPORT)
+                    .clicked()
+                {
+                    if let Some(session) = self.session.as_mut() {
+                        session.tab = Tab::Reports;
+                    }
+                }
+                if busy {
+                    if icons::button(ui, Icon::Stop, text::GUI_RB_STOP).clicked() {
+                        if let Some(job) = self.session.as_ref().and_then(|s| s.job.as_ref()) {
+                            job.handle.cancel();
+                        }
+                    }
+                } else {
+                    let root = self
+                        .session
+                        .as_ref()
+                        .filter(|s| s.loaded_from.is_none())
+                        .map(|s| s.lock().root_path().to_path_buf());
+                    if icons::button_enabled(ui, root.is_some(), Icon::Refresh, text::GUI_RB_RESCAN)
+                        .clicked()
+                    {
+                        if let Some(root) = root {
+                            self.start_scan(&root);
+                        }
+                    }
+                }
+                // Windows sans droits administrateur : relancer pour lire directement la MFT.
+                if cfg!(windows) && !self.elevated {
+                    let response =
+                        icons::button_enabled(ui, !busy, Icon::Shield, text::GUI_RB_ELEVATE)
+                            .on_hover_text(text::GUI_RB_ELEVATE_HINT);
+                    if response.clicked() {
+                        self.relaunch_elevated(ui.ctx());
+                    }
+                }
+                if let Some(session) = self.session.as_mut().filter(|s| s.tab == Tab::Tree) {
+                    ui.add_space(8.0);
+                    if icons::icon_toggle(
+                        ui,
+                        session.show_treemap,
+                        Icon::SizeMap,
+                        text::GUI_TB_SIZE_MAP_HINT,
+                    )
+                    .clicked()
+                    {
+                        session.show_treemap = !session.show_treemap;
+                    }
+                    if icons::icon_toggle(
+                        ui,
+                        session.show_chart,
+                        Icon::Ring,
+                        text::GUI_TB_RING_HINT,
+                    )
+                    .clicked()
+                    {
+                        session.show_chart = !session.show_chart;
+                    }
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let title = self
+                        .session
+                        .as_ref()
+                        .map_or(text::GUI_NAV_HOME, |s| sidebar::screen_title(s.tab));
+                    ui.label(egui::RichText::new(title).strong().size(15.0));
+                    if let Some(session) = &self.session {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(session.machine.summary()).weak())
+                                .truncate(),
+                        );
+                    }
+                });
+            });
+        });
+    }
+
+    /// Relance ScanDisk en administrateur sur le dossier affiché, puis ferme cette fenêtre.
+    fn relaunch_elevated(&mut self, ctx: &egui::Context) {
+        let args: Vec<String> = self
+            .session
+            .as_ref()
+            .filter(|s| s.loaded_from.is_none())
+            .map(|s| vec![s.lock().root_path().to_string_lossy().into_owned()])
+            .unwrap_or_default();
+        match scandisk_core::platform::relaunch_elevated(&args) {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(_) => self.info(text::GUI_ELEVATE_CANCELLED.to_string()),
+        }
+    }
+
+    /// Menu « Réglages » : thème, tailles, zoom, options d'analyse, nouveautés.
+    fn settings_menu(&mut self, ui: &mut egui::Ui) {
+        let response = icons::button(ui, Icon::Settings, text::GUI_TB_SETTINGS);
+        egui::Popup::menu(&response)
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .width(SETTINGS_WIDTH)
+            .show(|ui| {
+                ui.set_width(SETTINGS_WIDTH);
+                section(ui, text::GUI_GROUP_THEME);
+                ui.horizontal(|ui| {
+                    for (pref, icon, label) in [
+                        (
+                            egui::ThemePreference::System,
+                            Icon::Monitor,
+                            text::GUI_RB_THEME_SYSTEM,
+                        ),
+                        (
+                            egui::ThemePreference::Light,
+                            Icon::Sun,
+                            text::GUI_RB_THEME_LIGHT,
+                        ),
+                        (
+                            egui::ThemePreference::Dark,
+                            Icon::Moon,
+                            text::GUI_RB_THEME_DARK,
+                        ),
+                    ] {
+                        if icons::selectable(ui, self.theme == pref, icon, label).clicked()
+                            && self.theme != pref
+                        {
+                            self.theme = pref;
+                            ui.ctx().set_theme(pref);
+                        }
+                    }
+                });
+                section(ui, text::GUI_GROUP_SIZES);
+                let mut changed = false;
+                ui.horizontal(|ui| {
+                    for (basis, icon, label) in [
+                        (SizeKind::Logical, Icon::Ruler, text::GUI_RB_LOGICAL),
+                        (SizeKind::Allocated, Icon::Blocks, text::GUI_RB_ALLOCATED),
+                    ] {
+                        if icons::selectable(ui, self.display.basis == basis, icon, label).clicked()
+                        {
+                            changed |= self.display.basis != basis;
+                            self.display.basis = basis;
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    for (units, icon, label) in [
+                        (UnitSystem::Binary, Icon::Binary, text::GUI_RB_BINARY),
+                        (UnitSystem::Decimal, Icon::Decimal, text::GUI_RB_DECIMAL),
+                    ] {
+                        if icons::selectable(ui, self.display.units == units, icon, label).clicked()
+                        {
+                            changed |= self.display.units != units;
+                            self.display.units = units;
+                        }
+                    }
+                });
+                if changed {
+                    self.display_changed();
+                }
+                section(ui, text::GUI_TB_ZOOM);
+                ui.horizontal(|ui| {
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        zoom_controls,
+                    );
+                });
+                section(ui, text::GUI_GROUP_SCAN_OPTIONS);
+                ui.checkbox(&mut self.options.follow_links, text::GUI_OPT_FOLLOW);
+                ui.checkbox(&mut self.options.cross_mounts, text::GUI_OPT_CROSS);
+                if cfg!(windows) {
+                    ui.checkbox(&mut self.options.fast_ntfs, text::GUI_OPT_FAST_NTFS);
+                }
+                ui.label(egui::RichText::new(text::GUI_OPT_SCAN_NOTE).weak().small());
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if icons::button(ui, Icon::Info, text::GUI_RB_NEWS).clicked() {
+                        self.news = Some(crate::help::all());
+                        ui.close();
+                    }
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} {}",
+                            text::GUI_VERSION,
+                            crate::help::VERSION
+                        ))
+                        .weak(),
+                    );
+                });
+            });
+    }
+}
+
+/// Titre d'une partie du menu des réglages.
+fn section(ui: &mut egui::Ui, label: &str) {
+    ui.add_space(6.0);
+    ui.label(egui::RichText::new(label).small().weak());
+}

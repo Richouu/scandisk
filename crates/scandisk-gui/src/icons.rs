@@ -36,7 +36,6 @@ pub enum Icon {
     Search,
     Duplicates,
     Ring,
-    Tag,
     SizeMap,
     Ruler,
     Blocks,
@@ -53,6 +52,7 @@ pub enum Icon {
     Close,
     Up,
     Info,
+    Settings,
     Category(Category),
 }
 
@@ -97,15 +97,14 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, hint: &str) -> Response {
     .on_hover_text(hint)
 }
 
-/// Icône seule, suivie d'un libellé, sans réaction au clic.
-pub fn label(ui: &mut egui::Ui, icon: Icon, text: impl Into<WidgetText>) -> Response {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(SIZE), egui::Sense::hover());
-        paint(ui.painter(), rect, icon, ui.visuals().text_color());
-        ui.label(text)
-    })
-    .inner
+/// Bouton réduit à son icône, qui reste enfoncé quand il est choisi.
+pub fn icon_toggle(ui: &mut egui::Ui, selected: bool, icon: Icon, hint: &str) -> Response {
+    show(
+        ui,
+        egui::Button::selectable(selected, Atom::custom(IdSalt::new(ATOM), Vec2::splat(SIZE))),
+        icon,
+    )
+    .on_hover_text(hint)
 }
 
 const ATOM: &str = "icône";
@@ -270,17 +269,6 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             pen.line(&[pos2(8.0, 1.5), pos2(8.0, 5.0)]);
             pen.line(&[pos2(10.6, 9.5), pos2(13.6, 11.3)]);
         }
-        Icon::Tag => {
-            pen.line(&[
-                pos2(1.5, 1.5),
-                pos2(8.0, 1.5),
-                pos2(14.5, 8.0),
-                pos2(8.0, 14.5),
-                pos2(1.5, 8.0),
-                pos2(1.5, 1.5),
-            ]);
-            pen.dot(pos2(5.0, 5.0), 1.2);
-        }
         Icon::SizeMap => {
             pen.round_rect(pos2(1.5, 2.5), pos2(14.5, 13.5), 1.5);
             pen.line(&[pos2(9.0, 2.5), pos2(9.0, 13.5)]);
@@ -356,6 +344,18 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             pen.circle(pos2(8.0, 8.0), 6.5);
             pen.line(&[pos2(8.0, 7.0), pos2(8.0, 11.5)]);
             pen.dot(pos2(8.0, 4.8), 0.9);
+        }
+        Icon::Settings => {
+            pen.circle(pos2(8.0, 8.0), 4.5);
+            pen.circle(pos2(8.0, 8.0), 1.8);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let (s, c) = a.sin_cos();
+                pen.line(&[
+                    pos2(8.0 + 4.5 * c, 8.0 + 4.5 * s),
+                    pos2(8.0 + 6.5 * c, 8.0 + 6.5 * s),
+                ]);
+            }
         }
         Icon::Category(category) => pen.category(category),
     }
@@ -618,7 +618,6 @@ mod tests {
             Icon::Search,
             Icon::Duplicates,
             Icon::Ring,
-            Icon::Tag,
             Icon::SizeMap,
             Icon::Ruler,
             Icon::Blocks,
@@ -635,6 +634,7 @@ mod tests {
             Icon::Close,
             Icon::Up,
             Icon::Info,
+            Icon::Settings,
         ];
         icons.extend(Category::ALL.iter().map(|&c| category(c)));
         for side in [12.0, 16.0, 32.0] {

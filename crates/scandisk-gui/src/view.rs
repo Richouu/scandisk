@@ -77,7 +77,7 @@ impl MenuState {
     }
 }
 
-/// Format d'export proposé dans le menu contextuel et le bandeau.
+/// Format d'export proposé dans le menu contextuel et l'écran « Rapports ».
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReportFormat {
     Pdf,
@@ -475,6 +475,10 @@ impl TreeView {
         );
         let mut badge_x = name_rect.right() + 8.0;
         for (label, tone) in badges(node, row.id) {
+            // Une pastille coupée par la colonne suivante se lirait mal : elle est omise.
+            if badge_x + badge_width(&name_painter, label) > name_painter.clip_rect().right() {
+                break;
+            }
             badge_x += badge(
                 &name_painter,
                 Pos2::new(badge_x, rect.center().y),
@@ -823,13 +827,8 @@ pub(crate) fn badge(
     } else {
         color.lerp_to_gamma(Color32::BLACK, 0.3)
     };
-    let mut chars = label.chars();
-    let label: String = chars
-        .next()
-        .map(|c| c.to_uppercase().chain(chars).collect())
-        .unwrap_or_default();
-    let galley = painter.layout_no_wrap(label, FontId::proportional(style::SMALL_SIZE), ink);
-    let size = Vec2::new(galley.size().x + 22.0, 20.0);
+    let galley = badge_galley(painter, label, ink);
+    let size = Vec2::new(galley.size().x + BADGE_PADDING, 20.0);
     let rect = Rect::from_min_size(Pos2::new(left_center.x, left_center.y - size.y / 2.0), size);
     painter.rect_filled(rect, 10.0, style::translucent(color, 36));
     painter.circle_filled(Pos2::new(rect.left() + 9.0, rect.center().y), 3.0, color);
@@ -839,6 +838,28 @@ pub(crate) fn badge(
         ink,
     );
     size.x
+}
+
+/// Largeur d'une pastille en plus de son texte (point coloré et marges).
+const BADGE_PADDING: f32 = 22.0;
+
+/// Texte d'une pastille, première lettre en capitale.
+fn badge_galley(
+    painter: &egui::Painter,
+    label: &str,
+    ink: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut chars = label.chars();
+    let label: String = chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default();
+    painter.layout_no_wrap(label, FontId::proportional(style::SMALL_SIZE), ink)
+}
+
+/// Largeur d'une pastille, pour lui réserver sa place avant de la dessiner.
+pub(crate) fn badge_width(painter: &egui::Painter, label: &str) -> f32 {
+    badge_galley(painter, label, Color32::WHITE).size().x + BADGE_PADDING
 }
 
 /// Place réservée au texte du pourcentage, à droite de sa barre.

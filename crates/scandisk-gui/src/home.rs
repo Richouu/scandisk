@@ -34,12 +34,12 @@ pub enum HomeAction {
 
 /// Points de montage d'un même périphérique (sous-volumes btrfs, montages liés…) :
 /// une seule carte, les autres chemins en pastilles cliquables.
-struct Group<'a> {
-    primary: &'a Volume,
-    others: Vec<&'a Volume>,
+pub(crate) struct Group<'a> {
+    pub primary: &'a Volume,
+    pub others: Vec<&'a Volume>,
 }
 
-fn group(volumes: &[Volume]) -> Vec<Group<'_>> {
+pub(crate) fn group(volumes: &[Volume]) -> Vec<Group<'_>> {
     let mut groups: Vec<Group<'_>> = Vec::new();
     for volume in volumes {
         let shared_device = volume.label.starts_with("/dev/") && volume.kind != VolumeKind::Network;
