@@ -3080,7 +3080,7 @@ dependencies = [
 
 [[package]]
 name = "scandisk-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3090,7 +3090,7 @@ dependencies = [
 
 [[package]]
 name = "scandisk-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "chrono",
@@ -3106,7 +3106,7 @@ dependencies = [
 
 [[package]]
 name = "scandisk-gui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "crossbeam-channel",
