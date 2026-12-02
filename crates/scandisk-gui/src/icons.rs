@@ -53,6 +53,7 @@ pub enum Icon {
     Up,
     Info,
     Settings,
+    Check,
     Category(Category),
 }
 
@@ -357,6 +358,7 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 ]);
             }
         }
+        Icon::Check => pen.line(&[pos2(2.5, 8.5), pos2(6.0, 12.0), pos2(13.5, 4.0)]),
         Icon::Category(category) => pen.category(category),
     }
 }
@@ -635,6 +637,7 @@ mod tests {
             Icon::Up,
             Icon::Info,
             Icon::Settings,
+            Icon::Check,
         ];
         icons.extend(Category::ALL.iter().map(|&c| category(c)));
         for side in [12.0, 16.0, 32.0] {

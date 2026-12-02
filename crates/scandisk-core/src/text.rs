@@ -349,7 +349,11 @@ pub const GUI_DUP_COPIES: &str = "exemplaires de";
 pub const GUI_DUP_READ: &str = "fichiers lus au début";
 pub const GUI_DUP_READ_FULL: &str = "en entier";
 pub const GUI_DUP_SKIPPED: &str = "ignorés (illisibles ou modifiés depuis l'analyse)";
-pub const GUI_DUP_HINT: &str = "Clic sur un groupe : déplier · Double-clic sur un fichier : l'afficher dans l'arborescence · Clic droit : actions";
+pub const GUI_DUP_KEEP: &str = "À garder";
+pub const GUI_DUP_KEEP_HINT: &str =
+    "Le plus ancien exemplaire, sans doute l'original : c'est celui qu'on garde.";
+pub const GUI_DUP_TRASH: &str = "Corbeille";
+pub const GUI_DUP_TRASH_HINT: &str = "Envoyer cet exemplaire à la corbeille (avec confirmation)";
 
 // --- Analyses enregistrées et comparaison ------------------------------------------------
 

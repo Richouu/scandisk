@@ -2267,6 +2267,62 @@ mod tests {
     }
 
     #[test]
+    fn duplicates_keep_the_oldest_copy_and_offer_the_others_to_the_trash() {
+        use crate::duplicates_view::DupRow;
+        use std::time::{Duration as StdDuration, SystemTime};
+        let dir = sample_dir("doublons-garder");
+        fs::write(dir.join("alpha/recent.bin"), vec![7u8; 4000]).expect("écriture");
+        fs::write(dir.join("Beta/ancien.bin"), vec![7u8; 4000]).expect("écriture");
+        let old = SystemTime::now() - StdDuration::from_secs(400 * 86_400);
+        fs::File::options()
+            .write(true)
+            .open(dir.join("Beta/ancien.bin"))
+            .and_then(|f| f.set_modified(old))
+            .expect("date");
+        let mut h = Harness::new(&dir);
+        let ctx = h.ctx.clone();
+        {
+            let session = h.app.session.as_mut().expect("session");
+            session.tab = Tab::Duplicates;
+            session.duplicates.min_size = "1000".into();
+            let tree = Arc::clone(&session.tree);
+            let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
+            session.duplicates.start(&tree, &ctx);
+        }
+        for _ in 0..500 {
+            h.frame(vec![]);
+            if h.session().duplicates.current_report().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        h.frame(vec![]);
+        let group = h.session().duplicates.row_rects[0].1;
+        h.click(group.center(), PointerButton::Primary);
+        let rows = h.session().duplicates.row_rects.clone();
+        let files: Vec<(NodeId, Rect)> = rows
+            .iter()
+            .filter_map(|&(row, rect)| match row {
+                DupRow::File(id) => Some((id, rect)),
+                DupRow::Group(..) => None,
+            })
+            .collect();
+        // Le plus ancien d'abord : c'est l'exemplaire à garder.
+        assert_eq!(files[0].0, h.id_of("ancien.bin"));
+        assert_eq!(files[1].0, h.id_of("recent.bin"));
+        // « Corbeille » sur l'autre exemplaire : la confirmation s'ouvre pour lui seul.
+        let button = Pos2::new(files[1].1.right() - 30.0, files[1].1.center().y);
+        h.click(button, PointerButton::Primary);
+        assert_eq!(h.app.trash_request, Some(h.id_of("recent.bin")));
+        // Sur l'exemplaire à garder, le même endroit ne propose rien.
+        h.app.trash_request = None;
+        let keep = Pos2::new(files[0].1.right() - 30.0, files[0].1.center().y);
+        h.click(keep, PointerButton::Primary);
+        assert_eq!(h.app.trash_request, None);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
     fn save_compare_open_and_export() {
         let dir = sample_dir("phase6");
         let out = std::env::temp_dir().join(format!("scandisk-ui-exports-{}", std::process::id()));

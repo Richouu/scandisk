@@ -24,7 +24,7 @@ const FILES_SHOWN: usize = 200;
 /// selon le réglage), part, fichiers.
 const TYPE_COLUMNS: [f32; 3] = [86.0, 130.0, 84.0];
 /// Côté de la pastille de couleur qui porte l'icône d'une catégorie.
-const CHIP: f32 = 20.0;
+pub(crate) const CHIP: f32 = 20.0;
 /// Largeur du champ de recherche d'un type.
 const SEARCH_WIDTH: f32 = 260.0;
 /// Largeur de la colonne « Type » qui montre les libellés de catégorie complets, et
@@ -36,7 +36,7 @@ const TYPE_NAME_SHORT: f32 = 180.0;
 const FILES_MIN_WIDTH: f32 = 360.0;
 
 /// Pastille arrondie, teintée de la couleur de la catégorie, avec son icône dessus.
-fn category_chip(painter: &egui::Painter, center: Pos2, category: Category) {
+pub(crate) fn category_chip(painter: &egui::Painter, center: Pos2, category: Category) {
     let color = style::category_color(category);
     let rect = Rect::from_center_size(center, Vec2::splat(CHIP));
     painter.rect_filled(rect, 5.0, style::translucent(color, 48));
