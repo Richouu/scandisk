@@ -76,6 +76,10 @@ pub struct TreemapView {
     menu_target: Option<NodeId>,
     /// Rectangles du fil d'Ariane au dernier affichage (tests).
     pub(crate) crumb_rects: Vec<(NodeId, Rect)>,
+    /// Type mis en évidence (clic dans la légende) : les autres fichiers sont estompés.
+    pub highlight: Option<Category>,
+    /// Rectangles de la légende au dernier affichage (tests).
+    pub(crate) legend_rects: Vec<(Category, Rect)>,
 }
 
 impl Default for TreemapView {
@@ -86,6 +90,8 @@ impl Default for TreemapView {
             key: None,
             menu_target: None,
             crumb_rects: Vec::new(),
+            highlight: None,
+            legend_rects: Vec::new(),
         }
     }
 }
@@ -188,7 +194,7 @@ impl TreemapView {
             return;
         }
         for tile in &self.tiles {
-            paint_tile(&painter, tree, tile, &visuals, opts);
+            paint_tile(&painter, tree, tile, &visuals, opts, self.highlight);
         }
 
         // Élément sélectionné : double cadre (contraste garanti sur toutes les couleurs).
@@ -314,6 +320,7 @@ impl TreemapView {
     /// Fil d'Ariane : de la racine de l'analyse au dossier affiché, chaque étape cliquable.
     fn breadcrumb(&mut self, ui: &mut egui::Ui, tree: &Tree, events: &mut Vec<TreemapEvent>) {
         self.crumb_rects.clear();
+        self.legend_rects.clear();
         let mut chain = vec![self.root];
         while let Some(parent) = tree.get(*chain.last().unwrap_or(&NodeId::ROOT)).parent() {
             chain.push(parent);
@@ -365,13 +372,27 @@ impl TreemapView {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 for &category in legend.iter().rev() {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        let (swatch, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                        ui.painter()
-                            .rect_filled(swatch, 2.0, style::category_color(category));
-                        ui.label(egui::RichText::new(category.label()).small());
-                    });
+                    let lit = self.highlight == Some(category);
+                    let response = ui
+                        .horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let (swatch, _) =
+                                ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                            ui.painter()
+                                .rect_filled(swatch, 2.0, style::category_color(category));
+                            let label = egui::RichText::new(category.label()).small();
+                            ui.add(
+                                egui::Label::new(if lit { label.strong() } else { label })
+                                    .selectable(false),
+                            );
+                        })
+                        .response
+                        .interact(Sense::click())
+                        .on_hover_text(text::GUI_TREEMAP_HIGHLIGHT_HINT);
+                    self.legend_rects.push((category, response.rect));
+                    if response.clicked() {
+                        self.highlight = (!lit).then_some(category);
+                    }
                 }
                 ui.label(egui::RichText::new(text::GUI_TREEMAP_LEGEND).small().weak())
                     .on_hover_text(text::GUI_TREEMAP_HINT);
@@ -454,6 +475,7 @@ fn paint_tile(
     tile: &Tile,
     visuals: &egui::Visuals,
     opts: DisplayOptions,
+    highlight: Option<Category>,
 ) {
     let separator = visuals.extreme_bg_color;
     match tile.kind {
@@ -486,8 +508,7 @@ fn paint_tile(
             }
         }
         TileKind::File(category) => {
-            // Légère variation de teinte avec la profondeur : les blocs restent distincts.
-            let color = shade(style::category_color(category), tile.depth);
+            let color = file_color(category, tile.depth, highlight, visuals);
             let round = if tile.rect.width() > 10.0 && tile.rect.height() > 10.0 {
                 ROUND
             } else {
@@ -525,6 +546,22 @@ fn paint_tile(
             }
         }
     }
+}
+
+/// Couleur d'un fichier : celle de son type, légèrement variée avec la profondeur pour que
+/// les blocs restent distincts ; presque fondue dans le fond quand un autre type est mis
+/// en évidence.
+fn file_color(
+    category: Category,
+    depth: u16,
+    highlight: Option<Category>,
+    visuals: &egui::Visuals,
+) -> Color32 {
+    let color = shade(style::category_color(category), depth);
+    if highlight.is_none_or(|lit| lit == category) {
+        return color;
+    }
+    color.lerp_to_gamma(visuals.extreme_bg_color, 0.8)
 }
 
 /// Assombrit légèrement une couleur selon la profondeur (cycle de 4 niveaux).
@@ -610,6 +647,29 @@ mod tests {
             tree.len(),
             tiles.len(),
             start.elapsed()
+        );
+    }
+
+    #[test]
+    fn highlighted_type_keeps_its_color_and_the_others_fade() {
+        let visuals = egui::Visuals::dark();
+        let video = shade(style::category_color(Category::Video), 1);
+        assert_eq!(file_color(Category::Video, 1, None, &visuals), video);
+        assert_eq!(
+            file_color(Category::Video, 1, Some(Category::Video), &visuals),
+            video
+        );
+        let faded = file_color(Category::Image, 1, Some(Category::Video), &visuals);
+        let image = shade(style::category_color(Category::Image), 1);
+        let distance = |a: Color32, b: Color32| {
+            (i32::from(a.r()) - i32::from(b.r())).abs()
+                + (i32::from(a.g()) - i32::from(b.g())).abs()
+                + (i32::from(a.b()) - i32::from(b.b())).abs()
+        };
+        assert!(
+            distance(faded, visuals.extreme_bg_color) * 3
+                < distance(image, visuals.extreme_bg_color),
+            "{faded:?} trop vif"
         );
     }
 

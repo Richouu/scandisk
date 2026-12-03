@@ -245,6 +245,8 @@ pub const GUI_TREEMAP_HINT: &str =
     "Clic : sélectionner · Double-clic : entrer dans le dossier · Clic droit : actions";
 pub const GUI_TREEMAP_ZOOM: &str = "Entrer dans ce dossier";
 pub const GUI_TREEMAP_LEGEND: &str = "Couleur selon le type :";
+pub const GUI_TREEMAP_HIGHLIGHT_HINT: &str =
+    "Clic : mettre ce type en évidence dans la carte (nouveau clic : tout afficher)";
 pub const GUI_MODIFIED_ON: &str = "Modifié le";
 pub const GUI_BADGE_OLD_WINDOWS: &str = "ancienne installation";
 pub const GUI_DATE_TODAY: &str = "aujourd'hui";

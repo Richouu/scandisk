@@ -2037,6 +2037,14 @@ mod tests {
         h.click(rect.center(), PointerButton::Primary);
         assert_eq!(h.session().view.selected, Some(gamma));
 
+        // Clic sur un type de la légende : mis en évidence ; un second clic l'enlève.
+        let (category, legend) = h.session().treemap.legend_rects[0];
+        h.click(legend.center(), PointerButton::Primary);
+        assert_eq!(h.session().treemap.highlight, Some(category));
+        let legend = h.session().treemap.legend_rects[0].1;
+        h.click(legend.center(), PointerButton::Primary);
+        assert_eq!(h.session().treemap.highlight, None);
+
         // Double-clic sur un fichier : la carte entre dans son dossier, l'arborescence
         // se déplie jusqu'à lui.
         let big = h.id_of("big.bin");
