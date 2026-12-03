@@ -229,7 +229,12 @@ impl Prefs {
         });
         bytes
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<Prefs>(&bytes).ok())
+            .and_then(|bytes| {
+                // Un fichier retouché sous Windows (Bloc-notes, PowerShell 5) peut commencer
+                // par la marque d'ordre des octets UTF-8, que serde_json refuse.
+                let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+                serde_json::from_slice::<Prefs>(json).ok()
+            })
             .map(Prefs::sanitized)
             .unwrap_or_default()
     }
@@ -407,6 +412,21 @@ mod tests {
         assert_eq!(current, updated);
         assert_eq!(preserved.expect("temporaire conservé"), original);
         assert_eq!(remaining, 2);
+    }
+
+    #[test]
+    fn preferences_saved_with_a_utf8_bom_are_read() {
+        let path = temp_file("bom");
+        std::fs::create_dir_all(path.parent().expect("dossier")).expect("création");
+        std::fs::write(
+            &path,
+            b"\xEF\xBB\xBF{\"theme\":\"dark\",\"seen_version\":\"9.9.9\"}",
+        )
+        .expect("écriture");
+        let prefs = Prefs::load_from(&path);
+        assert_eq!(prefs.theme, ThemeChoice::Dark);
+        assert_eq!(prefs.seen_version.as_deref(), Some("9.9.9"));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

@@ -14,6 +14,7 @@ puis une ligne « - » par changement.
 - Rapports : nom du client en tête des rapports PDF et HTML, aperçu du rapport avant de le produire, et liste des derniers rapports (un clic les ouvre).
 - Les écrans vides s'expliquent : analyse en cours, dossier vide, aucun fichier ne correspond, aucun doublon.
 - Les nouveautés sont dans Réglages › Nouveautés.
+- Un fichier de préférences retouché sous Windows (Bloc-notes, PowerShell) et enregistré avec une marque d'ordre des octets est de nouveau lu ; il était ignoré en entier, et tous les réglages revenaient à leur valeur par défaut.
 
 ## 0.2.1 — 2 décembre 2026
 
