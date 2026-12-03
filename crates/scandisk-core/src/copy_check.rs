@@ -29,8 +29,9 @@ use crate::text;
 
 /// Écart de date toléré, en secondes.
 pub const DATE_TOLERANCE_SECS: i64 = 2;
-/// Profondeur maximale explorée (garde-fou contre des arbres anormalement profonds).
-const MAX_DEPTH: usize = 512;
+/// Profondeur maximale explorée (garde-fou contre des arbres anormalement profonds) ; au-delà,
+/// le dossier est signalé « non comparé ».
+pub const MAX_DEPTH: usize = 512;
 /// Taille des blocs lus pour comparer deux fichiers.
 const CHUNK: usize = 1 << 20;
 
@@ -44,15 +45,17 @@ pub enum Mismatch {
     Date,
     Content,
     Unreadable,
+    TooDeep,
 }
 
 impl Mismatch {
-    pub const ALL: [Mismatch; 7] = [
+    pub const ALL: [Mismatch; 8] = [
         Mismatch::Missing,
         Mismatch::Link,
         Mismatch::Size,
         Mismatch::Content,
         Mismatch::Unreadable,
+        Mismatch::TooDeep,
         Mismatch::Date,
         Mismatch::Extra,
     ];
@@ -66,6 +69,7 @@ impl Mismatch {
             Mismatch::Date => text::CHECK_DATE,
             Mismatch::Content => text::CHECK_CONTENT,
             Mismatch::Unreadable => text::CHECK_UNREADABLE,
+            Mismatch::TooDeep => text::CHECK_TOO_DEEP,
         }
     }
 
@@ -78,6 +82,7 @@ impl Mismatch {
             Mismatch::Date => text::CHECK_DATE_HINT,
             Mismatch::Content => text::CHECK_CONTENT_HINT,
             Mismatch::Unreadable => text::CHECK_UNREADABLE_HINT,
+            Mismatch::TooDeep => text::CHECK_TOO_DEEP_HINT,
         }
     }
 }
@@ -110,6 +115,8 @@ pub struct CopyCheck {
     pub date: Vec<Entry>,
     pub content: Vec<Entry>,
     pub unreadable: Vec<Entry>,
+    /// Dossiers au-delà de la profondeur maximale, dont le contenu n'est pas comparé.
+    pub too_deep: Vec<Entry>,
     /// Fichiers présents des deux côtés.
     pub compared: u64,
     /// Le contenu des fichiers de même taille et de même date a été relu et comparé.
@@ -126,6 +133,7 @@ impl CopyCheck {
             Mismatch::Date => &self.date,
             Mismatch::Content => &self.content,
             Mismatch::Unreadable => &self.unreadable,
+            Mismatch::TooDeep => &self.too_deep,
         }
     }
 
@@ -137,6 +145,7 @@ impl CopyCheck {
             Mismatch::Size,
             Mismatch::Content,
             Mismatch::Unreadable,
+            Mismatch::TooDeep,
         ]
         .into_iter()
         .all(|kind| self.items(kind).is_empty())
@@ -221,6 +230,8 @@ impl Walk<'_> {
             self.check.unreadable.push(entry);
         }
         if depth >= MAX_DEPTH {
+            let entry = self.entry(path, Some(source), Some(copy));
+            self.check.too_deep.push(entry);
             return;
         }
         let mut exact: HashMap<OsString, NodeId> = HashMap::new();
@@ -517,6 +528,26 @@ mod tests {
         let (result, _) = check(&tree(&src), &tree(&alias));
         assert_eq!(paths(&result.links), [""], "la copie est la source");
         assert!(!result.is_complete());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn folders_beyond_the_maximum_depth_are_reported() {
+        let base = std::env::temp_dir().join(format!("scandisk-copydeep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let deep: PathBuf = std::iter::repeat_n("d", MAX_DEPTH + 3).collect();
+        for root in [base.join("source"), base.join("copie")] {
+            fs::create_dir_all(root.join(&deep)).expect("création");
+        }
+        fs::write(base.join("source").join(&deep).join("perdu.txt"), b"x").expect("écriture");
+        let (result, _) = check(&tree(&base.join("source")), &tree(&base.join("copie")));
+        let limit: PathBuf = std::iter::repeat_n("d", MAX_DEPTH).collect();
+        assert_eq!(result.too_deep.len(), 1);
+        assert_eq!(result.too_deep[0].path, limit);
+        assert!(
+            !result.is_complete(),
+            "contenu non vérifié : pas de « complète »"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 

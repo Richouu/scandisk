@@ -124,6 +124,7 @@ fn mismatch_icon(kind: Mismatch) -> Icon {
         Mismatch::Date => Icon::Clock,
         Mismatch::Content => Icon::File,
         Mismatch::Unreadable => Icon::Shield,
+        Mismatch::TooDeep => Icon::Info,
     }
 }
 
