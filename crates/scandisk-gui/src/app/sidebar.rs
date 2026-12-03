@@ -165,7 +165,7 @@ fn drive(
         Sense::hover()
     };
     if compact(ui) {
-        return compact_drive(ui, volume, selected, sense);
+        return compact_drive(ui, volume, selected, sense, health);
     }
     let height = DRIVE_HEIGHT + if health.is_some() { HEALTH_LINE } else { 0.0 };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), sense);
@@ -276,12 +276,14 @@ fn drive_tooltip(volume: &Volume, health: Option<&Health>) -> String {
     tip
 }
 
-/// Lecteur dans la barre réduite : icône et jauge d'occupation dessous.
+/// Lecteur dans la barre réduite : icône et jauge d'occupation dessous, et une pastille
+/// orange ou rouge sur l'icône si le disque est à surveiller ou en mauvais état.
 fn compact_drive(
     ui: &mut egui::Ui,
     volume: &Volume,
     selected: bool,
     sense: Sense,
+    health: Option<&Health>,
 ) -> egui::Response {
     let enabled = sense == Sense::click();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), sense);
@@ -309,6 +311,15 @@ fn compact_drive(
             let mut filled = bar;
             filled.set_width(bar.width() * fraction.clamp(0.0, 1.0));
             painter.rect_filled(filled, 1.5, style::usage_color(fraction));
+        }
+        if let Some(Ok(h)) = health
+            && h.verdict != Verdict::Good
+        {
+            painter.circle_filled(
+                pos2(rect.center().x + 9.0, rect.top() + 7.0),
+                3.5,
+                health_color(h.verdict),
+            );
         }
     }
     response
