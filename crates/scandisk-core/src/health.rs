@@ -172,6 +172,50 @@ pub fn from_ata(model: &str, attributes: &[AtaAttribute], failing: bool) -> Disk
     }
 }
 
+/// Taille du journal de santé NVMe (page 02h, « SMART / Health Information »).
+pub const NVME_HEALTH_LOG_SIZE: usize = 512;
+
+/// Bilan d'un disque NVMe à partir de son journal de santé (page 02h) : avertissement
+/// critique (octet 0), température composite en kelvins (1-2), pourcentage d'usure (5),
+/// heures de fonctionnement (128-143) et erreurs du support (160-175), en petit-boutiste.
+/// `None` si le journal est trop court.
+pub fn from_nvme_log(model: &str, log: &[u8]) -> Option<DiskHealth> {
+    let log = log.get(..NVME_HEALTH_LOG_SIZE)?;
+    // Compteurs sur 128 bits : au-delà de 64 bits, la valeur est plafonnée.
+    let counter = |at: usize| {
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&log[at..at + 16]);
+        u64::try_from(u128::from_le_bytes(bytes)).unwrap_or(u64::MAX)
+    };
+    let kelvin = u16::from_le_bytes([log[1], log[2]]);
+    Some(nvme(
+        model,
+        log[0] != 0,
+        Some(log[5]),
+        Some(counter(160)),
+        Some(counter(128)),
+        kelvin.checked_sub(273).and_then(|c| u8::try_from(c).ok()),
+    ))
+}
+
+fn nvme(
+    model: &str,
+    failing: bool,
+    wear: Option<u8>,
+    bad_sectors: Option<u64>,
+    hours: Option<u64>,
+    temperature: Option<u8>,
+) -> DiskHealth {
+    DiskHealth {
+        model: model.trim().to_owned(),
+        verdict: verdict(failing, bad_sectors, wear),
+        hours,
+        wear,
+        bad_sectors,
+        temperature,
+    }
+}
+
 fn verdict(failing: bool, bad_sectors: Option<u64>, wear: Option<u8>) -> Verdict {
     if failing {
         Verdict::Failing
@@ -210,16 +254,17 @@ pub fn from_smartctl_json(json: &str) -> Health {
             .map(|w| u8::try_from(w).unwrap_or(u8::MAX));
         let bad_sectors = nvme["media_errors"].as_u64();
         let warning = nvme["critical_warning"].as_u64().unwrap_or(0) != 0;
-        return Ok(DiskHealth {
-            model: model.trim().to_owned(),
-            verdict: verdict(failing || warning, bad_sectors, wear),
-            hours: hours.or(nvme["power_on_hours"].as_u64()),
+        let log_temperature = nvme["temperature"]
+            .as_u64()
+            .and_then(|t| u8::try_from(t).ok());
+        return Ok(self::nvme(
+            model,
+            failing || warning,
             wear,
             bad_sectors,
-            temperature: temperature.or(nvme["temperature"]
-                .as_u64()
-                .and_then(|t| u8::try_from(t).ok())),
-        });
+            hours.or(nvme["power_on_hours"].as_u64()),
+            temperature.or(log_temperature),
+        ));
     }
     let Some(table) = v["ata_smart_attributes"]["table"].as_array() else {
         return Err(Unavailable::Unsupported);
@@ -365,6 +410,46 @@ mod tests {
             from_smartctl_json(&failed).unwrap().verdict,
             Verdict::Failing
         );
+    }
+
+    #[test]
+    fn nvme_health_log_is_read() {
+        let mut log = vec![0u8; NVME_HEALTH_LOG_SIZE];
+        log[1..3].copy_from_slice(&(273u16 + 38).to_le_bytes());
+        log[3] = 100;
+        log[4] = 10;
+        log[5] = 7;
+        log[128..144].copy_from_slice(&5_432u128.to_le_bytes());
+        let health = from_nvme_log(" Samsung SSD 980 ", &log).unwrap();
+        assert_eq!(
+            health,
+            DiskHealth {
+                model: "Samsung SSD 980".into(),
+                verdict: Verdict::Good,
+                hours: Some(5_432),
+                wear: Some(7),
+                bad_sectors: Some(0),
+                temperature: Some(38),
+            }
+        );
+        log[160..176].copy_from_slice(&3u128.to_le_bytes());
+        assert_eq!(from_nvme_log("", &log).unwrap().verdict, Verdict::Watch);
+        log[5] = 95;
+        log[160..176].copy_from_slice(&0u128.to_le_bytes());
+        assert_eq!(
+            from_nvme_log("", &log).unwrap().verdict,
+            Verdict::Watch,
+            "usé à 95 %"
+        );
+        log[0] = 0x01;
+        assert_eq!(
+            from_nvme_log("", &log).unwrap().verdict,
+            Verdict::Failing,
+            "réserve épuisée"
+        );
+        log[128..144].copy_from_slice(&u128::MAX.to_le_bytes());
+        assert_eq!(from_nvme_log("", &log).unwrap().hours, Some(u64::MAX));
+        assert!(from_nvme_log("", &log[..100]).is_none());
     }
 
     #[test]

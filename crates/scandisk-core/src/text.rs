@@ -785,7 +785,7 @@ pub const HEALTH_NEEDS_ROOT: &str = "smartctl demande les droits root (sudo smar
 pub const HEALTH_TOOL_MISSING: &str = "installer smartmontools (smartctl) pour la lire";
 pub const HEALTH_ASLEEP: &str = "disque en veille, non réveillé pour la lire";
 pub const HEALTH_UNSUPPORTED: &str =
-    "le disque ne la donne pas (NVMe sous Windows, clé ou boîtier USB, disque virtuel)";
+    "le disque ne la donne pas (clé ou boîtier USB, disque virtuel)";
 pub const HEALTH_NOT_A_DISK: &str =
     "pas de disque physique derrière ce dossier (partage réseau, système de fichiers virtuel)";
 pub const CLI_ARG_HEALTH: &str = "Afficher la santé du disque qui contient le dossier (SMART : usure, heures, secteurs défectueux)";

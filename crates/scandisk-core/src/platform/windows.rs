@@ -24,11 +24,12 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetVolumeInformationW, GetVolumePathNameW, INVALID_FILE_SIZE, OPEN_EXISTING,
     SetFileAttributesW,
 };
-use windows_sys::Win32::Storage::FileSystem::{BusTypeAta, BusTypeSata};
+use windows_sys::Win32::Storage::FileSystem::{BusTypeAta, BusTypeNvme, BusTypeSata};
 use windows_sys::Win32::System::Ioctl::{
-    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery,
-    READ_ATTRIBUTES, RETURN_SMART_STATUS, SMART_CMD, SMART_CYL_HI, SMART_CYL_LOW,
-    SMART_RCV_DRIVE_DATA, SMART_SEND_DRIVE_COMMAND, StorageDeviceProperty,
+    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, NVMeDataTypeLogPage,
+    PropertyStandardQuery, ProtocolTypeNvme, READ_ATTRIBUTES, RETURN_SMART_STATUS, SMART_CMD,
+    SMART_CYL_HI, SMART_CYL_LOW, SMART_RCV_DRIVE_DATA, SMART_SEND_DRIVE_COMMAND,
+    StorageDeviceProperty, StorageDeviceProtocolSpecificProperty,
 };
 
 use super::{FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind, round_up};
@@ -973,9 +974,9 @@ pub fn relaunch_elevated(args: &[String]) -> std::io::Result<()> {
     }
 }
 
-/// Santé du disque qui contient `path` : SMART d'un disque SATA ou ATA, lu sur
-/// `\\.\PhysicalDriveN` (administrateur). NVMe, USB, disque virtuel et réseau : non
-/// disponible.
+/// Santé du disque qui contient `path`, lue sur `\\.\PhysicalDriveN` : SMART d'un disque
+/// SATA ou ATA (administrateur), journal de santé d'un disque NVMe. USB et disque virtuel :
+/// non disponible ; réseau : pas de disque.
 pub fn disk_health(path: &Path) -> Health {
     let letter = match path.components().next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {
@@ -1028,6 +1029,9 @@ pub fn disk_health(path: &Path) -> Health {
             .unwrap_or_default();
         (i32::from_le_bytes(u32_at(28).to_le_bytes()), model)
     };
+    if bus == BusTypeNvme {
+        return nvme_health(&drive, &model);
+    }
     if bus != BusTypeSata && bus != BusTypeAta {
         return Err(Unavailable::Unsupported);
     }
@@ -1075,6 +1079,68 @@ pub fn disk_health(path: &Path) -> Health {
     ) && status[16 + 3] == 0xF4
         && status[16 + 4] == 0x2C;
     Ok(health::from_ata(&model, &attributes, failing))
+}
+
+/// Page 02h des journaux NVMe (`NVME_LOG_PAGE_HEALTH_INFO`, module Storage::Nvme de
+/// windows-sys, non activé pour cette seule constante).
+const NVME_LOG_HEALTH: u32 = 2;
+/// Taille de `STORAGE_PROTOCOL_SPECIFIC_DATA` : dix champs de 32 bits.
+const PROTOCOL_DATA_SIZE: usize = 40;
+
+/// Journal de santé d'un disque NVMe (page 02h) par `IOCTL_STORAGE_QUERY_PROPERTY`
+/// (`StorageDeviceProtocolSpecificProperty`) : d'abord sans droits, comme Windows le
+/// permet d'habitude, puis en lecture-écriture.
+fn nvme_health(drive: &str, model: &str) -> Health {
+    let mut denied = false;
+    for access in [0, GENERIC_READ | GENERIC_WRITE] {
+        let handle = match open_device(drive, access) {
+            Ok(handle) => handle,
+            Err(code) => {
+                denied |= code == ERROR_ACCESS_DENIED;
+                continue;
+            }
+        };
+        // STORAGE_PROPERTY_QUERY (identifiant, type de requête), puis à l'octet 8 un
+        // STORAGE_PROTOCOL_SPECIFIC_DATA : protocole, type de données, page, sous-page,
+        // position et taille du journal comptées depuis le début de cette structure.
+        let mut query = vec![0u8; 8 + PROTOCOL_DATA_SIZE + health::NVME_HEALTH_LOG_SIZE];
+        let fields = [
+            StorageDeviceProtocolSpecificProperty as u32,
+            PropertyStandardQuery as u32,
+            ProtocolTypeNvme as u32,
+            NVMeDataTypeLogPage as u32,
+            NVME_LOG_HEALTH,
+            0,
+            PROTOCOL_DATA_SIZE as u32,
+            health::NVME_HEALTH_LOG_SIZE as u32,
+        ];
+        for (i, value) in fields.into_iter().enumerate() {
+            query[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut reply = vec![0u8; query.len()];
+        if !device_ioctl(&handle, IOCTL_STORAGE_QUERY_PROPERTY, &query, &mut reply) {
+            // SAFETY: lecture du code d'erreur du thread, sans effet de bord.
+            denied |= unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
+            continue;
+        }
+        // STORAGE_PROTOCOL_DATA_DESCRIPTOR : version et taille, puis la même structure.
+        let u32_at = |at: usize| {
+            u32::from_le_bytes([reply[at], reply[at + 1], reply[at + 2], reply[at + 3]])
+        };
+        let offset = usize::try_from(u32_at(8 + 16)).unwrap_or(usize::MAX);
+        let length = usize::try_from(u32_at(8 + 20)).unwrap_or(0);
+        let log = (8usize)
+            .checked_add(offset)
+            .and_then(|start| reply.get(start..start.checked_add(length)?));
+        return log
+            .and_then(|log| health::from_nvme_log(model, log))
+            .ok_or(Unavailable::Unsupported);
+    }
+    Err(if denied {
+        Unavailable::NeedsAdmin
+    } else {
+        Unavailable::Unsupported
+    })
 }
 
 /// Ouvre un périphérique (`\\.\C:`, `\\.\PhysicalDrive0`) ; `access` 0 suffit pour
