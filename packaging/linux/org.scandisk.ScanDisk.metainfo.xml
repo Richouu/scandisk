@@ -25,6 +25,13 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.0" date="2026-12-03">
+      <description>
+        <p>Écran Nettoyage (ce qui peut partir sans risque), écran Migration (problèmes de
+          copie, durée estimée, vérification de la copie), recommandations dans les rapports,
+          fichiers OneDrive en ligne, santé du disque et partages smb://.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-03">
       <description>
         <p>Nouvelle présentation : barre latérale, ligne de résumé avec l'occupation du disque,

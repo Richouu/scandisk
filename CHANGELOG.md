@@ -3,6 +3,22 @@
 Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
 puis une ligne « - » par changement.
 
+## 0.4.0 — 3 décembre 2026
+
+- Nouvel écran Nettoyage : ce qui peut partir sans risque (ancienne installation de Windows, fichiers temporaires, téléchargements de Windows Update, corbeille, caches des navigateurs et de Teams, points de restauration ; sous Linux, ~/.cache, cache des paquets et journal), avec la place libérée et l'outil de Windows à utiliser. ScanDisk ne supprime rien lui-même, sauf la corbeille, après confirmation et seulement sur une analyse en direct. `scandisk --cleanup` l'ouvre directement, y compris sur une analyse enregistrée.
+- Rapports HTML et PDF : une section « Recommandations » en tête, avec la place à libérer sans risque et la marche à suivre.
+- Sous Windows, le clic droit sur Program Files, Windows.old, les fichiers temporaires ou un dossier OneDrive propose « Désinstaller un programme », « Nettoyage de disque » ou « Libérer de l'espace » (fichiers gardés en ligne seulement).
+- Nouvel écran Migration. Avant la copie : chemins trop longs, fichiers trop gros pour une clé FAT32, noms refusés par OneDrive, et durée de copie estimée vers une clé USB ou par le réseau (débits dans Réglages › Migration). Après la copie : vérification de la copie (taille et date, contenu en option), avec les fichiers manquants, différents, en plus, de casse ou de forme Unicode différente, et les liens à la place de vrais fichiers. `scandisk-cli --verify-copy` sort avec le code 2 si la copie est incomplète.
+- Fichiers OneDrive « en ligne uniquement » : une colonne « En ligne » donne leur taille sous chaque dossier, à côté de ce qui est vraiment sur le disque.
+- Santé du disque dans la barre latérale (bonne, à surveiller, mauvaise), avec l'usure du SSD, les heures de fonctionnement, les secteurs défectueux et la température au survol ; une pastille la signale dans la barre réduite. Disques SATA (en administrateur) et NVMe sous Windows, smartctl sous Linux. `scandisk-cli --health` l'ajoute au résumé.
+- Version installée : « Analyser avec ScanDisk » dans le clic droit de l'Explorateur, sur un dossier, le fond d'un dossier ou un lecteur (sous Windows 11, dans « Afficher d'autres options »).
+- Partages réseau : une adresse `smb://serveur/partage` s'ouvre directement (sous Linux, partage déjà ouvert dans le gestionnaire de fichiers), le partage est présenté comme tel, sans part « Non analysé », et il s'analyse sans demande d'élévation.
+- L'infobulle de pagefile.sys, hiberfil.sys, WinSxS, Windows.old et des autres fichiers système de Windows explique ce que c'est et comment les réduire.
+- Carte des tailles : un clic sur un type de la légende met ses fichiers en évidence.
+- Taille allouée exacte des tout petits fichiers rangés dans la MFT (Windows), par exemple ceux de la corbeille.
+- Paquets Linux : libxkbcommon-x11 fait partie des dépendances ; sans elle, ScanDisk ne démarrait pas dans une session X11.
+- En 1024 × 768, l'en-tête de l'anneau passe sur deux lignes au lieu de rogner l'anneau.
+
 ## 0.3.0 — 3 décembre 2026
 
 - Nouvelle présentation, plus sobre. Une barre latérale remplace le ruban : les écrans de l'analyse, les lecteurs avec leur jauge (un clic lance l'analyse) et les dernières analyses enregistrées. En haut, une ligne résume l'analyse avec la barre d'occupation du disque.
