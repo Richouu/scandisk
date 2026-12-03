@@ -1,15 +1,23 @@
-//! Écran « Migration » : durée estimée de la copie des éléments cochés (D4), puis
-//! problèmes de copie à régler avant de déplacer les données (chemins trop longs, fichiers
-//! trop gros pour le FAT32, noms refusés par OneDrive, éléments illisibles), et les
-//! éléments concernés.
+//! Écran « Migration », en deux volets. « Avant la copie » : durée estimée de la copie
+//! des éléments cochés (D4), puis problèmes de copie à régler avant de déplacer les
+//! données (chemins trop longs, fichiers trop gros pour le FAT32, noms refusés par
+//! OneDrive, éléments illisibles), et les éléments concernés. « Après la copie » :
+//! vérification d'une copie contre la source analysée (D6).
 
 use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use crossbeam_channel::Receiver;
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
 use scandisk_core::analysis::sorted_children;
+use scandisk_core::copy_check::{self, CopyCheck, Entry, Mismatch};
 use scandisk_core::copy_estimate::{self, CopyRate, Volume};
 use scandisk_core::copy_issues::{self, CopyIssues};
-use scandisk_core::{NodeId, SizeKind, Tree, format_size, text};
+use scandisk_core::{
+    CancelToken, NodeId, Progress, ScanOptions, SizeKind, Tree, format_size, scan, text,
+};
 
 use crate::file_list::{FileList, header, row_background};
 use crate::format;
@@ -78,9 +86,59 @@ impl Issue {
     }
 }
 
+/// Réglages de l'application dont l'écran a besoin.
+pub struct Settings<'a> {
+    /// Débits de l'estimation : clé USB 3 et réseau.
+    pub rates: [CopyRate; 2],
+    /// Options d'analyse, reprises pour analyser la copie.
+    pub scan: &'a ScanOptions,
+}
+
+/// Volet de l'écran.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Pane {
+    #[default]
+    Before,
+    After,
+}
+
+/// Vérification d'une copie en cours (analyse de la copie, puis relecture éventuelle).
+struct CheckJob {
+    cancel: CancelToken,
+    scan: Arc<Progress>,
+    /// Fichiers relus, sur `total` (relecture du contenu).
+    done: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+    result: Receiver<Result<CopyCheck, String>>,
+}
+
+/// Lignes de résultat affichées au plus par type d'écart.
+const CHECK_ROWS_SHOWN: usize = 1000;
+
+fn mismatch_icon(kind: Mismatch) -> Icon {
+    match kind {
+        Mismatch::Missing => Icon::Close,
+        Mismatch::Extra => Icon::Copy,
+        Mismatch::Size => Icon::Ruler,
+        Mismatch::Date => Icon::Clock,
+        Mismatch::Content => Icon::File,
+        Mismatch::Unreadable => Icon::Shield,
+    }
+}
+
 /// État de l'écran.
 #[derive(Default)]
 pub struct MigrationView {
+    pub pane: Pane,
+    /// Dossier de la copie à vérifier, et option de relecture du contenu.
+    pub copy_root: Option<PathBuf>,
+    pub verify_content: bool,
+    check_job: Option<CheckJob>,
+    /// Dernière vérification : copie vérifiée et résultat (ou erreur).
+    pub check: Option<(PathBuf, Result<CopyCheck, String>)>,
+    pub check_selected: Option<Mismatch>,
+    /// Lignes des types d'écart au dernier affichage (tests).
+    pub(crate) mismatch_rects: Vec<(Mismatch, Rect)>,
     issues: Option<CopyIssues>,
     /// Éléments de la racine décochés dans l'estimation de la copie.
     excluded: HashSet<NodeId>,
@@ -97,6 +155,83 @@ impl MigrationView {
     pub fn invalidate(&mut self) {
         self.issues = None;
         self.excluded.clear();
+        self.check = None;
+    }
+
+    /// Lance la vérification de `copy_root` contre `tree` (la source) : la copie est
+    /// analysée, confrontée à la source, puis son contenu relu si demandé, dans un thread.
+    pub fn start_check(&mut self, tree: &Tree, options: ScanOptions, ctx: &egui::Context) {
+        let Some(copy_root) = self.copy_root.clone() else {
+            return;
+        };
+        self.stop_check();
+        let (cancel, scan_progress) = (CancelToken::new(), Arc::new(Progress::new()));
+        let (done, total) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let worker = (
+            cancel.clone(),
+            Arc::clone(&scan_progress),
+            Arc::clone(&done),
+            Arc::clone(&total),
+        );
+        let source = tree.clone();
+        let content = self.verify_content;
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let (cancel, progress, done, total) = worker;
+            let result = scan(&copy_root, &options, &cancel, &progress)
+                .map_err(|e| e.to_string())
+                .map(|outcome| {
+                    let (mut check, same) = copy_check::check(&source, &outcome.tree);
+                    if content {
+                        let candidates = copy_check::content_candidates(&check, &same);
+                        total.store(candidates as u64, Ordering::Relaxed);
+                        copy_check::compare_contents(
+                            &mut check,
+                            &same,
+                            source.root_path(),
+                            &copy_root,
+                            &cancel,
+                            &done,
+                        );
+                    }
+                    check
+                });
+            if !cancel.is_cancelled() {
+                let _ = tx.send(result);
+            }
+            ctx.request_repaint();
+        });
+        self.check_job = Some(CheckJob {
+            cancel,
+            scan: scan_progress,
+            done,
+            total,
+            result: rx,
+        });
+        self.check = None;
+        self.check_selected = None;
+    }
+
+    pub fn stop_check(&mut self) {
+        if let Some(job) = self.check_job.take() {
+            job.cancel.cancel();
+        }
+    }
+
+    /// Récupère le résultat si la vérification est finie.
+    pub fn poll_check(&mut self) {
+        let Some(job) = &self.check_job else { return };
+        if let Ok(result) = job.result.try_recv() {
+            let root = self.copy_root.clone().unwrap_or_default();
+            self.check_selected = result.as_ref().ok().and_then(|check| {
+                Mismatch::ALL
+                    .into_iter()
+                    .find(|&kind| !check.items(kind).is_empty())
+            });
+            self.check = Some((root, result));
+            self.check_job = None;
+        }
     }
 
     /// Volume des éléments cochés.
@@ -113,12 +248,14 @@ impl MigrationView {
         ui: &mut egui::Ui,
         tree: &Tree,
         opts: DisplayOptions,
-        rates: [CopyRate; 2],
+        settings: Settings,
         menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         self.issue_rects.clear();
         self.pick_rects.clear();
+        self.mismatch_rects.clear();
+        self.poll_check();
         if menu.busy() {
             empty_state(
                 ui,
@@ -128,7 +265,22 @@ impl MigrationView {
             );
             return;
         }
-        self.estimate(ui, tree, opts, rates);
+        ui.horizontal(|ui| {
+            for (pane, label) in [
+                (Pane::Before, text::GUI_MIGRATION_BEFORE),
+                (Pane::After, text::GUI_MIGRATION_AFTER),
+            ] {
+                if ui.selectable_label(self.pane == pane, label).clicked() {
+                    self.pane = pane;
+                }
+            }
+        });
+        ui.add_space(6.0);
+        if self.pane == Pane::After {
+            self.verification(ui, tree, opts, settings.scan);
+            return;
+        }
+        self.estimate(ui, tree, opts, settings.rates);
         ui.add_space(6.0);
         ui.separator();
         ui.label(egui::RichText::new(text::GUI_COPY_TITLE).strong());
@@ -277,6 +429,170 @@ impl MigrationView {
         ui.label(egui::RichText::new(text::GUI_ESTIMATE_HINT).weak().small());
     }
 
+    /// Volet « Après la copie » : choix de la copie, option du contenu, vérification et
+    /// écarts trouvés.
+    fn verification(
+        &mut self,
+        ui: &mut egui::Ui,
+        tree: &Tree,
+        opts: DisplayOptions,
+        scan_options: &ScanOptions,
+    ) {
+        ui.label(egui::RichText::new(text::GUI_CHECK_INTRO).weak());
+        ui.add_space(4.0);
+        let running = self.check_job.is_some();
+        ui.horizontal(|ui| {
+            if icons::button_enabled(ui, !running, Icon::FolderOpen, text::GUI_CHECK_PICK).clicked()
+            {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    self.copy_root = Some(path);
+                }
+            }
+            let shown = self
+                .copy_root
+                .as_ref()
+                .map_or(text::GUI_CHECK_NO_COPY.to_string(), |p| {
+                    p.display().to_string()
+                });
+            ui.add(egui::Label::new(shown).truncate());
+        });
+        ui.add_enabled(
+            !running,
+            egui::Checkbox::new(&mut self.verify_content, text::GUI_CHECK_CONTENT),
+        );
+        ui.horizontal(|ui| {
+            if running {
+                if icons::button(ui, Icon::Stop, text::GUI_CHECK_STOP).clicked() {
+                    self.stop_check();
+                }
+            } else if icons::button_enabled(
+                ui,
+                self.copy_root.is_some(),
+                Icon::Check,
+                text::GUI_CHECK_RUN,
+            )
+            .clicked()
+            {
+                self.start_check(tree, scan_options.clone(), ui.ctx());
+            }
+        });
+        ui.add_space(6.0);
+        if let Some(job) = &self.check_job {
+            let total = job.total.load(Ordering::Relaxed);
+            let status = if total == 0 {
+                let p = job.scan.snapshot();
+                format!(
+                    "{} : {} {}",
+                    text::GUI_CHECK_SCANNING,
+                    format::count(p.files + p.dirs),
+                    text::GUI_CHECK_ITEMS
+                )
+            } else {
+                format!(
+                    "{} : {} / {}",
+                    text::GUI_CHECK_READING,
+                    format::count(job.done.load(Ordering::Relaxed)),
+                    format::count(total)
+                )
+            };
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(status);
+            });
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(200));
+            return;
+        }
+        let Some((copy_root, result)) = &self.check else {
+            return;
+        };
+        let check = match result {
+            Ok(check) => check.clone(),
+            Err(error) => {
+                ui.label(
+                    egui::RichText::new(format!("{} : {error}", text::GUI_CHECK_FAILED))
+                        .color(ui.visuals().error_fg_color),
+                );
+                return;
+            }
+        };
+        let verdict = if check.is_complete() {
+            text::GUI_CHECK_COMPLETE
+        } else {
+            text::GUI_CHECK_INCOMPLETE
+        };
+        let method = if check.content_checked {
+            text::GUI_CHECK_BY_CONTENT
+        } else {
+            text::GUI_CHECK_BY_SIZE_DATE
+        };
+        ui.label(
+            egui::RichText::new(format!(
+                "{verdict} · {} {} · {method}",
+                format::count(check.compared),
+                text::GUI_CHECK_COMPARED,
+            ))
+            .strong(),
+        );
+        ui.label(
+            egui::RichText::new(copy_root.display().to_string())
+                .weak()
+                .small(),
+        );
+        ui.add_space(6.0);
+        if check.is_identical() {
+            empty_state(ui, Icon::Check, text::GUI_CHECK_IDENTICAL, None);
+            return;
+        }
+        let total_width = ui.available_width();
+        let table_min = LABEL_MIN + COLUMNS.iter().sum::<f32>();
+        let left = (total_width * 0.4)
+            .max(table_min)
+            .min((total_width - 360.0).max(table_min));
+        let height = ui.available_height();
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(left, height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(left);
+                    let label_width =
+                        (ui.available_width() - COLUMNS.iter().sum::<f32>()).max(LABEL_MIN);
+                    header(
+                        ui,
+                        label_width,
+                        &[text::GUI_COL_ITEMS],
+                        &COLUMNS,
+                        text::GUI_COL_GAP,
+                    );
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for kind in Mismatch::ALL {
+                        let selected = self.check_selected == Some(kind);
+                        let count = check.items(kind).len();
+                        let (rect, clicked) = kind_row(
+                            ui,
+                            mismatch_icon(kind),
+                            kind.label(),
+                            count,
+                            selected,
+                            label_width,
+                        );
+                        self.mismatch_rects.push((kind, rect));
+                        if clicked {
+                            self.check_selected = Some(kind);
+                        }
+                    }
+                },
+            );
+            ui.separator();
+            ui.vertical(|ui| {
+                if let Some(kind) = self.check_selected {
+                    entries(ui, kind, check.items(kind), opts);
+                }
+            });
+        });
+    }
+
     fn table(&mut self, ui: &mut egui::Ui, issues: &CopyIssues) {
         let label_width = (ui.available_width() - COLUMNS.iter().sum::<f32>()).max(LABEL_MIN);
         header(
@@ -288,52 +604,134 @@ impl MigrationView {
         );
         ui.spacing_mut().item_spacing.y = 0.0;
         for issue in Issue::ALL {
-            let count = issue.items(issues).len();
-            let (rect, response) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), Sense::click());
-            self.issue_rects.push((issue, rect));
-            let visuals = ui.visuals().clone();
-            let painter = ui.painter_at(rect);
             let selected = self.selected == Some(issue);
-            row_background(&painter, rect, selected, response.hovered(), &visuals);
-            let color = if selected {
-                visuals.selection.stroke.color
-            } else if count == 0 {
-                visuals.weak_text_color()
-            } else {
-                visuals.text_color()
-            };
-            let font = FontId::proportional(style::BODY_SIZE);
-            icons::paint(
-                &painter,
-                Rect::from_center_size(
-                    Pos2::new(rect.left() + 14.0, rect.center().y),
-                    Vec2::splat(16.0),
-                ),
+            let (rect, clicked) = kind_row(
+                ui,
                 issue.icon(),
-                color,
-            );
-            painter.text(
-                Pos2::new(rect.left() + 30.0, rect.center().y),
-                Align2::LEFT_CENTER,
                 issue.label(),
-                font.clone(),
-                color,
+                issue.items(issues).len(),
+                selected,
+                label_width,
             );
-            painter.text(
-                Pos2::new(
-                    rect.left() + label_width + COLUMNS[0] - 6.0,
-                    rect.center().y,
-                ),
-                Align2::RIGHT_CENTER,
-                format::count(count as u64),
-                font,
-                color,
-            );
-            if response.clicked() && !selected {
+            self.issue_rects.push((issue, rect));
+            if clicked && !selected {
                 self.selected = Some(issue);
                 self.list.selected = None;
             }
         }
     }
+}
+
+/// Ligne d'un type (problème de copie, écart) : icône, libellé et nombre d'éléments.
+/// Rend son rectangle et si elle a été cliquée.
+fn kind_row(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    count: usize,
+    selected: bool,
+    label_width: f32,
+) -> (Rect, bool) {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), Sense::click());
+    let visuals = ui.visuals().clone();
+    let painter = ui.painter_at(rect);
+    row_background(&painter, rect, selected, response.hovered(), &visuals);
+    let color = if selected {
+        visuals.selection.stroke.color
+    } else if count == 0 {
+        visuals.weak_text_color()
+    } else {
+        visuals.text_color()
+    };
+    let font = FontId::proportional(style::BODY_SIZE);
+    icons::paint(
+        &painter,
+        Rect::from_center_size(
+            Pos2::new(rect.left() + 14.0, rect.center().y),
+            Vec2::splat(16.0),
+        ),
+        icon,
+        color,
+    );
+    painter.text(
+        Pos2::new(rect.left() + 30.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font.clone(),
+        color,
+    );
+    painter.text(
+        Pos2::new(
+            rect.left() + label_width + COLUMNS[0] - 6.0,
+            rect.center().y,
+        ),
+        Align2::RIGHT_CENTER,
+        format::count(count as u64),
+        font,
+        color,
+    );
+    (rect, response.clicked())
+}
+
+/// Éléments d'un type d'écart : chemin relatif, taille dans la source et dans la copie.
+fn entries(ui: &mut egui::Ui, kind: Mismatch, items: &[Entry], opts: DisplayOptions) {
+    ui.label(
+        egui::RichText::new(format!(
+            "{} ({})",
+            kind.label(),
+            format::count(items.len() as u64)
+        ))
+        .strong(),
+    );
+    ui.label(egui::RichText::new(kind.hint()).weak());
+    ui.add_space(6.0);
+    let side = |side: Option<copy_check::Side>| {
+        side.map_or("—".to_string(), |s| {
+            let size = format_size(s.size, opts.units);
+            if s.files > 1 {
+                format!(
+                    "{size} · {} {}",
+                    format::count(s.files),
+                    text::GUI_ESTIMATE_FILES
+                )
+            } else {
+                size
+            }
+        })
+    };
+    egui::ScrollArea::vertical()
+        .id_salt("copy-check")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Grid::new("copy-check-grid")
+                .striped(true)
+                .num_columns(3)
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(text::GUI_CHECK_COL_PATH).weak());
+                    ui.label(egui::RichText::new(text::GUI_CHECK_COL_SOURCE).weak());
+                    ui.label(egui::RichText::new(text::GUI_CHECK_COL_COPY).weak());
+                    ui.end_row();
+                    for entry in items.iter().take(CHECK_ROWS_SHOWN) {
+                        let mut path = entry.path.display().to_string();
+                        if entry.is_dir {
+                            path.push(std::path::MAIN_SEPARATOR);
+                        }
+                        ui.label(path);
+                        ui.label(side(entry.source));
+                        ui.label(side(entry.copy));
+                        ui.end_row();
+                    }
+                });
+            if items.len() > CHECK_ROWS_SHOWN {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "… {} {}",
+                        format::count((items.len() - CHECK_ROWS_SHOWN) as u64),
+                        text::CLI_COPY_MORE
+                    ))
+                    .weak(),
+                );
+            }
+        });
 }

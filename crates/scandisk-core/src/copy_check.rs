@@ -1,0 +1,495 @@
+//! Vérification d'une copie (écran « Migration », D6) : une source et sa copie, deux
+//! dossiers différents, sont confrontées élément par élément. Ce qui manque dans la copie,
+//! ce qu'elle a en plus, les fichiers de taille ou de date différente, et, en option, ceux
+//! dont le contenu diffère.
+//!
+//! Les enfants sont appariés par nom, puis sans tenir compte de la casse (une copie vers
+//! un disque Windows ou un partage peut changer la casse). Les dates sont comparées à
+//! deux secondes près, la précision du FAT32 et de l'exFAT. Un dossier absent d'un côté
+//! est listé seul, avec le nombre de fichiers qu'il contient.
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::model::{NodeFlags, NodeId, Tree};
+use crate::progress::CancelToken;
+use crate::text;
+
+/// Écart de date toléré, en secondes.
+pub const DATE_TOLERANCE_SECS: i64 = 2;
+/// Profondeur maximale explorée (garde-fou contre des arbres anormalement profonds).
+const MAX_DEPTH: usize = 512;
+/// Taille des blocs lus pour comparer deux fichiers.
+const CHUNK: usize = 1 << 20;
+
+/// Type d'écart entre la source et la copie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mismatch {
+    Missing,
+    Extra,
+    Size,
+    Date,
+    Content,
+    Unreadable,
+}
+
+impl Mismatch {
+    pub const ALL: [Mismatch; 6] = [
+        Mismatch::Missing,
+        Mismatch::Size,
+        Mismatch::Content,
+        Mismatch::Unreadable,
+        Mismatch::Date,
+        Mismatch::Extra,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Mismatch::Missing => text::CHECK_MISSING,
+            Mismatch::Extra => text::CHECK_EXTRA,
+            Mismatch::Size => text::CHECK_SIZE,
+            Mismatch::Date => text::CHECK_DATE,
+            Mismatch::Content => text::CHECK_CONTENT,
+            Mismatch::Unreadable => text::CHECK_UNREADABLE,
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Mismatch::Missing => text::CHECK_MISSING_HINT,
+            Mismatch::Extra => text::CHECK_EXTRA_HINT,
+            Mismatch::Size => text::CHECK_SIZE_HINT,
+            Mismatch::Date => text::CHECK_DATE_HINT,
+            Mismatch::Content => text::CHECK_CONTENT_HINT,
+            Mismatch::Unreadable => text::CHECK_UNREADABLE_HINT,
+        }
+    }
+}
+
+/// Un côté d'un élément : taille logique, date, fichiers contenus (1 pour un fichier).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Side {
+    pub size: u64,
+    pub modified: Option<i64>,
+    pub files: u64,
+}
+
+/// Élément en écart, désigné par son chemin relatif aux deux racines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub is_dir: bool,
+    pub source: Option<Side>,
+    pub copy: Option<Side>,
+}
+
+/// Résultat de la vérification.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CopyCheck {
+    pub missing: Vec<Entry>,
+    pub extra: Vec<Entry>,
+    pub size: Vec<Entry>,
+    pub date: Vec<Entry>,
+    pub content: Vec<Entry>,
+    pub unreadable: Vec<Entry>,
+    /// Fichiers présents des deux côtés.
+    pub compared: u64,
+    /// Le contenu des fichiers de même taille et de même date a été relu et comparé.
+    pub content_checked: bool,
+}
+
+impl CopyCheck {
+    pub fn items(&self, kind: Mismatch) -> &[Entry] {
+        match kind {
+            Mismatch::Missing => &self.missing,
+            Mismatch::Extra => &self.extra,
+            Mismatch::Size => &self.size,
+            Mismatch::Date => &self.date,
+            Mismatch::Content => &self.content,
+            Mismatch::Unreadable => &self.unreadable,
+        }
+    }
+
+    /// Rien ne manque ni ne diffère (fichiers en plus et dates mises à part).
+    pub fn is_complete(&self) -> bool {
+        [
+            Mismatch::Missing,
+            Mismatch::Size,
+            Mismatch::Content,
+            Mismatch::Unreadable,
+        ]
+        .into_iter()
+        .all(|kind| self.items(kind).is_empty())
+    }
+
+    pub fn is_identical(&self) -> bool {
+        Mismatch::ALL
+            .into_iter()
+            .all(|kind| self.items(kind).is_empty())
+    }
+}
+
+/// Confronte `source` et `copy` d'après leurs analyses, sans lire les fichiers. Rend aussi
+/// les fichiers de même taille et de même date, à relire avec [`compare_contents`] si le
+/// contenu doit être vérifié.
+pub fn check(source: &Tree, copy: &Tree) -> (CopyCheck, Vec<Entry>) {
+    let mut walk = Walk {
+        source,
+        copy,
+        check: CopyCheck::default(),
+        same: Vec::new(),
+    };
+    walk.dir(NodeId::ROOT, NodeId::ROOT, PathBuf::new(), 0);
+    (walk.check, walk.same)
+}
+
+struct Walk<'a> {
+    source: &'a Tree,
+    copy: &'a Tree,
+    check: CopyCheck,
+    same: Vec<Entry>,
+}
+
+fn side(tree: &Tree, id: NodeId) -> Side {
+    let node = tree.get(id);
+    Side {
+        size: node.logical,
+        modified: node.modified_secs(),
+        files: if node.is_dir() {
+            u64::from(node.files)
+        } else {
+            1
+        },
+    }
+}
+
+impl Walk<'_> {
+    fn entry(&self, path: PathBuf, source: Option<NodeId>, copy: Option<NodeId>) -> Entry {
+        let is_dir = source
+            .map(|id| self.source.get(id))
+            .or_else(|| copy.map(|id| self.copy.get(id)))
+            .is_some_and(|node| node.is_dir());
+        Entry {
+            path,
+            is_dir,
+            source: source.map(|id| side(self.source, id)),
+            copy: copy.map(|id| side(self.copy, id)),
+        }
+    }
+
+    fn dir(&mut self, source: NodeId, copy: NodeId, path: PathBuf, depth: usize) {
+        if self.source.get(source).flags.contains(NodeFlags::ERROR)
+            || self.copy.get(copy).flags.contains(NodeFlags::ERROR)
+        {
+            let entry = self.entry(path.clone(), Some(source), Some(copy));
+            self.check.unreadable.push(entry);
+        }
+        if depth >= MAX_DEPTH {
+            return;
+        }
+        let mut exact: HashMap<OsString, NodeId> = HashMap::new();
+        let mut folded: HashMap<String, Vec<NodeId>> = HashMap::new();
+        for id in self.copy.children(copy) {
+            let name = self.copy.get(id).name();
+            exact.insert(name.to_os_string(), id);
+            folded
+                .entry(name.to_string_lossy().to_lowercase())
+                .or_default()
+                .push(id);
+        }
+        // Un nom de la copie identique à celui d'un élément de la source revient à cet
+        // élément : l'appariement sans la casse ne le lui prend pas.
+        let source_names: HashSet<&OsStr> = self
+            .source
+            .children(source)
+            .map(|id| self.source.get(id).name())
+            .collect();
+        let mut matched: HashSet<NodeId> = HashSet::new();
+        let mut pairs = Vec::new();
+        for id in self.source.children(source) {
+            let name = self.source.get(id).name();
+            let found = exact.get(name).copied().or_else(|| {
+                folded
+                    .get(&name.to_string_lossy().to_lowercase())?
+                    .iter()
+                    .copied()
+                    .find(|&c| {
+                        !matched.contains(&c) && !source_names.contains(self.copy.get(c).name())
+                    })
+            });
+            match found {
+                Some(other) if !matched.contains(&other) => {
+                    matched.insert(other);
+                    pairs.push((id, other));
+                }
+                _ => {
+                    let entry = self.entry(path.join(name), Some(id), None);
+                    self.check.missing.push(entry);
+                }
+            }
+        }
+        for id in self.copy.children(copy) {
+            if !matched.contains(&id) {
+                let entry = self.entry(path.join(self.copy.get(id).name()), None, Some(id));
+                self.check.extra.push(entry);
+            }
+        }
+        for (s, c) in pairs {
+            let child = path.join(self.source.get(s).name());
+            let (sn, cn) = (self.source.get(s), self.copy.get(c));
+            match (sn.is_dir(), cn.is_dir()) {
+                (true, true) => self.dir(s, c, child, depth + 1),
+                (false, false) => self.file(s, c, child),
+                _ => {
+                    let missing = self.entry(child.clone(), Some(s), None);
+                    let extra = self.entry(child, None, Some(c));
+                    self.check.missing.push(missing);
+                    self.check.extra.push(extra);
+                }
+            }
+        }
+    }
+
+    fn file(&mut self, source: NodeId, copy: NodeId, path: PathBuf) {
+        self.check.compared += 1;
+        let (s, c) = (side(self.source, source), side(self.copy, copy));
+        let date_differs = match (s.modified, c.modified) {
+            (Some(a), Some(b)) => (a - b).abs() > DATE_TOLERANCE_SECS,
+            _ => false,
+        };
+        let entry = Entry {
+            path,
+            is_dir: false,
+            source: Some(s),
+            copy: Some(c),
+        };
+        if s.size != c.size {
+            self.check.size.push(entry);
+        } else if date_differs {
+            self.check.date.push(entry);
+        } else {
+            self.same.push(entry);
+        }
+    }
+}
+
+/// Fichiers à relire pour vérifier le contenu : ceux de même taille et de même date
+/// (`same`), et ceux de même taille mais de date différente.
+pub fn content_candidates(check: &CopyCheck, same: &[Entry]) -> usize {
+    same.len() + check.date.len()
+}
+
+/// Relit, sous `source_root` et `copy_root`, les fichiers `same` et ceux de date
+/// différente (voir [`content_candidates`]), et range dans `check` ceux dont le contenu
+/// diffère (un fichier de date différente passe alors dans « contenu différent ») ou qui
+/// sont illisibles. `done` compte les fichiers relus. Arrêt possible par `cancel`.
+pub fn compare_contents(
+    check: &mut CopyCheck,
+    same: &[Entry],
+    source_root: &Path,
+    copy_root: &Path,
+    cancel: &CancelToken,
+    done: &AtomicU64,
+) {
+    let dated = std::mem::take(&mut check.date);
+    for (entry, was_dated) in same
+        .iter()
+        .map(|e| (e, false))
+        .chain(dated.iter().map(|e| (e, true)))
+    {
+        let outcome = if cancel.is_cancelled() {
+            Ok(true)
+        } else {
+            same_content(&source_root.join(&entry.path), &copy_root.join(&entry.path))
+        };
+        match outcome {
+            Ok(false) => check.content.push(entry.clone()),
+            Err(_) => check.unreadable.push(entry.clone()),
+            Ok(true) if was_dated => check.date.push(entry.clone()),
+            Ok(true) => {}
+        }
+        if !cancel.is_cancelled() {
+            done.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    check.content_checked = !cancel.is_cancelled();
+}
+
+/// Les deux fichiers ont-ils le même contenu ?
+fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    let (mut fa, mut fb) = (File::open(a)?, File::open(b)?);
+    let (mut ba, mut bb) = (vec![0u8; CHUNK], vec![0u8; CHUNK]);
+    loop {
+        let na = read_full(&mut fa, &mut ba)?;
+        let nb = read_full(&mut fb, &mut bb)?;
+        if na != nb || ba[..na] != bb[..nb] {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+/// Remplit `buf` autant que possible (moins seulement en fin de fichier).
+fn read_full(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(filled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Progress, ScanOptions, scan};
+    use std::fs;
+
+    fn tree(dir: &Path) -> Tree {
+        scan(
+            dir,
+            &ScanOptions::default(),
+            &CancelToken::default(),
+            &Progress::default(),
+        )
+        .expect("analyse")
+        .tree
+    }
+
+    fn set_time(path: &Path, secs: u64) {
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        File::options()
+            .write(true)
+            .open(path)
+            .and_then(|f| f.set_modified(time))
+            .expect("date");
+    }
+
+    fn paths(entries: &[Entry]) -> Vec<String> {
+        let mut out: Vec<String> = entries
+            .iter()
+            .map(|e| e.path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_copy_is_checked_against_its_source() {
+        let base = std::env::temp_dir().join(format!("scandisk-copycheck-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("source"), base.join("copie"));
+        for root in [&src, &dst] {
+            fs::create_dir_all(root.join("Compta/2026")).expect("création");
+            fs::write(root.join("Compta/2026/bilan.pdf"), vec![1u8; 4000]).expect("écriture");
+            fs::write(root.join("pareil.txt"), b"identique").expect("écriture");
+            fs::write(root.join("abime.bin"), b"AAAA").expect("écriture");
+        }
+        fs::create_dir_all(src.join("Photos/2024")).expect("création");
+        fs::write(src.join("Photos/2024/a.jpg"), vec![2u8; 100]).expect("écriture");
+        fs::write(src.join("Photos/b.jpg"), vec![2u8; 100]).expect("écriture");
+        fs::write(src.join("devis.docx"), vec![3u8; 50]).expect("écriture");
+        fs::write(dst.join("devis.docx"), vec![3u8; 40]).expect("écriture");
+        fs::write(src.join("Notes.TXT"), b"notes").expect("écriture");
+        fs::write(dst.join("notes.txt"), b"notes").expect("écriture");
+        fs::write(dst.join("Thumbs.db"), b"x").expect("écriture");
+        fs::write(dst.join("abime.bin"), b"AAAB").expect("écriture");
+        fs::write(src.join("vieux.txt"), b"v").expect("écriture");
+        fs::write(dst.join("vieux.txt"), b"v").expect("écriture");
+        for root in [&src, &dst] {
+            for name in [
+                "Compta/2026/bilan.pdf",
+                "pareil.txt",
+                "abime.bin",
+                "devis.docx",
+                "Notes.TXT",
+                "notes.txt",
+            ] {
+                if root.join(name).exists() {
+                    set_time(&root.join(name), 1_700_000_000);
+                }
+            }
+        }
+        set_time(&src.join("vieux.txt"), 1_700_000_000);
+        set_time(&dst.join("vieux.txt"), 1_700_000_001);
+        set_time(&src.join("pareil.txt"), 1_700_000_000);
+
+        let (mut result, same) = check(&tree(&src), &tree(&dst));
+        assert_eq!(paths(&result.missing), ["Photos"], "dossier listé seul");
+        assert_eq!(result.missing[0].source.map(|s| s.files), Some(2));
+        assert_eq!(paths(&result.extra), ["Thumbs.db"]);
+        assert_eq!(paths(&result.size), ["devis.docx"]);
+        assert!(result.date.is_empty(), "une seconde d'écart est tolérée");
+        assert_eq!(result.compared, 6);
+        assert!(!result.is_complete());
+        assert_eq!(
+            same.len(),
+            5,
+            "bilan, pareil, abime, notes (casse différente), vieux (1 s d'écart)"
+        );
+
+        set_time(&dst.join("vieux.txt"), 1_700_000_100);
+        let (later, _) = check(&tree(&src), &tree(&dst));
+        assert_eq!(paths(&later.date), ["vieux.txt"]);
+
+        let done = AtomicU64::new(0);
+        compare_contents(
+            &mut result,
+            &same,
+            &src,
+            &dst,
+            &CancelToken::default(),
+            &done,
+        );
+        assert_eq!(paths(&result.content), ["abime.bin"]);
+        assert_eq!(done.load(Ordering::Relaxed), 5);
+        assert!(result.content_checked);
+
+        set_time(&dst.join("abime.bin"), 1_700_000_100);
+        let (mut dated, dated_same) = check(&tree(&src), &tree(&dst));
+        assert_eq!(paths(&dated.date), ["abime.bin", "vieux.txt"]);
+        assert_eq!(content_candidates(&dated, &dated_same), 5);
+        compare_contents(
+            &mut dated,
+            &dated_same,
+            &src,
+            &dst,
+            &CancelToken::default(),
+            &AtomicU64::new(0),
+        );
+        assert_eq!(
+            paths(&dated.date),
+            ["vieux.txt"],
+            "même contenu : reste un écart de date"
+        );
+        assert_eq!(paths(&dated.content), ["abime.bin"]);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn identical_copies_are_complete() {
+        let base =
+            std::env::temp_dir().join(format!("scandisk-copycheck-ok-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("a"), base.join("b"));
+        for root in [&src, &dst] {
+            fs::create_dir_all(root.join("x/y")).expect("création");
+            fs::write(root.join("x/y/f.txt"), b"contenu").expect("écriture");
+            set_time(&root.join("x/y/f.txt"), 1_600_000_000);
+        }
+        let (result, same) = check(&tree(&src), &tree(&dst));
+        assert!(result.is_identical() && result.is_complete());
+        assert_eq!((result.compared, same.len()), (1, 1));
+        let _ = fs::remove_dir_all(&base);
+    }
+}

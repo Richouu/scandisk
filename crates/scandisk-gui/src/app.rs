@@ -212,6 +212,9 @@ pub struct ScanDiskApp {
     export_rx: Option<Receiver<Result<PathBuf, String>>>,
     /// Analyse enregistrée à comparer dès la fin du scan (`--compare`).
     pub auto_compare: Option<PathBuf>,
+    /// Copie à vérifier dès la fin du scan, et relecture du contenu (`--verify-copy`,
+    /// `--verify-content`).
+    pub auto_verify: Option<(PathBuf, bool)>,
     /// Contenu des rapports HTML et PDF (arborescence complète, fichiers).
     export_listing: Listing,
     /// Écran « Rapports » : exporter seulement le dossier sélectionné.
@@ -290,6 +293,7 @@ impl ScanDiskApp {
             prefs_dirty_since: None,
             export_rx: None,
             auto_compare: None,
+            auto_verify: None,
             export_listing,
             export_selection: false,
             screen_rects: Vec::new(),
@@ -767,6 +771,34 @@ impl ScanDiskApp {
         }
     }
 
+    /// `--verify-copy` : ouvre « Migration › Après la copie » et vérifie la copie dès que
+    /// l'analyse de la source est terminée.
+    fn auto_start_verify(&mut self, ctx: &egui::Context) {
+        if self.busy() {
+            return;
+        }
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let Some((copy, content)) = self.auto_verify.take() else {
+            return;
+        };
+        match platform::resolve_arg(&copy) {
+            Ok(copy) => {
+                session.tab = Tab::Migration;
+                session.migration.pane = crate::migration_view::Pane::After;
+                session.migration.copy_root = Some(copy);
+                session.migration.verify_content = content;
+                let tree = Arc::clone(&session.tree);
+                let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
+                session
+                    .migration
+                    .start_check(&tree, self.options.clone(), ctx);
+            }
+            Err(err) => self.error(format!("{} : {err}", text::GUI_CHECK_FAILED)),
+        }
+    }
+
     /// `--duplicates` : démarre la recherche dès que l'analyse est terminée.
     fn auto_start_duplicates(&mut self, ctx: &egui::Context) {
         if !self.auto_duplicates || self.busy() {
@@ -1090,6 +1122,7 @@ impl ScanDiskApp {
         self.poll();
         self.auto_start_duplicates(&ctx);
         self.auto_start_compare();
+        self.auto_start_verify(&ctx);
         // Rafraîchit la progression d'un scan ou d'une recherche de doublons.
         let duplicates_running = self
             .session
@@ -1285,7 +1318,10 @@ impl ScanDiskApp {
                                 ui,
                                 &tree,
                                 self.display,
-                                [self.prefs.copy_usb, self.prefs.copy_network],
+                                crate::migration_view::Settings {
+                                    rates: [self.prefs.copy_usb, self.prefs.copy_network],
+                                    scan: &self.options,
+                                },
                                 menu,
                                 &mut view_actions,
                             );
@@ -2324,6 +2360,65 @@ mod tests {
             "Beta décoché"
         );
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn migration_screen_checks_a_copy_against_the_source() {
+        use crate::migration_view::Pane;
+        use scandisk_core::copy_check::Mismatch;
+        let dir = sample_dir("verif-source");
+        let copy = sample_dir("verif-copie");
+        fs::remove_file(copy.join("alpha/small.bin")).expect("suppression");
+        fs::write(copy.join("Gamma.txt"), vec![1u8; 99]).expect("écriture");
+        let mut h = Harness::new(&dir);
+        {
+            let session = h.app.session.as_mut().expect("session");
+            session.tab = Tab::Migration;
+            session.migration.pane = Pane::After;
+            session.migration.copy_root = Some(copy.clone());
+            session.migration.verify_content = true;
+        }
+        h.frame(vec![]);
+        let tree = h.session().lock().clone();
+        let options = h.app.options.clone();
+        let ctx = h.ctx.clone();
+        h.app
+            .session
+            .as_mut()
+            .expect("session")
+            .migration
+            .start_check(&tree, options, &ctx);
+        for _ in 0..1000 {
+            h.frame(vec![]);
+            if h.session().migration.check.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let paths = |kind| -> Vec<String> {
+            let (_, result) = h.session().migration.check.as_ref().expect("résultat");
+            let check = result.as_ref().expect("vérification");
+            check
+                .items(kind)
+                .iter()
+                .map(|e| e.path.to_string_lossy().replace('\\', "/"))
+                .collect()
+        };
+        assert_eq!(paths(Mismatch::Missing), ["alpha/small.bin"]);
+        assert_eq!(paths(Mismatch::Size), ["Gamma.txt"]);
+        assert!(paths(Mismatch::Content).is_empty(), "big.bin identique");
+        h.frame(vec![]);
+        assert_eq!(
+            h.session().migration.check_selected,
+            Some(Mismatch::Missing),
+            "premier écart choisi"
+        );
+        assert_eq!(
+            h.session().migration.mismatch_rects.len(),
+            Mismatch::ALL.len()
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+        fs::remove_dir_all(&copy).expect("nettoyage");
     }
 
     #[test]

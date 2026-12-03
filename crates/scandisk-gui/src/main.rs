@@ -1,7 +1,7 @@
 //! ScanDisk : analyse graphique de l'occupation disque (Linux et Windows).
 //!
 //! Usage : `scandisk [--types|--ages|--search|--duplicates|--migration|--reports]
-//! [--compare ANCIENNE.scandisk]
+//! [--compare ANCIENNE.scandisk] [--verify-copy COPIE [--verify-content]]
 //! [dossier | smb://serveur/partage | analyse.scandisk]` — sans argument, affiche la liste
 //! des lecteurs ; un fichier `.scandisk` est rouvert ; les options ouvrent directement
 //! l'onglet voulu.
@@ -46,6 +46,8 @@ fn main() -> eframe::Result {
         start_tab,
         initial,
         compare_with,
+        verify_copy,
+        verify_content,
     } = Launch::parse(&args());
     let icon = egui::IconData {
         rgba: icon::rgba(ICON_SIZE),
@@ -77,6 +79,7 @@ fn main() -> eframe::Result {
             let mut app =
                 app::ScanDiskApp::with_prefs(initial, start_tab, &cc.egui_ctx, prefs, true);
             app.auto_compare = compare_with;
+            app.auto_verify = verify_copy.map(|copy| (copy, verify_content));
             app.announce_news(existing_user);
             Ok(Box::new(app))
         }),
@@ -91,11 +94,13 @@ fn args() -> Vec<String> {
 }
 
 /// Ligne de commande : onglet ouvert, dossier à analyser (ou analyse à rouvrir), analyse à
-/// comparer.
+/// comparer, copie à vérifier.
 struct Launch {
     start_tab: app::Tab,
     initial: Option<PathBuf>,
     compare_with: Option<PathBuf>,
+    verify_copy: Option<PathBuf>,
+    verify_content: bool,
 }
 
 impl Launch {
@@ -104,11 +109,15 @@ impl Launch {
             start_tab: app::Tab::Tree,
             initial: None,
             compare_with: None,
+            verify_copy: None,
+            verify_content: false,
         };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--compare" => launch.compare_with = args.next().map(PathBuf::from),
+                "--verify-copy" => launch.verify_copy = args.next().map(PathBuf::from),
+                "--verify-content" => launch.verify_content = true,
                 "--types" => launch.start_tab = app::Tab::Types,
                 "--ages" => launch.start_tab = app::Tab::Ages,
                 "--search" => launch.start_tab = app::Tab::Search,
@@ -174,8 +183,13 @@ mod tests {
             "--types",
             "--compare",
             "avant.scandisk",
+            "--verify-copy",
+            "D:\\Copie",
+            "--verify-content",
             "smb://nas/photos",
         ]));
+        assert_eq!(launch.verify_copy, Some(PathBuf::from("D:\\Copie")));
+        assert!(launch.verify_content);
         assert!(launch.start_tab == app::Tab::Types);
         assert_eq!(launch.initial, Some(PathBuf::from("smb://nas/photos")));
         assert_eq!(launch.compare_with, Some(PathBuf::from("avant.scandisk")));

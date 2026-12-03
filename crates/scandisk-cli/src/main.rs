@@ -12,6 +12,7 @@ use clap::Parser;
 use scandisk_core::analysis::{error_nodes, sorted_children};
 use scandisk_core::categories::type_stats;
 use scandisk_core::compare::{ChangeKind, CompareOptions, DiffNode, compare};
+use scandisk_core::copy_check::{self, Mismatch};
 use scandisk_core::copy_estimate::{self, CopyRate};
 use scandisk_core::copy_issues;
 use scandisk_core::duplicates::{
@@ -60,6 +61,10 @@ struct Args {
     save: Option<PathBuf>,
     #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_COMPARE)]
     compare: Option<PathBuf>,
+    #[arg(long, value_name = "COPIE", help = text::CLI_ARG_VERIFY_COPY)]
+    verify_copy: Option<PathBuf>,
+    #[arg(long, requires = "verify_copy", help = text::CLI_ARG_VERIFY_CONTENT)]
+    verify_content: bool,
     #[arg(long, short = 'x', help = text::CLI_ARG_ONE_FS, conflicts_with = "cross_mounts")]
     one_file_system: bool,
     #[arg(long, help = text::CLI_ARG_CROSS)]
@@ -179,7 +184,7 @@ fn run() -> Result<()> {
     };
 
     let path = platform::resolve_arg(&args.path)?;
-    let handle = spawn_scan(&path, options, PROGRESS_INTERVAL)?;
+    let handle = spawn_scan(&path, options.clone(), PROGRESS_INTERVAL)?;
     let show_progress = !args.quiet && io::stderr().is_terminal();
     let mut summary = None;
     for event in handle.events() {
@@ -216,6 +221,9 @@ fn run() -> Result<()> {
     };
     if let Some(old) = &args.compare {
         print_comparison(&tree, &machine, old, &view)?;
+    }
+    if let Some(copy) = &args.verify_copy {
+        print_copy_check(&tree, copy, &options, args.verify_content, &view)?;
     }
     if let Some(path) = &args.save {
         let snap = SnapshotMeta {
@@ -423,6 +431,88 @@ const COMPARE_CHILDREN: usize = 10;
 
 /// Compare l'analyse courante avec une analyse enregistrée et affiche les écarts, avec le
 /// poste et la session de chacune.
+/// Vérification de la copie `copy_arg` contre la source analysée (`tree`) : la copie est
+/// analysée avec les mêmes options, puis confrontée ; son contenu est relu si demandé.
+fn print_copy_check(
+    tree: &Tree,
+    copy_arg: &Path,
+    options: &ScanOptions,
+    content: bool,
+    view: &View,
+) -> Result<()> {
+    let copy_root = platform::resolve_arg(copy_arg)?;
+    let cancel = CancelToken::new();
+    let outcome = scandisk_core::scan(
+        &copy_root,
+        options,
+        &cancel,
+        &scandisk_core::Progress::new(),
+    )
+    .with_context(|| format!("{} {}", text::CLI_VERIFY_FAILED, copy_root.display()))?;
+    let (mut check, same) = copy_check::check(tree, &outcome.tree);
+    if content {
+        let done = std::sync::atomic::AtomicU64::new(0);
+        copy_check::compare_contents(
+            &mut check,
+            &same,
+            tree.root_path(),
+            &copy_root,
+            &cancel,
+            &done,
+        );
+    }
+    let mut out = BufWriter::new(io::stdout().lock());
+    writeln!(out, "\n{} {}", text::CLI_VERIFY_TITLE, copy_root.display())?;
+    let verdict = if check.is_complete() {
+        text::GUI_CHECK_COMPLETE
+    } else {
+        text::GUI_CHECK_INCOMPLETE
+    };
+    let method = if check.content_checked {
+        text::GUI_CHECK_BY_CONTENT
+    } else {
+        text::GUI_CHECK_BY_SIZE_DATE
+    };
+    writeln!(
+        out,
+        "  {verdict} · {} {} · {method}",
+        scandisk_core::units::format_count(check.compared),
+        text::GUI_CHECK_COMPARED
+    )?;
+    for kind in Mismatch::ALL {
+        let items = check.items(kind);
+        if items.is_empty() {
+            continue;
+        }
+        writeln!(out, "  {} ({})", kind.label(), items.len())?;
+        for entry in items.iter().take(COPY_ISSUES_SHOWN) {
+            let size = |side: Option<copy_check::Side>| {
+                side.map_or("—".to_string(), |s| view.size(s.size))
+            };
+            let mut path = entry.path.display().to_string();
+            if entry.is_dir {
+                path.push(std::path::MAIN_SEPARATOR);
+            }
+            writeln!(
+                out,
+                "    {:>11} → {:<11} {path}",
+                size(entry.source),
+                size(entry.copy)
+            )?;
+        }
+        if items.len() > COPY_ISSUES_SHOWN {
+            writeln!(
+                out,
+                "    … {} {}",
+                items.len() - COPY_ISSUES_SHOWN,
+                text::CLI_COPY_MORE
+            )?;
+        }
+    }
+    out.flush()?;
+    Ok(())
+}
+
 fn print_comparison(tree: &Tree, machine: &Machine, old_path: &Path, view: &View) -> Result<()> {
     let file = File::open(old_path)
         .with_context(|| format!("{} {}", text::CLI_COMPARE_FAILED, old_path.display()))?;
