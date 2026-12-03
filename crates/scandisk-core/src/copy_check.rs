@@ -46,10 +46,11 @@ pub enum Mismatch {
     Content,
     Unreadable,
     TooDeep,
+    Case,
 }
 
 impl Mismatch {
-    pub const ALL: [Mismatch; 8] = [
+    pub const ALL: [Mismatch; 9] = [
         Mismatch::Missing,
         Mismatch::Link,
         Mismatch::Size,
@@ -57,6 +58,7 @@ impl Mismatch {
         Mismatch::Unreadable,
         Mismatch::TooDeep,
         Mismatch::Date,
+        Mismatch::Case,
         Mismatch::Extra,
     ];
 
@@ -70,6 +72,7 @@ impl Mismatch {
             Mismatch::Content => text::CHECK_CONTENT,
             Mismatch::Unreadable => text::CHECK_UNREADABLE,
             Mismatch::TooDeep => text::CHECK_TOO_DEEP,
+            Mismatch::Case => text::CHECK_CASE,
         }
     }
 
@@ -83,6 +86,7 @@ impl Mismatch {
             Mismatch::Content => text::CHECK_CONTENT_HINT,
             Mismatch::Unreadable => text::CHECK_UNREADABLE_HINT,
             Mismatch::TooDeep => text::CHECK_TOO_DEEP_HINT,
+            Mismatch::Case => text::CHECK_CASE_HINT,
         }
     }
 }
@@ -99,6 +103,8 @@ pub struct Side {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub path: PathBuf,
+    /// Chemin dans la copie, quand il s'écrit autrement (casse, forme Unicode).
+    pub copy_path: Option<PathBuf>,
     pub is_dir: bool,
     pub source: Option<Side>,
     pub copy: Option<Side>,
@@ -117,6 +123,8 @@ pub struct CopyCheck {
     pub unreadable: Vec<Entry>,
     /// Dossiers au-delà de la profondeur maximale, dont le contenu n'est pas comparé.
     pub too_deep: Vec<Entry>,
+    /// Éléments retrouvés sous un nom écrit autrement (casse).
+    pub case: Vec<Entry>,
     /// Fichiers présents des deux côtés.
     pub compared: u64,
     /// Le contenu des fichiers de même taille et de même date a été relu et comparé.
@@ -134,6 +142,7 @@ impl CopyCheck {
             Mismatch::Content => &self.content,
             Mismatch::Unreadable => &self.unreadable,
             Mismatch::TooDeep => &self.too_deep,
+            Mismatch::Case => &self.case,
         }
     }
 
@@ -176,16 +185,36 @@ pub fn check(source: &Tree, copy: &Tree) -> (CopyCheck, Vec<Entry>) {
         _ => false,
     };
     if same_dir {
-        let entry = walk.entry(PathBuf::new(), Some(NodeId::ROOT), Some(NodeId::ROOT));
+        let entry = walk.entry(PathBuf::new(), None, Some(NodeId::ROOT), Some(NodeId::ROOT));
         walk.check.links.push(entry);
     } else {
-        walk.dir(NodeId::ROOT, NodeId::ROOT, PathBuf::new(), 0);
+        let root = Paths {
+            source: PathBuf::new(),
+            copy: PathBuf::new(),
+        };
+        walk.dir(NodeId::ROOT, NodeId::ROOT, root, 0);
     }
     (walk.check, walk.same)
 }
 
 fn is_link(node: &Node) -> bool {
     node.flags.contains(NodeFlags::LINK)
+}
+
+/// Chemin relatif d'un élément de chaque côté (ils diffèrent par la casse ou la forme
+/// Unicode d'un nom).
+struct Paths {
+    source: PathBuf,
+    copy: PathBuf,
+}
+
+impl Paths {
+    fn join(&self, source: &OsStr, copy: &OsStr) -> Paths {
+        Paths {
+            source: self.source.join(source),
+            copy: self.copy.join(copy),
+        }
+    }
 }
 
 struct Walk<'a> {
@@ -209,12 +238,19 @@ fn side(tree: &Tree, id: NodeId) -> Side {
 }
 
 impl Walk<'_> {
-    fn entry(&self, path: PathBuf, source: Option<NodeId>, copy: Option<NodeId>) -> Entry {
+    fn entry(
+        &self,
+        path: PathBuf,
+        copy_path: Option<PathBuf>,
+        source: Option<NodeId>,
+        copy: Option<NodeId>,
+    ) -> Entry {
         let is_dir = source
             .map(|id| self.source.get(id))
             .or_else(|| copy.map(|id| self.copy.get(id)))
             .is_some_and(|node| node.is_dir());
         Entry {
+            copy_path: copy_path.filter(|c| *c != path),
             path,
             is_dir,
             source: source.map(|id| side(self.source, id)),
@@ -222,15 +258,25 @@ impl Walk<'_> {
         }
     }
 
-    fn dir(&mut self, source: NodeId, copy: NodeId, path: PathBuf, depth: usize) {
+    /// Entrée d'un élément présent des deux côtés.
+    fn pair(&self, at: &Paths, source: NodeId, copy: NodeId) -> Entry {
+        self.entry(
+            at.source.clone(),
+            Some(at.copy.clone()),
+            Some(source),
+            Some(copy),
+        )
+    }
+
+    fn dir(&mut self, source: NodeId, copy: NodeId, at: Paths, depth: usize) {
         if self.source.get(source).flags.contains(NodeFlags::ERROR)
             || self.copy.get(copy).flags.contains(NodeFlags::ERROR)
         {
-            let entry = self.entry(path.clone(), Some(source), Some(copy));
+            let entry = self.pair(&at, source, copy);
             self.check.unreadable.push(entry);
         }
         if depth >= MAX_DEPTH {
-            let entry = self.entry(path, Some(source), Some(copy));
+            let entry = self.pair(&at, source, copy);
             self.check.too_deep.push(entry);
             return;
         }
@@ -270,25 +316,30 @@ impl Walk<'_> {
                     pairs.push((id, other));
                 }
                 _ => {
-                    let entry = self.entry(path.join(name), Some(id), None);
+                    let entry = self.entry(at.source.join(name), None, Some(id), None);
                     self.check.missing.push(entry);
                 }
             }
         }
         for id in self.copy.children(copy) {
             if !matched.contains(&id) {
-                let entry = self.entry(path.join(self.copy.get(id).name()), None, Some(id));
+                let path = at.copy.join(self.copy.get(id).name());
+                let entry = self.entry(path, None, None, Some(id));
                 self.check.extra.push(entry);
             }
         }
         for (s, c) in pairs {
-            let child = path.join(self.source.get(s).name());
             let (sn, cn) = (self.source.get(s), self.copy.get(c));
+            let child = at.join(sn.name(), cn.name());
+            if sn.name() != cn.name() {
+                let entry = self.pair(&child, s, c);
+                self.check.case.push(entry);
+            }
             match (is_link(sn), is_link(cn)) {
                 (_, true) => {
                     let faithful = is_link(sn) && self.same_target(s, c);
                     if !faithful {
-                        let entry = self.entry(child, Some(s), Some(c));
+                        let entry = self.pair(&child, s, c);
                         self.check.links.push(entry);
                     }
                     continue;
@@ -298,10 +349,10 @@ impl Walk<'_> {
             }
             match (sn.is_dir(), cn.is_dir()) {
                 (true, true) => self.dir(s, c, child, depth + 1),
-                (false, false) => self.file(s, c, child),
+                (false, false) => self.file(s, c, &child),
                 _ => {
-                    let missing = self.entry(child.clone(), Some(s), None);
-                    let extra = self.entry(child, None, Some(c));
+                    let missing = self.entry(child.source, None, Some(s), None);
+                    let extra = self.entry(child.copy, None, None, Some(c));
                     self.check.missing.push(missing);
                     self.check.extra.push(extra);
                 }
@@ -320,19 +371,14 @@ impl Walk<'_> {
         }
     }
 
-    fn file(&mut self, source: NodeId, copy: NodeId, path: PathBuf) {
+    fn file(&mut self, source: NodeId, copy: NodeId, at: &Paths) {
         self.check.compared += 1;
         let (s, c) = (side(self.source, source), side(self.copy, copy));
         let date_differs = match (s.modified, c.modified) {
             (Some(a), Some(b)) => (a - b).abs() > DATE_TOLERANCE_SECS,
             _ => false,
         };
-        let entry = Entry {
-            path,
-            is_dir: false,
-            source: Some(s),
-            copy: Some(c),
-        };
+        let entry = self.pair(at, source, copy);
         if s.size != c.size {
             self.check.size.push(entry);
         } else if date_differs {
@@ -370,7 +416,8 @@ pub fn compare_contents(
         let outcome = if cancel.is_cancelled() {
             Ok(true)
         } else {
-            same_content(&source_root.join(&entry.path), &copy_root.join(&entry.path))
+            let copy = entry.copy_path.as_ref().unwrap_or(&entry.path);
+            same_content(&source_root.join(&entry.path), &copy_root.join(copy))
         };
         match outcome {
             Ok(false) => check.content.push(entry.clone()),
@@ -595,6 +642,11 @@ mod tests {
         assert_eq!(paths(&result.missing), ["Photos"], "dossier listé seul");
         assert_eq!(result.missing[0].source.map(|s| s.files), Some(2));
         assert_eq!(paths(&result.extra), ["Thumbs.db"]);
+        assert_eq!(paths(&result.case), ["Notes.TXT"], "casse signalée");
+        assert_eq!(
+            result.case[0].copy_path.as_deref(),
+            Some(Path::new("notes.txt"))
+        );
         assert_eq!(paths(&result.size), ["devis.docx"]);
         assert!(result.date.is_empty(), "une seconde d'écart est tolérée");
         assert_eq!(result.compared, 6);
@@ -619,6 +671,11 @@ mod tests {
             &done,
         );
         assert_eq!(paths(&result.content), ["abime.bin"]);
+        assert!(
+            result.unreadable.is_empty(),
+            "notes.txt relu sous son nom dans la copie : {:?}",
+            paths(&result.unreadable)
+        );
         assert_eq!(done.load(Ordering::Relaxed), 5);
         assert!(result.content_checked);
 

@@ -125,6 +125,7 @@ fn mismatch_icon(kind: Mismatch) -> Icon {
         Mismatch::Content => Icon::File,
         Mismatch::Unreadable => Icon::Shield,
         Mismatch::TooDeep => Icon::Info,
+        Mismatch::Case => Icon::Compare,
     }
 }
 
@@ -718,6 +719,9 @@ fn entries(ui: &mut egui::Ui, kind: Mismatch, items: &[Entry], opts: DisplayOpti
                         let mut path = entry.path.display().to_string();
                         if entry.is_dir {
                             path.push(std::path::MAIN_SEPARATOR);
+                        }
+                        if let Some(copy) = &entry.copy_path {
+                            path = format!("{path} → {}", copy.display());
                         }
                         ui.label(path);
                         ui.label(side(entry.source));

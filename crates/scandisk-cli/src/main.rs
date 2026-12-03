@@ -505,6 +505,9 @@ fn print_copy_check(
             if entry.is_dir {
                 path.push(std::path::MAIN_SEPARATOR);
             }
+            if let Some(copy) = &entry.copy_path {
+                path = format!("{path} → {}", copy.display());
+            }
             writeln!(
                 out,
                 "    {:>11} → {:<11} {path}",
