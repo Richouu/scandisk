@@ -2398,7 +2398,9 @@ mod tests {
         fs::remove_dir_all(&clean).expect("nettoyage");
 
         let dir = sample_dir("migration");
-        let long = dir.join("a".repeat(200)).join("b".repeat(200));
+        // Dossier parent court : le chemin temporaire de Windows est plus long que /tmp,
+        // et seul le dossier « b… » doit dépasser MAX_PATH.
+        let long = dir.join("a".repeat(100)).join("b".repeat(200));
         fs::create_dir_all(&long).expect("création");
         fs::write(long.join("dedans.txt"), b"x").expect("écriture");
         // « ? » est interdit sous Windows : un nom finissant par un point, que OneDrive
