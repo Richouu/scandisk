@@ -13,7 +13,8 @@ pub const UNITS_DECIMAL: &[&str] = &["o", "Ko", "Mo", "Go", "To", "Po", "Eo"];
 pub const ERR_ROOT_UNREADABLE: &str = "Impossible de lire";
 pub const ERR_NOT_A_DIRECTORY: &str = "n'est pas un dossier";
 pub const ERR_THREAD: &str = "Impossible de démarrer le thread de scan";
-pub const SMB_INCOMPLETE: &str = "adresse incomplète, il faut smb://serveur/partage";
+pub const SMB_INCOMPLETE: &str =
+    "adresse incomplète ou invalide : il faut smb://serveur/partage[/dossier], sans « .. »";
 pub const SMB_NOT_OPEN: &str = "partage non ouvert. Ouvrez-le d'abord dans le gestionnaire de fichiers (Dolphin, Fichiers, Nemo…), puis relancez ScanDisk.";
 
 // --- Types et indicateurs d'éléments -------------------------------------------------

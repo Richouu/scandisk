@@ -134,13 +134,24 @@ pub struct SmbUrl {
 }
 
 impl SmbUrl {
-    /// `None` si `arg` n'est pas une adresse `smb://` avec un serveur et un partage.
+    /// `None` si `arg` n'est pas une adresse `smb://` avec un serveur et un partage, ou
+    /// si elle pourrait sortir du partage : un élément `..`, un séparateur encodé (`%2F`,
+    /// `%5C`) dans un élément, ou un `:` après le serveur (`C:` remplacerait le chemin
+    /// sous Windows). Les éléments `.` et vides sont ignorés.
     pub fn parse(arg: &str) -> Option<SmbUrl> {
         let rest = arg.get(SMB_SCHEME.len()..).filter(|_| is_smb_url(arg))?;
-        let mut parts = rest
+        let parts: Vec<String> = rest
             .split('/')
-            .filter(|p| !p.is_empty())
-            .map(percent_decode);
+            .map(percent_decode)
+            .filter(|p| !p.is_empty() && p != ".")
+            .collect();
+        let escapes = |(i, p): (usize, &String)| {
+            p == ".." || p.contains(['/', '\\', '\0']) || (i > 0 && p.contains(':'))
+        };
+        if parts.iter().enumerate().any(escapes) {
+            return None;
+        }
+        let mut parts = parts.into_iter();
         let host = parts.next()?;
         let server = host.rsplit_once('@').map_or(host.as_str(), |(_, s)| s);
         Some(SmbUrl {
@@ -238,6 +249,22 @@ mod tests {
         assert_eq!(SmbUrl::parse("smb://nas"), None, "partage manquant");
         assert_eq!(SmbUrl::parse("smb:/nas/photos"), None);
         assert_eq!(SmbUrl::parse("/home/smb://x"), None);
+        assert_eq!(
+            SmbUrl::parse("smb://nas/photos/./2024/."),
+            Some(url("nas", "photos", &["2024"])),
+            "« . » ignoré"
+        );
+        for escape in [
+            "smb://serveur/partage/../..",
+            "smb://serveur/partage/a/../../b",
+            "smb://serveur/..",
+            "smb://serveur/partage/%2E%2E",
+            "smb://serveur/partage/..%2F..%2Fetc",
+            "smb://serveur/partage/a%5C..%5C..",
+            "smb://serveur/partage/C:/Windows",
+        ] {
+            assert_eq!(SmbUrl::parse(escape), None, "{escape}");
+        }
         assert_eq!(percent_decode("100%25%2"), "100%%2");
         assert_eq!(percent_decode("%C3%A9t%C3%A9"), "été");
     }
@@ -247,6 +274,9 @@ mod tests {
         let plain = Path::new("/home/moi/smb:");
         assert_eq!(super::resolve_arg(plain).ok(), Some(plain.to_path_buf()));
         let error = super::resolve_arg(Path::new("smb://nas")).expect_err("incomplète");
+        assert!(error.to_string().contains(crate::text::SMB_INCOMPLETE));
+        let error = super::resolve_arg(Path::new("smb://nas/partage/../.."))
+            .expect_err("sortie du partage");
         assert!(error.to_string().contains(crate::text::SMB_INCOMPLETE));
     }
 
