@@ -263,7 +263,10 @@ fn query_handle(
 /// compressée (`FileCompressionInfo`), arrondie au cluster. Elle est lue pour **chaque**
 /// fichier : les fichiers compressés par WOF/CompactOS n'exposent ni l'attribut
 /// « compressé » ni l'attribut « point d'analyse » (le pilote WOF les masque).
-/// Repli sur `GetCompressedFileSizeW` si la poignée ne donne rien.
+/// Repli sur `GetCompressedFileSizeW` si la poignée ne donne rien. Si rien ne s'ouvre, la
+/// taille allouée vaut la taille logique, sauf pour un fichier en ligne uniquement : 0, comme
+/// la lecture de la MFT (espace réservé OneDrive dont le fournisseur est arrêté, Windows
+/// refuse alors de l'ouvrir).
 /// Vérifié sur Windows Server 2025 contre `GetCompressedFileSizeW` (voir DECISIONS.md).
 /// `follow` : identité de la cible d'un lien plutôt que du lien.
 pub fn file_info(ctx: &VolumeCtx, entry: &DirEntry, meta: &Metadata, follow: bool) -> FileInfo {
@@ -274,7 +277,7 @@ pub fn file_info(ctx: &VolumeCtx, entry: &DirEntry, meta: &Metadata, follow: boo
     let handle = query_handle(&wide, !follow, true, ctx.cluster);
     let raw_alloc = match handle.as_ref().and_then(|h| h.compressed) {
         Some(size) => size,
-        None => compressed_size(&wide).unwrap_or(logical),
+        None => compressed_size(&wide).unwrap_or(if cloud { 0 } else { logical }),
     };
     // Fichier résident dans la MFT : AllocationSize (taille arrondie à 8 octets), comme la
     // lecture directe de la MFT, au lieu d'un cluster entier.
