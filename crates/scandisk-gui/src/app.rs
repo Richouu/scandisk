@@ -2401,7 +2401,19 @@ mod tests {
         let long = dir.join("a".repeat(200)).join("b".repeat(200));
         fs::create_dir_all(&long).expect("création");
         fs::write(long.join("dedans.txt"), b"x").expect("écriture");
-        fs::write(dir.join("devis?.txt"), b"x").expect("écriture");
+        // « ? » est interdit sous Windows : un nom finissant par un point, que OneDrive
+        // refuse aussi, s'y écrit par un chemin \\?\.
+        let bad = if cfg!(windows) {
+            "devis.txt."
+        } else {
+            "devis?.txt"
+        };
+        let bad_path = if cfg!(windows) {
+            PathBuf::from(format!(r"\\?\{}", dir.join(bad).display()))
+        } else {
+            dir.join(bad)
+        };
+        fs::write(bad_path, b"x").expect("écriture");
         let mut h = Harness::new(&dir);
         h.app.session.as_mut().expect("session").tab = Tab::Migration;
         h.frame(vec![]);
@@ -2428,7 +2440,7 @@ mod tests {
             .1;
         h.click(bad_names.center(), PointerButton::Primary);
         h.frame(vec![]);
-        assert_eq!(names(&h), ["devis?.txt"]);
+        assert_eq!(names(&h), [bad]);
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
