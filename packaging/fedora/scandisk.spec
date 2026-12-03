@@ -39,8 +39,6 @@ Requires:       libEGL.so.1()(64bit)
 Requires:       libvulkan.so.1()(64bit)
 Requires:       hicolor-icon-theme
 Requires:       shared-mime-info
-# Icônes de l'interface (emoji) : sans cette police, chacune devient un carré vide.
-Requires:       google-noto-emoji-fonts
 
 Recommends:     xdg-desktop-portal
 Recommends:     glib2
@@ -108,6 +106,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 - Nouvelle présentation : barre latérale, ligne de résumé, icônes dessinées
 - Écrans Types, Doublons et Rapports revus ; client nommé dans les rapports
 - États vides expliqués ; Réglages › Nouveautés
+- Icônes dessinées par ScanDisk : la police emoji n'est plus requise
 
 * Wed Dec 02 2026 ScanDisk <scandisk@localhost> - 0.2.1-1
 - Nom du PC et session de l'utilisateur dans les rapports, exports et analyses

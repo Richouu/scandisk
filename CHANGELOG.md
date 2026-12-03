@@ -22,7 +22,6 @@ puis une ligne « - » par changement.
 - Une analyse enregistrée garde le PC d'où elle vient : rouverte, exportée ou comparée plus tard, sur un autre PC, elle l'affiche toujours. La comparaison montre les deux postes. Les analyses des versions précédentes s'ouvrent toujours (ordinateur « inconnu ») ; une version précédente de ScanDisk ne peut pas ouvrir celles de la 0.2.1.
 - Aide › Nouveautés : cette liste, affichée une fois après chaque mise à jour.
 - Sur un petit écran (1024 × 768, 1366 × 768), la fenêtre s'ouvre à sa taille au lieu de dépasser. Sa taille et sa position sont gardées d'un lancement à l'autre ; sous Windows, une fenêtre restée sur un écran débranché revient sur l'écran.
-- Paquets Linux : la police emoji est installée avec ScanDisk. Sans elle, les icônes s'affichaient en carrés vides.
 - Ligne de commande : les erreurs s'affichent en français, sans cause répétée (« Erreur : Impossible de lire /x : introuvable »).
 - Corbeille : depuis une analyse enregistrée, la mise à la corbeille est refusée, pour ne jamais supprimer un fichier actuel à partir d'une ancienne analyse.
 - Une analyse enregistrée tronquée ou démesurée est refusée rapidement, sans réserver d'énormes quantités de mémoire.
