@@ -288,12 +288,12 @@ pub fn disk_health(path: &Path) -> Health {
         .max_by_key(|entry| entry.mount_point.as_os_str().len())
         .map(|entry| entry.source)
         .filter(|source| source.starts_with("/dev/"))
-        .ok_or(Unavailable::Unsupported)?;
+        .ok_or(Unavailable::NotADisk)?;
     let name = std::fs::canonicalize(&source)
         .ok()
         .and_then(|dev| Some(dev.file_name()?.to_str()?.to_owned()))
-        .ok_or(Unavailable::Unsupported)?;
-    let disk = whole_disk(Path::new("/sys/class/block"), &name).ok_or(Unavailable::Unsupported)?;
+        .ok_or(Unavailable::NotADisk)?;
+    let disk = whole_disk(Path::new("/sys/class/block"), &name).ok_or(Unavailable::NotADisk)?;
     let output = std::process::Command::new("smartctl")
         .args(["-j", "-a", "-n", "standby"])
         .arg(Path::new("/dev").join(disk))
@@ -307,7 +307,8 @@ pub fn disk_health(path: &Path) -> Health {
 
 /// Disque entier sous un périphérique bloc (`sys` : `/sys/class/block`) : on remonte d'une
 /// partition à son disque, et d'un volume chiffré, LVM ou RAID logiciel (`dm-0`, `md0`) au
-/// premier périphérique qui le porte (`slaves`).
+/// premier périphérique qui le porte (`slaves`). `None` si ce n'est pas un vrai disque
+/// (pas de `device` : boucle, zram).
 fn whole_disk(sys: &Path, name: &str) -> Option<String> {
     let mut name = name.to_owned();
     for _ in 0..8 {
@@ -321,7 +322,7 @@ fn whole_disk(sys: &Path, name: &str) -> Option<String> {
             let parent = std::fs::canonicalize(&entry).ok()?;
             name = parent.parent()?.file_name()?.to_str()?.to_owned();
         } else {
-            return entry.exists().then_some(name);
+            return entry.join("device").exists().then_some(name);
         }
     }
     None
@@ -575,17 +576,29 @@ mod tests {
         let devices = root.join("devices/pci/nvme/nvme0n1");
         let class = root.join("class/block");
         std::fs::create_dir_all(devices.join("nvme0n1p2")).unwrap();
+        std::fs::create_dir_all(devices.join("device")).unwrap();
+        std::fs::create_dir_all(root.join("devices/virtual/loop0")).unwrap();
         std::fs::write(devices.join("nvme0n1p2/partition"), "2").unwrap();
         std::fs::create_dir_all(root.join("devices/virtual/dm-0/slaves/nvme0n1p2")).unwrap();
         std::fs::create_dir_all(&class).unwrap();
         symlink(&devices, class.join("nvme0n1")).unwrap();
         symlink(devices.join("nvme0n1p2"), class.join("nvme0n1p2")).unwrap();
         symlink(root.join("devices/virtual/dm-0"), class.join("dm-0")).unwrap();
+        symlink(root.join("devices/virtual/loop0"), class.join("loop0")).unwrap();
         assert_eq!(whole_disk(&class, "nvme0n1p2").as_deref(), Some("nvme0n1"));
         assert_eq!(whole_disk(&class, "dm-0").as_deref(), Some("nvme0n1"));
         assert_eq!(whole_disk(&class, "nvme0n1").as_deref(), Some("nvme0n1"));
         assert_eq!(whole_disk(&class, "sdz"), None);
+        assert_eq!(whole_disk(&class, "loop0"), None, "pas un vrai disque");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn virtual_file_systems_have_no_disk_health() {
+        assert_eq!(
+            disk_health(Path::new("/proc/self")),
+            Err(Unavailable::NotADisk)
+        );
     }
 
     #[test]

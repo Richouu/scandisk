@@ -13,7 +13,7 @@ use scandisk_core::compare::{CompareOptions, compare};
 use scandisk_core::duplicates::DuplicateReport;
 use scandisk_core::export::{self, ExportMeta};
 use scandisk_core::filter::now_secs;
-use scandisk_core::health::Health;
+use scandisk_core::health::{Health, Unavailable};
 use scandisk_core::pdf_report::write_pdf;
 use scandisk_core::platform::{self, Volume, VolumeKind};
 use scandisk_core::report::{Listing, ReportInput, write_html};
@@ -391,6 +391,7 @@ impl ScanDiskApp {
                     let health = platform::disk_health(&path);
                     (path, health)
                 })
+                .filter(|(_, health)| *health != Err(Unavailable::NotADisk))
                 .collect();
             let _ = health_tx.send(health);
         });

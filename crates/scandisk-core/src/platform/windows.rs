@@ -980,9 +980,9 @@ pub fn disk_health(path: &Path) -> Health {
     let letter = match path.components().next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {
             Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => char::from(letter),
-            _ => return Err(Unavailable::Unsupported),
+            _ => return Err(Unavailable::NotADisk),
         },
-        _ => return Err(Unavailable::Unsupported),
+        _ => return Err(Unavailable::NotADisk),
     };
     let volume =
         open_device(&format!(r"\\.\{letter}:"), 0).map_err(|_| Unavailable::Unsupported)?;

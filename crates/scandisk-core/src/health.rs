@@ -78,8 +78,11 @@ pub enum Unavailable {
     ToolMissing,
     /// Disque en veille : on ne le réveille pas pour si peu.
     Asleep,
-    /// Le disque ou son raccordement ne la donne pas (NVMe sous Windows, USB, réseau…).
+    /// Le disque ou son raccordement ne la donne pas (NVMe sous Windows, USB…).
     Unsupported,
+    /// Pas de disque derrière le dossier : partage réseau, système de fichiers virtuel
+    /// (tmpfs, FUSE). La barre latérale n'affiche alors rien.
+    NotADisk,
 }
 
 impl Unavailable {
@@ -90,6 +93,7 @@ impl Unavailable {
             Unavailable::ToolMissing => text::HEALTH_TOOL_MISSING,
             Unavailable::Asleep => text::HEALTH_ASLEEP,
             Unavailable::Unsupported => text::HEALTH_UNSUPPORTED,
+            Unavailable::NotADisk => text::HEALTH_NOT_A_DISK,
         }
     }
 }
