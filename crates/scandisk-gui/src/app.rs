@@ -461,17 +461,19 @@ impl ScanDiskApp {
         session.tree_changed();
         match job.rescan {
             None => {
-                // Parcours classique de plus de quelques secondes sous Windows sans droits
-                // administrateur : signaler l'analyse rapide (lecture directe de la MFT).
-                let slow = SLOW_SCAN_HINT_AFTER < summary.progress.elapsed
-                    && !summary.progress.fast_ntfs
-                    && !summary.cancelled
-                    && !self.elevated;
-                session.summary = Some(summary);
-                session.scanned_at = now_secs();
                 // L'espace libre a pu changer pendant le scan.
                 let root = session.lock().root_path().to_path_buf();
                 session.disk = DiskInfo::of(&root);
+                // Parcours classique de plus de quelques secondes sous Windows sans droits
+                // administrateur : signaler l'analyse rapide (lecture directe de la MFT), qui
+                // ne sert à rien sur un partage réseau.
+                let slow = SLOW_SCAN_HINT_AFTER < summary.progress.elapsed
+                    && !summary.progress.fast_ntfs
+                    && !summary.cancelled
+                    && !self.elevated
+                    && !session.disk.as_ref().is_some_and(|d| d.network);
+                session.summary = Some(summary);
+                session.scanned_at = now_secs();
                 if slow {
                     self.info(text::GUI_SLOW_SCAN_HINT.to_string());
                 }

@@ -153,7 +153,8 @@ impl SmbUrl {
 
 const SMB_SCHEME: &str = "smb://";
 
-fn is_smb_url(arg: &str) -> bool {
+/// `arg` commence par `smb://` (sans tenir compte de la casse).
+pub fn is_smb_url(arg: &str) -> bool {
     arg.get(..SMB_SCHEME.len())
         .is_some_and(|s| s.eq_ignore_ascii_case(SMB_SCHEME))
 }

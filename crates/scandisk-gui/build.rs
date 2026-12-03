@@ -16,15 +16,15 @@ use std::process::Command;
 
 const ICON_SIZES: [u32; 5] = [16, 24, 32, 48, 256];
 
-/// Manifeste Windows. `highestAvailable` : un administrateur reçoit l'invite du contrôle de
-/// compte au lancement (lecture directe de la MFT, 10 à 20 fois plus rapide) ; un compte
-/// standard lance ScanDisk sans droits particuliers (parcours classique). Rien n'est exigé.
+/// Manifeste Windows. `asInvoker` : ScanDisk démarre avec les droits de la session, puis
+/// demande lui-même l'élévation à un administrateur (`elevate_at_launch` dans main.rs),
+/// sauf pour un partage réseau. Rien n'est exigé.
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="ScanDisk" version="@VERSION@.0" processorArchitecture="*"/>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security><requestedPrivileges>
-      <requestedExecutionLevel level="highestAvailable" uiAccess="false"/>
+      <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
     </requestedPrivileges></security>
   </trustInfo>
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">

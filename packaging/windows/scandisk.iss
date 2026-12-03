@@ -69,8 +69,8 @@ Root: HKA; Subkey: "Software\Classes\ScanDisk.Analyse\DefaultIcon"; ValueType: s
 Root: HKA; Subkey: "Software\Classes\ScanDisk.Analyse\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\scandisk.exe"" ""%1"""
 
 [Run]
-; shellexec : l'exécutable demande les droits administrateur (invite UAC), ce que
-; CreateProcess refuse depuis un installateur non élevé.
+; shellexec : ScanDisk demande ensuite lui-même les droits administrateur (invite UAC),
+; comme depuis le menu Démarrer.
 Filename: "{app}\scandisk.exe"; Description: "{cm:LaunchProgram,ScanDisk}"; Flags: nowait postinstall skipifsilent shellexec
 
 ; Les préférences (%APPDATA%\ScanDisk) sont gardées à la désinstallation, comme le veut

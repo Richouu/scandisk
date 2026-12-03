@@ -65,7 +65,7 @@ Les versions précédentes signalaient le mode portable par un `portable.txt` et
 
 `sh scripts/test-install-user.sh` vérifie `install-user.sh` dans un dossier jetable : marqueur déposé, anciennes préférences copiées, réglages existants jamais écrasés.
 
-Sous Windows, une copie lancée « en tant qu'administrateur » lit directement la MFT NTFS : un disque entier se scanne en quelques secondes et les dossiers protégés sont comptés. Sans élévation, le parcours est classique et les dossiers inaccessibles sont signalés. `--no-mft` force le parcours classique.
+Sous Windows, une copie lancée « en tant qu'administrateur » lit directement la MFT NTFS : un disque entier se scanne en quelques secondes et les dossiers protégés sont comptés. Au lancement, `scandisk.exe` demande lui-même l'élévation à un administrateur (invite du contrôle de compte) ; si l'invite est refusée, il continue sans. Sans élévation, le parcours est classique et les dossiers inaccessibles sont signalés. Un partage réseau (`\\serveur\partage`, `smb://`, lecteur réseau) s'analyse toujours sans élévation, ni invite : la MFT n'y sert à rien, et une session élevée ne voit pas les lecteurs réseau de la session. `--no-mft` force le parcours classique.
 
 ## Ligne de commande
 

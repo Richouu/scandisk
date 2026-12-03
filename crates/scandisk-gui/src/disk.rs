@@ -27,9 +27,8 @@ impl DiskInfo {
 
     fn describe(root: &Path, volumes: &[Volume], space: Space) -> DiskInfo {
         let volume = containing_volume(volumes, root);
-        let share = platform::network_root(root);
-        let network = share.is_some() || volume.is_some_and(|v| v.kind == VolumeKind::Network);
-        let mount = share
+        let network = on_network(root, volumes);
+        let mount = platform::network_root(root)
             .or_else(|| volume.map(|v| v.mount_point.clone()))
             .unwrap_or_else(|| root.ancestors().last().unwrap_or(root).to_path_buf());
         DiskInfo {
@@ -43,6 +42,17 @@ impl DiskInfo {
     pub fn used(&self) -> u64 {
         self.space.total.saturating_sub(self.space.free)
     }
+}
+
+/// `root` est sur un partage réseau : reconnu à son chemin (`\\serveur\partage`, gvfs,
+/// kio-fuse) ou à son volume (lecteur réseau, montage NFS ou CIFS).
+pub fn is_network(root: &Path) -> bool {
+    on_network(root, &platform::list_volumes())
+}
+
+fn on_network(root: &Path, volumes: &[Volume]) -> bool {
+    platform::network_root(root).is_some()
+        || containing_volume(volumes, root).is_some_and(|v| v.kind == VolumeKind::Network)
 }
 
 /// Volume au point de montage le plus long qui contient `root`.

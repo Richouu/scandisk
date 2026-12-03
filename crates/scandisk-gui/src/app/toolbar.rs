@@ -46,8 +46,14 @@ impl ScanDiskApp {
                         }
                     }
                 }
-                // Windows sans droits administrateur : relancer pour lire directement la MFT.
-                if cfg!(windows) && !self.elevated {
+                // Windows sans droits administrateur : relancer pour lire directement la MFT
+                // (sans objet sur un partage réseau).
+                let network = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.disk.as_ref())
+                    .is_some_and(|d| d.network);
+                if cfg!(windows) && !self.elevated && !network {
                     let response =
                         icons::button_enabled(ui, !busy, Icon::Shield, text::GUI_RB_ELEVATE)
                             .on_hover_text(text::GUI_RB_ELEVATE_HINT);

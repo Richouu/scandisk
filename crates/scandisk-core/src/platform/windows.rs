@@ -34,7 +34,8 @@ use windows_sys::Win32::NetworkManagement::NetManagement::{
     NetApiBufferFree, NetUserGetInfo, USER_INFO_10,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_ELEVATION_TYPE, TOKEN_QUERY, TokenElevation,
+    TokenElevationType, TokenElevationTypeLimited,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::RemoteDesktop::{
@@ -769,6 +770,37 @@ pub fn is_elevated() -> bool {
         )
     };
     ok != 0 && elevation.TokenIsElevated != 0
+}
+
+/// La session est celle d'un administrateur sous contrôle de compte, avec un jeton filtré :
+/// une invite UAC peut lui donner les droits complets. Faux pour un compte standard (il
+/// faudrait un autre compte), pour un processus déjà élevé et quand l'UAC est désactivé.
+pub fn can_elevate() -> bool {
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: pseudo-poignée du processus courant (pas à fermer) ; `token` reçoit une
+    // poignée valide en cas de succès, fermée par `OwnedHandle`.
+    let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+    if opened == 0 {
+        return false;
+    }
+    let token = OwnedHandle(token);
+    let mut kind: TOKEN_ELEVATION_TYPE = 0;
+    let mut returned = 0u32;
+    let Ok(size) = u32::try_from(std::mem::size_of::<TOKEN_ELEVATION_TYPE>()) else {
+        return false;
+    };
+    // SAFETY: poignée de jeton valide ; `kind` est une sortie locale de la taille annoncée ;
+    // `returned` est une variable locale.
+    let ok = unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenElevationType,
+            (&mut kind as *mut TOKEN_ELEVATION_TYPE).cast(),
+            size,
+            &mut returned,
+        )
+    };
+    ok != 0 && kind == TokenElevationTypeLimited
 }
 
 /// Argument de ligne de commande Windows, entre guillemets si nécessaire (règles de

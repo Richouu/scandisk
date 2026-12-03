@@ -363,6 +363,11 @@ pub fn is_elevated() -> bool {
 }
 
 /// Sans objet sous Unix (voir [`is_elevated`]).
+pub fn can_elevate() -> bool {
+    false
+}
+
+/// Sans objet sous Unix (voir [`is_elevated`]).
 pub fn relaunch_elevated(_args: &[String]) -> std::io::Result<()> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
