@@ -13,6 +13,8 @@ pub const UNITS_DECIMAL: &[&str] = &["o", "Ko", "Mo", "Go", "To", "Po", "Eo"];
 pub const ERR_ROOT_UNREADABLE: &str = "Impossible de lire";
 pub const ERR_NOT_A_DIRECTORY: &str = "n'est pas un dossier";
 pub const ERR_THREAD: &str = "Impossible de démarrer le thread de scan";
+pub const SMB_INCOMPLETE: &str = "adresse incomplète, il faut smb://serveur/partage";
+pub const SMB_NOT_OPEN: &str = "partage non ouvert. Ouvrez-le d'abord dans le gestionnaire de fichiers (Dolphin, Fichiers, Nemo…), puis relancez ScanDisk.";
 
 // --- Types et indicateurs d'éléments -------------------------------------------------
 
@@ -67,7 +69,7 @@ pub const MACHINE_RUN_AS: &str = "analyse lancée en tant que";
 
 pub const CLI_ABOUT: &str = "ScanDisk — analyse de l'occupation disque (taille logique et allouée, \
 liens durs comptés une fois, sans suivre les liens ni changer de système de fichiers).";
-pub const CLI_ARG_PATH: &str = "Dossier à analyser";
+pub const CLI_ARG_PATH: &str = "Dossier à analyser, ou partage smb://serveur/partage";
 pub const CLI_ARG_DEPTH: &str = "Profondeur de l'arborescence affichée (et exportée si précisée)";
 pub const CLI_ARG_TOP: &str = "Nombre de plus gros fichiers à lister (0 = aucun)";
 pub const CLI_ARG_JSON: &str = "Exporter l'arbre en JSON dans ce fichier (« - » = sortie standard)";

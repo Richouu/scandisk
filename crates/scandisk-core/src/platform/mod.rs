@@ -10,7 +10,8 @@
 //! - `modified_secs` : date de modification en secondes Unix ;
 //! - `list_volumes` : volumes montés / lecteurs, avec leur espace total et libre ;
 //! - `machine` : nom de l'ordinateur et session de l'utilisateur ;
-//! - `work_area` : écran d'une fenêtre (Windows ; inconnu ailleurs).
+//! - `work_area` : écran d'une fenêtre (Windows ; inconnu ailleurs) ;
+//! - `smb_share_path` : chemin local d'un partage `smb://serveur/partage`.
 
 #[cfg(unix)]
 mod unix;
@@ -23,7 +24,10 @@ mod windows;
 pub use windows::*;
 
 use std::collections::HashSet;
+use std::io;
 use std::path::{Path, PathBuf};
+
+use crate::text;
 
 /// Identité stable d'un fichier sur la machine : `(dev, ino)` sous Unix,
 /// `(numéro de série du volume, index de fichier)` sous Windows.
@@ -120,6 +124,84 @@ pub fn network_root(path: &Path) -> Option<PathBuf> {
         .then(|| PathBuf::from(parts[..depth].join("/")))
 }
 
+/// Adresse `smb://[compte@]serveur/partage[/chemin]`, découpée, pourcentages décodés.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmbUrl {
+    pub server: String,
+    pub share: String,
+    /// Dossiers sous le partage.
+    pub rest: Vec<String>,
+}
+
+impl SmbUrl {
+    /// `None` si `arg` n'est pas une adresse `smb://` avec un serveur et un partage.
+    pub fn parse(arg: &str) -> Option<SmbUrl> {
+        let rest = arg.get(SMB_SCHEME.len()..).filter(|_| is_smb_url(arg))?;
+        let mut parts = rest
+            .split('/')
+            .filter(|p| !p.is_empty())
+            .map(percent_decode);
+        let host = parts.next()?;
+        let server = host.rsplit_once('@').map_or(host.as_str(), |(_, s)| s);
+        Some(SmbUrl {
+            server: server.to_string(),
+            share: parts.next()?,
+            rest: parts.collect(),
+        })
+    }
+}
+
+const SMB_SCHEME: &str = "smb://";
+
+fn is_smb_url(arg: &str) -> bool {
+    arg.get(..SMB_SCHEME.len())
+        .is_some_and(|s| s.eq_ignore_ascii_case(SMB_SCHEME))
+}
+
+/// Décode les `%XX` d'un élément d'adresse ; un `%` mal formé est gardé tel quel.
+pub(crate) fn percent_decode(part: &str) -> String {
+    let bytes = part.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Chemin à analyser pour l'argument `arg` : une adresse `smb://` devient le chemin du
+/// partage (`\\serveur\partage` sous Windows, partage déjà ouvert sous Linux) ; tout
+/// autre argument est rendu tel quel.
+pub fn resolve_arg(arg: &Path) -> io::Result<PathBuf> {
+    let Some(text) = arg.to_str().filter(|t| is_smb_url(t)) else {
+        return Ok(arg.to_path_buf());
+    };
+    let url = SmbUrl::parse(text)
+        .ok_or_else(|| io::Error::other(format!("{text} : {}", text::SMB_INCOMPLETE)))?;
+    let share = smb_share_path(&url.server, &url.share).ok_or_else(|| {
+        io::Error::other(format!(
+            "smb://{}/{} : {}",
+            url.server,
+            url.share,
+            text::SMB_NOT_OPEN
+        ))
+    })?;
+    Ok(url.rest.iter().fold(share, |path, part| path.join(part)))
+}
+
 /// Arrondit `size` au multiple supérieur de `unit` (unit = 0 : inchangé).
 pub fn round_up(size: u64, unit: u64) -> u64 {
     if unit == 0 {
@@ -130,8 +212,51 @@ pub fn round_up(size: u64, unit: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{network_root, round_up};
+    use super::{SmbUrl, network_root, percent_decode, round_up};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn smb_urls_are_split_and_decoded() {
+        let url = |server: &str, share: &str, rest: &[&str]| SmbUrl {
+            server: server.into(),
+            share: share.into(),
+            rest: rest.iter().map(|s| s.to_string()).collect(),
+        };
+        assert_eq!(
+            SmbUrl::parse("smb://nas/photos"),
+            Some(url("nas", "photos", &[]))
+        );
+        assert_eq!(
+            SmbUrl::parse("SMB://bob@NAS.local/Mes%20Photos/2024/été/"),
+            Some(url("NAS.local", "Mes Photos", &["2024", "été"]))
+        );
+        assert_eq!(
+            SmbUrl::parse("smb://domaine;bob@nas//compta"),
+            Some(url("nas", "compta", &[]))
+        );
+        assert_eq!(SmbUrl::parse("smb://nas"), None, "partage manquant");
+        assert_eq!(SmbUrl::parse("smb:/nas/photos"), None);
+        assert_eq!(SmbUrl::parse("/home/smb://x"), None);
+        assert_eq!(percent_decode("100%25%2"), "100%%2");
+        assert_eq!(percent_decode("%C3%A9t%C3%A9"), "été");
+    }
+
+    #[test]
+    fn plain_paths_are_kept_and_bad_smb_urls_refused() {
+        let plain = Path::new("/home/moi/smb:");
+        assert_eq!(super::resolve_arg(plain).ok(), Some(plain.to_path_buf()));
+        let error = super::resolve_arg(Path::new("smb://nas")).expect_err("incomplète");
+        assert!(error.to_string().contains(crate::text::SMB_INCOMPLETE));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn smb_urls_become_unc_paths_on_windows() {
+        assert_eq!(
+            super::resolve_arg(Path::new("smb://nas/photos/2024")).ok(),
+            Some(PathBuf::from(r"\\nas\photos\2024"))
+        );
+    }
 
     #[test]
     fn network_shares_are_recognised_from_their_path() {

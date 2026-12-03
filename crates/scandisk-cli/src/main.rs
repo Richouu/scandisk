@@ -175,7 +175,8 @@ fn run() -> Result<()> {
         ..ScanOptions::default()
     };
 
-    let handle = spawn_scan(&args.path, options, PROGRESS_INTERVAL)?;
+    let path = platform::resolve_arg(&args.path)?;
+    let handle = spawn_scan(&path, options, PROGRESS_INTERVAL)?;
     let show_progress = !args.quiet && io::stderr().is_terminal();
     let mut summary = None;
     for event in handle.events() {

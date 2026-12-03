@@ -277,6 +277,86 @@ pub fn list_volumes() -> Vec<Volume> {
     volumes
 }
 
+/// Dossier local d'un partage SMB déjà ouvert : par le gestionnaire de fichiers (gvfs,
+/// kio-fuse, dans `/run/user/UID`) ou monté en CIFS. `None` si le partage n'est pas ouvert :
+/// ScanDisk ne le monte pas lui-même (identifiants, droits).
+pub fn smb_share_path(server: &str, share: &str) -> Option<PathBuf> {
+    let run_user = PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()));
+    let mounts = std::fs::read("/proc/self/mountinfo")
+        .map(|content| parse_mount_entries(&content))
+        .unwrap_or_default();
+    find_smb_share(&run_user, &mounts, server, share)
+}
+
+fn find_smb_share(
+    run_user: &Path,
+    mounts: &[MountEntry],
+    server: &str,
+    share: &str,
+) -> Option<PathBuf> {
+    let names = |dir: &Path| -> Vec<String> {
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let without_account = |host: &str| host.rsplit_once('@').map_or(host, |(_, h)| h).to_string();
+    // gvfs : « smb-share:server=nas,share=photos,user=bob », valeurs encodées en %XX.
+    let gvfs = run_user.join("gvfs");
+    let found = names(&gvfs).into_iter().find(|name| {
+        let Some(keys) = name.strip_prefix("smb-share:") else {
+            return false;
+        };
+        let value = |key: &str| {
+            keys.split(',')
+                .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+                .map(super::percent_decode)
+        };
+        value("server").is_some_and(|s| s.eq_ignore_ascii_case(server))
+            && value("share").is_some_and(|s| s.eq_ignore_ascii_case(share))
+    });
+    if let Some(name) = found {
+        return Some(gvfs.join(name));
+    }
+    // kio-fuse (KDE) : « kio-fuse-XXXXXX/smb/[compte@]serveur/partage ».
+    for kio in names(run_user)
+        .into_iter()
+        .filter(|n| n.starts_with("kio-fuse-"))
+    {
+        let smb = run_user.join(kio).join("smb");
+        for host in names(&smb)
+            .into_iter()
+            .filter(|h| without_account(h).eq_ignore_ascii_case(server))
+        {
+            let dir = smb.join(host);
+            if let Some(name) = names(&dir)
+                .into_iter()
+                .find(|n| n.eq_ignore_ascii_case(share))
+            {
+                return Some(dir.join(name));
+            }
+        }
+    }
+    // Montage CIFS : source « //serveur/partage ».
+    mounts
+        .iter()
+        .filter(|m| NETWORK_FS.contains(&m.fs_type.as_str()))
+        .find(|m| {
+            m.source
+                .strip_prefix("//")
+                .and_then(|s| s.split_once('/'))
+                .is_some_and(|(host, name)| {
+                    without_account(host).eq_ignore_ascii_case(server)
+                        && name.trim_end_matches('/').eq_ignore_ascii_case(share)
+                })
+        })
+        .map(|m| m.mount_point.clone())
+}
+
 /// Sous Unix, les droits root n'accélèrent pas l'analyse : rien à proposer.
 pub fn is_elevated() -> bool {
     true
@@ -413,6 +493,31 @@ pub fn machine() -> Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_smb_shares_are_found_in_gvfs_kio_fuse_or_cifs_mounts() {
+        let run_user = std::env::temp_dir().join(format!("scandisk-smb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&run_user);
+        let gvfs = run_user.join("gvfs/smb-share:server=nas.local,share=mes%20photos,user=bob");
+        let kio = run_user.join("kio-fuse-AbCd/smb/bob@nas2/Documents");
+        for dir in [&gvfs, &kio] {
+            std::fs::create_dir_all(dir).expect("création");
+        }
+        let cifs = MountEntry {
+            mount_point: PathBuf::from("/mnt/compta"),
+            fs_type: "cifs".into(),
+            source: "//NAS3/Compta".into(),
+        };
+        let find = |server: &str, share: &str| {
+            find_smb_share(&run_user, std::slice::from_ref(&cifs), server, share)
+        };
+        assert_eq!(find("NAS.local", "Mes Photos"), Some(gvfs.clone()));
+        assert_eq!(find("nas2", "documents"), Some(kio.clone()));
+        assert_eq!(find("nas3", "compta"), Some(PathBuf::from("/mnt/compta")));
+        assert_eq!(find("nas.local", "autre"), None, "partage non ouvert");
+        assert_eq!(find("inconnu", "photos"), None);
+        let _ = std::fs::remove_dir_all(&run_user);
+    }
 
     const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\n\
 raphael:x:1000:1000:Raphael Martin,,,:/home/raphael:/bin/zsh\n\

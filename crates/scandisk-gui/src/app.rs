@@ -310,8 +310,12 @@ impl ScanDiskApp {
         if let (true, Some(path)) = (is_snapshot, initial.clone()) {
             // Un fichier .scandisk est rouvert plutôt qu'analysé.
             app.open_snapshot_file(path);
-        } else if let Some(path) = initial {
-            app.start_scan(&path);
+        } else if let Some(arg) = initial {
+            // Une adresse smb:// devient le chemin du partage (déjà ouvert sous Linux).
+            match platform::resolve_arg(&arg) {
+                Ok(path) => app.start_scan(&path),
+                Err(err) => app.error(format!("{} : {err}", text::GUI_SCAN_FAILED)),
+            }
             if let Some(session) = app.session.as_mut() {
                 session.tab = start_tab;
             }

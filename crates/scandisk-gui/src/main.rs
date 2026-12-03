@@ -2,8 +2,9 @@
 //!
 //! Usage : `scandisk [--types|--ages|--search|--duplicates|--migration|--reports]
 //! [--compare ANCIENNE.scandisk]
-//! [dossier | analyse.scandisk]` — sans argument, affiche la liste des lecteurs ; un
-//! fichier `.scandisk` est rouvert ; les options ouvrent directement l'onglet voulu.
+//! [dossier | smb://serveur/partage | analyse.scandisk]` — sans argument, affiche la liste
+//! des lecteurs ; un fichier `.scandisk` est rouvert ; les options ouvrent directement
+//! l'onglet voulu.
 
 // Sous Windows, pas de console qui s'ouvre avec la fenêtre.
 #![windows_subsystem = "windows"]

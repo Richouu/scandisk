@@ -37,6 +37,7 @@ Ligne de commande (exemples)
   scandisk-cli C:\Users --pdf rapport.pdf --full-tree
   scandisk-cli C:\ --save avant.scandisk
   scandisk-cli C:\ --compare avant.scandisk
+  scandisk-cli \\serveur\partage --top 20   (ou smb://serveur/partage)
   scandisk-cli --help
 
 Préférences : à côté de scandisk.exe en version portable (scandisk-preferences.json),

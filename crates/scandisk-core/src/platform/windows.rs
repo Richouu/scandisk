@@ -733,6 +733,12 @@ pub fn machine() -> Machine {
     }
 }
 
+/// Chemin UNC d'un partage SMB : Windows l'ouvre lui-même, avec les identifiants de la
+/// session.
+pub fn smb_share_path(server: &str, share: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(format!(r"\\{server}\{share}")))
+}
+
 // --- Droits administrateur ------------------------------------------------------------
 
 /// Le processus a-t-il les droits administrateur (jeton élevé) ? Sans eux, la lecture
