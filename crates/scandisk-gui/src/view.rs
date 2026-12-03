@@ -49,8 +49,19 @@ const COLUMNS: [(Column, &str, f32); 7] = [
 ];
 /// Colonnes secondaires, ajoutées dans cet ordre tant que le nom garde `NAME_COMFORT` :
 /// rien n'est coupé sur un écran de 1366 px, et tout est visible sur un grand écran.
+/// La date n'est masquée que si le nom n'a plus `NAME_MIN_WIDTH`.
 const OPTIONAL: [Column; 3] = [Column::Files, Column::Allocated, Column::Dirs];
 const NAME_COMFORT: f32 = 320.0;
+
+/// Largeur où le tableau a ses colonnes obligatoires et un nom de `NAME_COMFORT`.
+pub(crate) fn comfortable_width() -> f32 {
+    NAME_COMFORT
+        + COLUMNS
+            .iter()
+            .filter(|(column, _, _)| *column != Column::Name && !OPTIONAL.contains(column))
+            .map(|(_, _, width)| width)
+            .sum::<f32>()
+}
 
 /// Réglages d'affichage partagés avec le reste de l'application.
 #[derive(Debug, Clone, Copy)]
@@ -677,12 +688,15 @@ pub(crate) fn context_menu(
 
 /// Largeurs des colonnes : fixes pour les valeurs, le reste pour le nom.
 /// Une colonne secondaire masquée a une largeur nulle.
-fn column_widths(available: f32) -> [f32; 7] {
+pub(crate) fn column_widths(available: f32) -> [f32; 7] {
     let mut widths = [0.0; 7];
     for (i, (column, _, w)) in COLUMNS.iter().enumerate() {
         if !OPTIONAL.contains(column) {
             widths[i] = *w;
         }
+    }
+    if available - widths.iter().sum::<f32>() < NAME_MIN_WIDTH {
+        widths[Column::Modified as usize] = 0.0;
     }
     for column in OPTIONAL {
         if let Some(i) = COLUMNS.iter().position(|(c, _, _)| *c == column) {

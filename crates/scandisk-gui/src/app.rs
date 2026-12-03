@@ -1447,9 +1447,17 @@ const TREE_MIN_HEIGHT: f32 = 120.0;
 /// Espace entre l'arborescence et le diagramme (trait de séparation compris).
 const CHART_GAP: f32 = 16.0;
 
-/// Largeur du diagramme : un peu moins de la moitié de la fenêtre.
+/// Plus petite largeur du diagramme quand il cède de la place au tableau.
+const CHART_MIN_WIDTH: f32 = 280.0;
+
+/// Largeur du diagramme : un peu moins de la moitié de la fenêtre, réduite jusqu'à
+/// `CHART_MIN_WIDTH` pour laisser au tableau ses colonnes obligatoires et un nom lisible.
 fn chart_width(width: f32) -> f32 {
-    (width * 0.42).clamp(320.0, 760.0).min(width * 0.5)
+    (width * 0.42)
+        .clamp(320.0, 760.0)
+        .min(width * 0.5)
+        .min(width - CHART_GAP - crate::view::comfortable_width())
+        .max(CHART_MIN_WIDTH)
 }
 
 /// Dossier détaillé par le diagramme : la sélection si c'est un dossier, sinon le dossier
@@ -2532,6 +2540,26 @@ mod tests {
         h.frame(vec![]);
         assert!(h.row_rect("Beta").right() > 1300.0);
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn table_beside_the_chart_keeps_its_date_column_on_a_small_screen() {
+        // Contenu de 680 points (fenêtre minimale) à 1400 ; environ 840 dans la fenêtre par
+        // défaut d'un écran de 1024 × 768, barre latérale réduite.
+        for width in (680..=1400).step_by(10).map(|w| w as f32) {
+            let table = width - chart_width(width) - CHART_GAP;
+            let widths = crate::view::column_widths(table);
+            assert!(
+                widths.iter().sum::<f32>() <= table + 0.01,
+                "{width} : colonnes coupées"
+            );
+            if width >= 830.0 {
+                assert!(
+                    widths[Column::Modified as usize] > 0.0,
+                    "{width} : date masquée"
+                );
+            }
+        }
     }
 
     #[test]
