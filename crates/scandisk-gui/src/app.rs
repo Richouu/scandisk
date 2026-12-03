@@ -342,9 +342,10 @@ impl ScanDiskApp {
                 Ok(path) => app.start_scan(&path),
                 Err(err) => app.error(format!("{} : {err}", text::GUI_SCAN_FAILED)),
             }
-            if let Some(session) = app.session.as_mut() {
-                session.tab = start_tab;
-            }
+        }
+        // L'onglet demandé vaut pour une analyse rouverte comme pour une nouvelle.
+        if let Some(session) = app.session.as_mut() {
+            session.tab = start_tab;
         }
         app
     }
@@ -3194,6 +3195,30 @@ mod tests {
             fs::read(current).expect("fichier conservé"),
             b"nouveau contenu"
         );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn reopened_scan_opens_on_the_requested_tab() {
+        let dir = sample_dir("snapshot-tab");
+        let saved = dir.join("corbeille.scandisk");
+        let h = Harness::new(&dir);
+        snapshot::save(
+            &h.session().lock(),
+            &SnapshotMeta::default(),
+            fs::File::create(&saved).expect("création"),
+        )
+        .expect("instantané");
+        let app = ScanDiskApp::with_prefs(
+            Some(saved.clone()),
+            Tab::Cleanup,
+            &egui::Context::default(),
+            Prefs::default(),
+            false,
+        );
+        let session = app.session.as_ref().expect("analyse rouverte");
+        assert_eq!(session.loaded_from.as_deref(), Some(saved.as_path()));
+        assert_eq!(session.tab, Tab::Cleanup);
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
