@@ -21,6 +21,7 @@ pub mod progress;
 pub mod report;
 pub mod scan;
 pub mod snapshot;
+pub mod system_items;
 pub mod text;
 pub mod treemap;
 pub mod units;

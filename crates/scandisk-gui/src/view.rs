@@ -8,6 +8,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stro
 use scandisk_core::analysis::SizeKind;
 use scandisk_core::export::flag_labels;
 use scandisk_core::filter::now_secs;
+use scandisk_core::system_items;
 use scandisk_core::units::format_percent;
 use scandisk_core::{NodeFlags, NodeId, Tree, UnitSystem, format_size, text};
 
@@ -575,12 +576,7 @@ impl TreeView {
             self.toggle(row.id);
         }
         let response = if response.hovered() {
-            let modified = format::date(node.modified_secs());
-            response.on_hover_text(format!(
-                "{}\n{} {modified}",
-                tree.path(row.id).to_string_lossy(),
-                text::GUI_MODIFIED_ON
-            ))
+            response.on_hover_text(row_tooltip(tree, row.id))
         } else {
             response
         };
@@ -780,6 +776,23 @@ pub(crate) enum Tone {
     Info,
     Warning,
     Danger,
+}
+
+/// Infobulle d'une ligne : chemin, date de modification, et l'explication d'un élément
+/// système de Windows (pagefile.sys, WinSxS…).
+fn row_tooltip(tree: &Tree, id: NodeId) -> String {
+    let node = tree.get(id);
+    let mut tooltip = format!(
+        "{}\n{} {}",
+        tree.path(id).to_string_lossy(),
+        text::GUI_MODIFIED_ON,
+        format::date(node.modified_secs())
+    );
+    if let Some(explanation) = system_items::explain(node.name(), node.is_dir()) {
+        tooltip.push_str("\n\n");
+        tooltip.push_str(explanation);
+    }
+    tooltip
 }
 
 /// Pastilles d'un élément : ancienne installation de Windows, puis ses indicateurs
@@ -1009,6 +1022,34 @@ mod tests {
         let wide = column_widths(1400.0);
         assert_eq!(shown(wide).len(), 7);
         assert!((wide.iter().sum::<f32>() - 1400.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn system_files_are_explained_in_the_row_tooltip() {
+        let dir =
+            std::env::temp_dir().join(format!("scandisk-gui-infobulle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Documents")).unwrap();
+        fs::write(dir.join("pagefile.sys"), b"x").unwrap();
+        let tree = scan(
+            &dir,
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &Progress::new(),
+        )
+        .unwrap()
+        .tree;
+        let id = |name: &str| {
+            tree.children(NodeId::ROOT)
+                .find(|&c| tree.get(c).name() == name)
+                .unwrap()
+        };
+        let pagefile = row_tooltip(&tree, id("pagefile.sys"));
+        assert!(pagefile.starts_with(&*dir.join("pagefile.sys").to_string_lossy()));
+        assert!(pagefile.ends_with(text::EXPLAIN_PAGEFILE), "{pagefile}");
+        let documents = row_tooltip(&tree, id("Documents"));
+        assert_eq!(documents.lines().count(), 2, "{documents}");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

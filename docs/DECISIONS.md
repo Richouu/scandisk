@@ -483,6 +483,7 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 ## 2026-12-03 — 0.4.0, lot 1 : interventions rapides
 
 - **Dépendances X11 des paquets Linux** : winit charge à l'exécution libxkbcommon-x11, en plus de libX11, libXcursor, libXi et libXrandr. Sans elle, ScanDisk s'arrête au lancement dans une session X11 (constaté en simulant la mise à jour 0.2.0 → 0.3.0 dans un conteneur Arch). Elle est ajoutée au PKGBUILD et au spec (par soname), comme pour NetScout (b020307). Le `container-build.sh` d'Arch n'installe plus que les outils de construction (`makepkg --nodeps`) : les bibliothèques arrivent par le `depends` au moment de `pacman -U`, et `check-install.sh` contrôle aussi libxkbcommon-x11, libXi et libXrandr. Avec le PKGBUILD de la 0.3.0, ce contrôle échoue (« absente : libxkbcommon-x11.so.0 »).
+- **Fichiers système expliqués** (D2, `system_items.rs`) : l'infobulle d'une ligne ajoute une explication en français pour pagefile.sys, swapfile.sys, hiberfil.sys, WinSxS, Windows.old, $Recycle.Bin et System Volume Information : ce que c'est, et comment le réduire sans risque (Nettoyage de disque, `powercfg`…). L'élément est reconnu à son nom, sans tenir compte de la casse, et selon qu'il est un fichier ou un dossier.
 
 ## Pistes pour une prochaine version
 

@@ -27,6 +27,16 @@ pub const FLAG_HARDLINK_DUP: &str = "lien dur déjà compté";
 pub const FLAG_CLOUD: &str = "en ligne uniquement";
 pub const FLAG_SKIPPED: &str = "ignoré";
 
+// --- Fichiers et dossiers système expliqués --------------------------------------------
+
+pub const EXPLAIN_PAGEFILE: &str = "Fichier d'échange de Windows (mémoire virtuelle). Ne pas le supprimer : sa taille se règle dans Paramètres système avancés › Performances › Mémoire virtuelle.";
+pub const EXPLAIN_SWAPFILE: &str = "Fichier d'échange des applications du Microsoft Store, géré par Windows avec pagefile.sys. Ne pas le supprimer.";
+pub const EXPLAIN_HIBERFIL: &str = "Mise en veille prolongée et démarrage rapide : copie de la mémoire vive. Pour le retirer, « powercfg /hibernate off » dans une invite de commandes en administrateur (le démarrage rapide disparaît aussi).";
+pub const EXPLAIN_WINSXS: &str = "Magasin des composants de Windows (mises à jour, réparations). Sa taille est surestimée : beaucoup de fichiers sont des liens durs vers Windows. Ne rien y supprimer à la main ; pour le réduire, Nettoyage de disque › Nettoyer les fichiers système.";
+pub const EXPLAIN_WINDOWS_OLD: &str = "Ancienne installation de Windows, gardée après une mise à niveau pour pouvoir revenir en arrière. Se supprime par Nettoyage de disque › Nettoyer les fichiers système › Installations précédentes de Windows.";
+pub const EXPLAIN_RECYCLE_BIN: &str = "Corbeille de tous les comptes du PC. Se vide depuis la Corbeille de chaque compte, ou par Nettoyage de disque.";
+pub const EXPLAIN_SYSTEM_VOLUME: &str = "Points de restauration et index de Windows. L'accès est refusé même en administrateur, c'est normal. Pour réduire : Protection du système › Configurer › Supprimer, ou Nettoyage de disque › Autres options.";
+
 // --- Export CSV ----------------------------------------------------------------------
 
 pub const CSV_HEADERS: [&str; 11] = [
