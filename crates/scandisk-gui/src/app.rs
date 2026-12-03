@@ -1285,6 +1285,7 @@ impl ScanDiskApp {
                                 ui,
                                 &tree,
                                 self.display,
+                                [self.prefs.copy_usb, self.prefs.copy_network],
                                 menu,
                                 &mut view_actions,
                             );
@@ -2275,6 +2276,53 @@ mod tests {
         h.click(bad_names.center(), PointerButton::Primary);
         h.frame(vec![]);
         assert_eq!(names(&h), ["devis?.txt"]);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn migration_screen_estimates_the_checked_items() {
+        use scandisk_core::copy_estimate::Volume;
+        let dir = sample_dir("estimation");
+        let mut h = Harness::new(&dir);
+        h.app.session.as_mut().expect("session").tab = Tab::Migration;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let chosen = |h: &Harness| {
+            let tree = h.session().lock();
+            h.session().migration.chosen(&tree)
+        };
+        assert_eq!(
+            chosen(&h),
+            Volume {
+                bytes: 5110,
+                files: 3,
+                dirs: 3
+            }
+        );
+        let beta = {
+            let tree = h.session().lock();
+            h.session()
+                .migration
+                .pick_rects
+                .iter()
+                .find(|(id, _)| tree.get(*id).name() == "Beta")
+                .expect("ligne de Beta")
+                .1
+        };
+        h.click(
+            beta.left_center() + Vec2::new(6.0, 0.0),
+            PointerButton::Primary,
+        );
+        h.frame(vec![]);
+        assert_eq!(
+            chosen(&h),
+            Volume {
+                bytes: 110,
+                files: 2,
+                dirs: 1
+            },
+            "Beta décoché"
+        );
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

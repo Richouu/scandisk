@@ -12,6 +12,7 @@ use clap::Parser;
 use scandisk_core::analysis::{error_nodes, sorted_children};
 use scandisk_core::categories::type_stats;
 use scandisk_core::compare::{ChangeKind, CompareOptions, DiffNode, compare};
+use scandisk_core::copy_estimate::{self, CopyRate};
 use scandisk_core::copy_issues;
 use scandisk_core::duplicates::{
     DuplicateOptions, DuplicateProgress, DuplicateReport, collect_candidates, find_duplicates,
@@ -81,6 +82,8 @@ struct Args {
     duplicates: bool,
     #[arg(long, help = text::CLI_ARG_COPY_ISSUES)]
     copy_issues: bool,
+    #[arg(long, help = text::CLI_ARG_COPY_TIME)]
+    copy_time: bool,
     #[arg(long, value_name = "MOTIF", help = text::CLI_ARG_PATTERN)]
     pattern: Option<String>,
     #[arg(long, value_name = "TAILLE", value_parser = parse_size_arg, help = text::CLI_ARG_MIN_SIZE)]
@@ -392,6 +395,9 @@ fn print_report(
     }
     if args.copy_issues {
         print_copy_issues(&mut out, tree, view)?;
+    }
+    if args.copy_time {
+        print_copy_time(&mut out, tree, view)?;
     }
     if args.top > 0 {
         print_top(&mut out, tree, args.top, &file_filter(args), view)?;
@@ -735,6 +741,34 @@ fn print_copy_issues(out: &mut impl Write, tree: &Tree, view: &View) -> io::Resu
                 text::CLI_COPY_MORE
             )?;
         }
+    }
+    Ok(())
+}
+
+/// Durée estimée de la copie de tout le dossier analysé, aux débits par défaut.
+fn print_copy_time(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> {
+    let volume = copy_estimate::volume(tree, [NodeId::ROOT]);
+    writeln!(
+        out,
+        "\n{} ({}, {} {})",
+        text::CLI_COPY_TIME_TITLE,
+        view.size(volume.bytes),
+        scandisk_core::units::format_count(volume.files),
+        text::GUI_ESTIMATE_FILES
+    )?;
+    for (label, rate) in [
+        (text::GUI_ESTIMATE_USB, CopyRate::USB3),
+        (text::GUI_ESTIMATE_NETWORK, CopyRate::NETWORK_1G),
+    ] {
+        writeln!(
+            out,
+            "  {label} ({} {}, {} {}) : {}",
+            copy_estimate::format_number(rate.mb_per_s),
+            text::GUI_ESTIMATE_MB_S,
+            copy_estimate::format_number(rate.ms_per_file),
+            text::GUI_ESTIMATE_MS_FILE,
+            copy_estimate::format_copy_time(rate.duration(volume))
+        )?;
     }
     Ok(())
 }

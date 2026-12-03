@@ -193,6 +193,34 @@ impl ScanDiskApp {
                     ui.checkbox(&mut self.options.fast_ntfs, text::GUI_OPT_FAST_NTFS);
                 }
                 ui.label(egui::RichText::new(text::GUI_OPT_SCAN_NOTE).weak().small());
+                section(ui, text::GUI_GROUP_MIGRATION);
+                let before = [self.prefs.copy_usb, self.prefs.copy_network];
+                for (label, rate) in [
+                    (text::GUI_ESTIMATE_USB, &mut self.prefs.copy_usb),
+                    (text::GUI_ESTIMATE_NETWORK, &mut self.prefs.copy_network),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.label(label);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut rate.ms_per_file)
+                                    .range(0.0..=1000.0)
+                                    .speed(0.5)
+                                    .suffix(" ms/fichier"),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut rate.mb_per_s)
+                                    .range(1.0..=10_000.0)
+                                    .speed(1.0)
+                                    .suffix(" Mo/s"),
+                            );
+                        });
+                    });
+                }
+                if before != [self.prefs.copy_usb, self.prefs.copy_network] {
+                    self.prefs_dirty_since
+                        .get_or_insert_with(std::time::Instant::now);
+                }
                 ui.separator();
                 ui.horizontal(|ui| {
                     if icons::button(ui, Icon::Info, text::GUI_RB_NEWS).clicked() {

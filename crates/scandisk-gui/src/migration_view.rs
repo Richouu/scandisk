@@ -1,10 +1,15 @@
-//! Écran « Migration » : problèmes de copie à régler avant de déplacer les données
-//! (chemins trop longs, fichiers trop gros pour le FAT32, noms refusés par OneDrive,
-//! éléments illisibles), et les éléments concernés.
+//! Écran « Migration » : durée estimée de la copie des éléments cochés (D4), puis
+//! problèmes de copie à régler avant de déplacer les données (chemins trop longs, fichiers
+//! trop gros pour le FAT32, noms refusés par OneDrive, éléments illisibles), et les
+//! éléments concernés.
+
+use std::collections::HashSet;
 
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
+use scandisk_core::analysis::sorted_children;
+use scandisk_core::copy_estimate::{self, CopyRate, Volume};
 use scandisk_core::copy_issues::{self, CopyIssues};
-use scandisk_core::{NodeId, Tree, text};
+use scandisk_core::{NodeId, SizeKind, Tree, format_size, text};
 
 use crate::file_list::{FileList, header, row_background};
 use crate::format;
@@ -16,6 +21,8 @@ use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, empty_state
 const COLUMNS: [f32; 1] = [90.0];
 /// Largeur minimale du libellé d'un problème.
 const LABEL_MIN: f32 = 260.0;
+/// Hauteur maximale de la liste des éléments à cocher (environ cinq lignes).
+const PICK_LIST_HEIGHT: f32 = 120.0;
 
 /// Un type de problème de copie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +82,10 @@ impl Issue {
 #[derive(Default)]
 pub struct MigrationView {
     issues: Option<CopyIssues>,
+    /// Éléments de la racine décochés dans l'estimation de la copie.
+    excluded: HashSet<NodeId>,
+    /// Lignes à cocher au dernier affichage (tests).
+    pub(crate) pick_rects: Vec<(NodeId, Rect)>,
     pub selected: Option<Issue>,
     pub list: FileList,
     /// Rectangles des lignes au dernier affichage (tests).
@@ -85,6 +96,16 @@ impl MigrationView {
     /// L'arbre a changé : tout sera recalculé au prochain affichage.
     pub fn invalidate(&mut self) {
         self.issues = None;
+        self.excluded.clear();
+    }
+
+    /// Volume des éléments cochés.
+    pub fn chosen(&self, tree: &Tree) -> Volume {
+        copy_estimate::volume(
+            tree,
+            tree.children(NodeId::ROOT)
+                .filter(|id| !self.excluded.contains(id)),
+        )
     }
 
     pub fn show(
@@ -92,10 +113,12 @@ impl MigrationView {
         ui: &mut egui::Ui,
         tree: &Tree,
         opts: DisplayOptions,
+        rates: [CopyRate; 2],
         menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
         self.issue_rects.clear();
+        self.pick_rects.clear();
         if menu.busy() {
             empty_state(
                 ui,
@@ -105,6 +128,11 @@ impl MigrationView {
             );
             return;
         }
+        self.estimate(ui, tree, opts, rates);
+        ui.add_space(6.0);
+        ui.separator();
+        ui.label(egui::RichText::new(text::GUI_COPY_TITLE).strong());
+        ui.add_space(4.0);
         let issues = self
             .issues
             .get_or_insert_with(|| copy_issues::find(tree, NodeId::ROOT))
@@ -162,6 +190,91 @@ impl MigrationView {
                 }
             });
         });
+    }
+
+    /// Éléments de la racine à cocher, volume choisi et durée de copie estimée pour
+    /// chaque support.
+    fn estimate(
+        &mut self,
+        ui: &mut egui::Ui,
+        tree: &Tree,
+        opts: DisplayOptions,
+        rates: [CopyRate; 2],
+    ) {
+        let children = sorted_children(tree, NodeId::ROOT, SizeKind::Logical);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(text::GUI_ESTIMATE_TITLE).strong());
+            if ui.small_button(text::GUI_ESTIMATE_ALL).clicked() {
+                self.excluded.clear();
+            }
+            if ui.small_button(text::GUI_ESTIMATE_NONE).clicked() {
+                self.excluded = children.iter().copied().collect();
+            }
+        });
+        egui::ScrollArea::vertical()
+            .id_salt("copy-estimate")
+            .max_height(PICK_LIST_HEIGHT)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for &id in &children {
+                    let node = tree.get(id);
+                    let mut checked = !self.excluded.contains(&id);
+                    let response = ui
+                        .horizontal(|ui| {
+                            let response = ui.checkbox(&mut checked, node.name().to_string_lossy());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        egui::RichText::new(format_size(node.logical, opts.units))
+                                            .weak(),
+                                    );
+                                },
+                            );
+                            response
+                        })
+                        .inner;
+                    self.pick_rects.push((id, response.rect));
+                    if response.changed() {
+                        if checked {
+                            self.excluded.remove(&id);
+                        } else {
+                            self.excluded.insert(id);
+                        }
+                    }
+                }
+            });
+        let chosen = self.chosen(tree);
+        ui.add_space(4.0);
+        ui.label(format!(
+            "{} : {} · {} {} · {} {}",
+            text::GUI_ESTIMATE_SELECTION,
+            format_size(chosen.bytes, opts.units),
+            format::count(chosen.files),
+            text::GUI_ESTIMATE_FILES,
+            format::count(chosen.dirs),
+            text::GUI_ESTIMATE_DIRS,
+        ));
+        for (label, rate) in [
+            (text::GUI_ESTIMATE_USB, rates[0]),
+            (text::GUI_ESTIMATE_NETWORK, rates[1]),
+        ] {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!(
+                    "{label} ({} {}, {} {}) :",
+                    copy_estimate::format_number(rate.mb_per_s),
+                    text::GUI_ESTIMATE_MB_S,
+                    copy_estimate::format_number(rate.ms_per_file),
+                    text::GUI_ESTIMATE_MS_FILE,
+                ));
+                ui.label(
+                    egui::RichText::new(copy_estimate::format_copy_time(rate.duration(chosen)))
+                        .strong(),
+                );
+            });
+        }
+        ui.label(egui::RichText::new(text::GUI_ESTIMATE_HINT).weak().small());
     }
 
     fn table(&mut self, ui: &mut egui::Ui, issues: &CopyIssues) {

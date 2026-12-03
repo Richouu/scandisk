@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use scandisk_core::copy_estimate::CopyRate;
 use serde::{Deserialize, Serialize};
 
 /// Nom du fichier de préférences.
@@ -69,6 +70,9 @@ pub struct Prefs {
     /// Rapports et exports produits récemment (écran « Rapports »), le plus récent
     /// d'abord.
     pub recent_reports: Vec<PathBuf>,
+    /// Débits de l'estimation de copie (écran « Migration ») : clé USB 3 et réseau.
+    pub copy_usb: CopyRate,
+    pub copy_network: CopyRate,
 }
 
 impl Default for Prefs {
@@ -94,6 +98,8 @@ impl Default for Prefs {
             seen_version: None,
             recent_scans: Vec::new(),
             recent_reports: Vec::new(),
+            copy_usb: CopyRate::USB3,
+            copy_network: CopyRate::NETWORK_1G,
         }
     }
 }
