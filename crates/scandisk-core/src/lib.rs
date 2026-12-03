@@ -15,6 +15,7 @@ pub mod duplicates;
 pub mod export;
 pub mod filter;
 pub mod handle;
+pub mod health;
 pub mod machine;
 pub mod mft;
 pub mod model;

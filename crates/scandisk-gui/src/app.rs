@@ -1,6 +1,7 @@
 //! Application : accueil, session d'analyse (scan complet ou réanalyse d'un dossier),
 //! barre d'outils, barre d'état, menu contextuel et confirmation de mise à la corbeille.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -12,8 +13,9 @@ use scandisk_core::compare::{CompareOptions, compare};
 use scandisk_core::duplicates::DuplicateReport;
 use scandisk_core::export::{self, ExportMeta};
 use scandisk_core::filter::now_secs;
+use scandisk_core::health::Health;
 use scandisk_core::pdf_report::write_pdf;
-use scandisk_core::platform::{self, Volume};
+use scandisk_core::platform::{self, Volume, VolumeKind};
 use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::{
@@ -203,6 +205,9 @@ type FreeUpResult = (PathBuf, std::io::Result<(u64, u64)>);
 pub struct ScanDiskApp {
     volumes: Option<Vec<Volume>>,
     volumes_rx: Option<Receiver<Vec<Volume>>>,
+    /// Santé du disque de chaque lecteur local, lue après la liste des volumes (SMART).
+    health: HashMap<PathBuf, Health>,
+    health_rx: Option<Receiver<HashMap<PathBuf, Health>>>,
     session: Option<Session>,
     options: ScanOptions,
     display: DisplayOptions,
@@ -277,6 +282,8 @@ impl ScanDiskApp {
         let mut app = ScanDiskApp {
             volumes: None,
             volumes_rx: None,
+            health: HashMap::new(),
+            health_rx: None,
             session: None,
             options: ScanOptions {
                 follow_links: prefs.follow_links,
@@ -366,13 +373,30 @@ impl ScanDiskApp {
     }
 
     /// Liste des volumes dans un thread : un montage réseau lent ne fige pas l'interface.
+    /// La santé des disques locaux suit, une fois la liste affichée (smartctl est lent).
     fn refresh_volumes(&mut self) {
         let (tx, rx) = crossbeam_channel::bounded(1);
+        let (health_tx, health_rx) = crossbeam_channel::bounded(1);
         std::thread::spawn(move || {
-            let _ = tx.send(platform::list_volumes());
+            let volumes = platform::list_volumes();
+            let local: Vec<PathBuf> = volumes
+                .iter()
+                .filter(|v| v.kind != VolumeKind::Network)
+                .map(|v| v.mount_point.clone())
+                .collect();
+            let _ = tx.send(volumes);
+            let health = local
+                .into_iter()
+                .map(|path| {
+                    let health = platform::disk_health(&path);
+                    (path, health)
+                })
+                .collect();
+            let _ = health_tx.send(health);
         });
         self.volumes = None;
         self.volumes_rx = Some(rx);
+        self.health_rx = Some(health_rx);
     }
 
     fn busy(&self) -> bool {
@@ -459,6 +483,12 @@ impl ScanDiskApp {
             if let Ok(list) = rx.try_recv() {
                 self.volumes = Some(list);
                 self.volumes_rx = None;
+            }
+        }
+        if let Some(rx) = &self.health_rx {
+            if let Ok(health) = rx.try_recv() {
+                self.health = health;
+                self.health_rx = None;
             }
         }
         if let Some(rx) = &self.free_up_rx {
@@ -1240,7 +1270,8 @@ impl ScanDiskApp {
             .as_ref()
             .is_some_and(|s| s.duplicates.is_running());
         let exporting = self.export_rx.is_some();
-        if self.busy() || self.volumes_rx.is_some() || duplicates_running || exporting {
+        let listing = self.volumes_rx.is_some() || self.health_rx.is_some();
+        if self.busy() || listing || duplicates_running || exporting {
             ctx.request_repaint_after(TICK);
         }
         self.update_title(&ctx);

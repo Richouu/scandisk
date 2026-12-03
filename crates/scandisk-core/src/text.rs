@@ -695,6 +695,7 @@ pub const CHECK_UNREADABLE_HINT: &str = "ScanDisk n'a pas pu lire ces éléments
 pub const COPY_UNREADABLE_HINT: &str = "ScanDisk n'a pas pu les lire : une copie avec les mêmes droits échouera aussi. Relancer en administrateur, ou vérifier les autorisations.";
 pub const GUI_SIDE_DRIVES: &str = "Lecteurs";
 pub const GUI_SIDE_DRIVES_REFRESH: &str = "Actualiser la liste des lecteurs";
+pub const GUI_SIDE_HEALTH: &str = "Santé";
 pub const GUI_SIDE_SAVED: &str = "Analyses enregistrées";
 pub const GUI_SIDE_OPEN: &str = "Ouvrir…";
 pub const GUI_SIDE_SAVE: &str = "Enregistrer…";
@@ -764,3 +765,25 @@ pub const GUI_EXPORT_LEVEL_ONE: &str = "1 niveau";
 pub const GUI_EXPORT_LEVELS_N: &str = "niveaux";
 pub const CLI_ARG_TREE_DEPTH: &str =
     "Avec --full-tree : nombre de niveaux de sous-dossiers (1 = sous-dossiers directs)";
+
+// Santé du disque (SMART, D10).
+pub const HEALTH_TITLE: &str = "Santé du disque";
+pub const HEALTH_GOOD: &str = "bonne";
+pub const HEALTH_WATCH: &str = "à surveiller";
+pub const HEALTH_FAILING: &str = "mauvaise";
+pub const HEALTH_UNAVAILABLE: &str = "non disponible";
+pub const HEALTH_WEAR: &str = "usure";
+pub const HEALTH_HOURS: &str = "h de fonctionnement";
+pub const HEALTH_BAD_SECTOR: &str = "secteur défectueux";
+pub const HEALTH_BAD_SECTORS: &str = "secteurs défectueux";
+pub const HEALTH_WATCH_HINT: &str =
+    "Secteurs défectueux ou SSD très usé : sauvegarder les données et suivre l'évolution.";
+pub const HEALTH_FAILING_HINT: &str =
+    "Le disque annonce lui-même une défaillance : sauvegarder tout de suite et le remplacer.";
+pub const HEALTH_NEEDS_ADMIN_WINDOWS: &str = "lancer ScanDisk en administrateur pour la lire";
+pub const HEALTH_NEEDS_ROOT: &str = "smartctl demande les droits root (sudo smartctl -a)";
+pub const HEALTH_TOOL_MISSING: &str = "installer smartmontools (smartctl) pour la lire";
+pub const HEALTH_ASLEEP: &str = "disque en veille, non réveillé pour la lire";
+pub const HEALTH_UNSUPPORTED: &str =
+    "le disque ne la donne pas (NVMe sous Windows, clé ou boîtier USB, disque virtuel ou réseau)";
+pub const CLI_ARG_HEALTH: &str = "Afficher la santé du disque qui contient le dossier (SMART : usure, heures, secteurs défectueux)";

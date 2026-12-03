@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Sense, Vec2, pos2};
+use scandisk_core::health::{Health, Verdict};
 use scandisk_core::platform::Volume;
 use scandisk_core::{UnitSystem, format_size, text};
 
@@ -36,6 +37,8 @@ fn compact(ui: &egui::Ui) -> bool {
 /// Hauteur d'une ligne et d'un lecteur (nom, jauge, chiffres).
 const ITEM_HEIGHT: f32 = 28.0;
 const DRIVE_HEIGHT: f32 = 48.0;
+/// Ligne « Santé : bonne » sous les chiffres, quand la santé du disque est connue.
+const HEALTH_LINE: f32 = 14.0;
 /// Retrait du libellé, après l'icône.
 const TEXT_LEFT: f32 = 34.0;
 
@@ -146,13 +149,15 @@ fn heading(ui: &mut egui::Ui, label: &str) {
     ui.add_space(2.0);
 }
 
-/// Lecteur : icône, point de montage et nom, jauge d'occupation, « 389 Gio sur 476 Gio ».
+/// Lecteur : icône, point de montage et nom, jauge d'occupation, « 389 Gio sur 476 Gio »,
+/// puis « Santé : bonne » une fois la santé du disque lue.
 fn drive(
     ui: &mut egui::Ui,
     volume: &Volume,
     units: UnitSystem,
     selected: bool,
     enabled: bool,
+    health: Option<&Health>,
 ) -> egui::Response {
     let sense = if enabled {
         Sense::click()
@@ -162,8 +167,8 @@ fn drive(
     if compact(ui) {
         return compact_drive(ui, volume, selected, sense);
     }
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), DRIVE_HEIGHT), sense);
+    let height = DRIVE_HEIGHT + if health.is_some() { HEALTH_LINE } else { 0.0 };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), sense);
     if ui.is_rect_visible(rect) {
         let (fill, ink) = colors(ui, &response, selected, enabled);
         let visuals = ui.visuals().clone();
@@ -213,8 +218,62 @@ fn drive(
                 visuals.weak_text_color(),
             );
         }
+        if let Some(health) = health {
+            let (label, color) = match health {
+                Ok(h) => (h.verdict.label(), health_color(h.verdict)),
+                Err(_) => (text::HEALTH_UNAVAILABLE, visuals.weak_text_color()),
+            };
+            let y = top + 38.0;
+            let dot = pos2(rect.left() + TEXT_LEFT + 3.5, y);
+            if health.is_ok() {
+                painter.circle_filled(dot, 3.5, color);
+            } else {
+                painter.circle_stroke(dot, 3.0, egui::Stroke::new(1.0, color));
+            }
+            painter.text(
+                pos2(rect.left() + TEXT_LEFT + 12.0, y),
+                Align2::LEFT_CENTER,
+                format!("{} : {label}", text::GUI_SIDE_HEALTH),
+                FontId::proportional(style::SMALL_SIZE),
+                if health.is_ok() { ink } else { color },
+            );
+        }
     }
     response
+}
+
+fn health_color(verdict: Verdict) -> Color32 {
+    match verdict {
+        Verdict::Good => style::ACCENT,
+        Verdict::Watch => style::WARNING,
+        Verdict::Failing => style::DANGER,
+    }
+}
+
+/// Infobulle d'un lecteur : point de montage, puis le détail de la santé du disque.
+fn drive_tooltip(volume: &Volume, health: Option<&Health>) -> String {
+    let mut tip = volume.mount_point.to_string_lossy().into_owned();
+    match health {
+        Some(Ok(h)) => {
+            tip.push_str(&format!("\n{} : {}", text::HEALTH_TITLE, h.summary()));
+            if !h.model.is_empty() {
+                tip.push_str(&format!("\n{}", h.model));
+            }
+            match h.verdict {
+                Verdict::Good => {}
+                Verdict::Watch => tip.push_str(&format!("\n{}", text::HEALTH_WATCH_HINT)),
+                Verdict::Failing => tip.push_str(&format!("\n{}", text::HEALTH_FAILING_HINT)),
+            }
+        }
+        Some(Err(unavailable)) => tip.push_str(&format!(
+            "\n{} : {} ({})",
+            text::HEALTH_TITLE,
+            text::HEALTH_UNAVAILABLE,
+            unavailable.reason()
+        )),
+        None => {}
+    }
+    tip
 }
 
 /// Lecteur dans la barre réduite : icône et jauge d'occupation dessous.
@@ -350,8 +409,9 @@ impl ScanDiskApp {
         for g in home::group(volumes) {
             let volume = g.primary;
             let selected = analysed.as_deref() == Some(volume.mount_point.as_path());
-            let response = drive(ui, volume, self.display.units, selected, !busy)
-                .on_hover_text(volume.mount_point.to_string_lossy());
+            let health = self.health.get(&volume.mount_point);
+            let response = drive(ui, volume, self.display.units, selected, !busy, health)
+                .on_hover_text(drive_tooltip(volume, health));
             if response.clicked() {
                 chosen = Some(volume.mount_point.clone());
             }
@@ -400,5 +460,46 @@ impl ScanDiskApp {
         {
             self.compare_snapshot();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scandisk_core::health::{DiskHealth, Unavailable};
+    use scandisk_core::platform::VolumeKind;
+
+    #[test]
+    fn drive_tooltip_details_the_disk_health() {
+        let volume = Volume {
+            mount_point: PathBuf::from("C:\\"),
+            label: "Windows".into(),
+            fs_type: "NTFS".into(),
+            kind: VolumeKind::Fixed,
+            space: None,
+        };
+        assert_eq!(drive_tooltip(&volume, None), "C:\\");
+        let worn = DiskHealth {
+            model: "Samsung SSD 860 EVO".into(),
+            verdict: Verdict::Watch,
+            hours: None,
+            wear: Some(93),
+            bad_sectors: None,
+            temperature: None,
+        };
+        assert_eq!(
+            drive_tooltip(&volume, Some(&Ok(worn))),
+            format!(
+                "C:\\\nSanté du disque : à surveiller · usure 93 %\nSamsung SSD 860 EVO\n{}",
+                text::HEALTH_WATCH_HINT
+            )
+        );
+        assert_eq!(
+            drive_tooltip(&volume, Some(&Err(Unavailable::ToolMissing))),
+            format!(
+                "C:\\\nSanté du disque : non disponible ({})",
+                text::HEALTH_TOOL_MISSING
+            )
+        );
     }
 }

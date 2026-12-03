@@ -92,6 +92,8 @@ struct Args {
     copy_time: bool,
     #[arg(long, help = text::CLI_ARG_CLEANUP)]
     cleanup: bool,
+    #[arg(long, help = text::CLI_ARG_HEALTH)]
+    health: bool,
     #[arg(long, value_name = "MOTIF", help = text::CLI_ARG_PATTERN)]
     pattern: Option<String>,
     #[arg(long, value_name = "TAILLE", value_parser = parse_size_arg, help = text::CLI_ARG_MIN_SIZE)]
@@ -393,6 +395,14 @@ fn print_report(
         root.dirs,
         text::CLI_DIRS
     )?;
+    if args.health {
+        let health = match platform::disk_health(tree.root_path()) {
+            Ok(health) if health.model.is_empty() => health.summary(),
+            Ok(health) => format!("{} ({})", health.summary(), health.model),
+            Err(unavailable) => format!("{} : {}", text::HEALTH_UNAVAILABLE, unavailable.reason()),
+        };
+        writeln!(out, "{:<16}{health}", text::HEALTH_TITLE)?;
+    }
     let method = if progress.fast_ntfs {
         format!(", {}", text::CLI_FAST_NTFS)
     } else {

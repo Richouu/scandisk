@@ -6,6 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use super::{FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind};
+use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
 
 /// Taille d'un bloc pour `st_blocks` (toujours 512 octets, quelle que soit la taille de
@@ -277,6 +278,55 @@ pub fn list_volumes() -> Vec<Volume> {
     volumes
 }
 
+/// Santé du disque qui contient `path` : `smartctl -j -a -n standby` sur le disque entier
+/// (smartmontools, en root ; un disque en veille n'est pas réveillé).
+pub fn disk_health(path: &Path) -> Health {
+    let content = std::fs::read("/proc/self/mountinfo").map_err(|_| Unavailable::Unsupported)?;
+    let source = parse_mount_entries(&content)
+        .into_iter()
+        .filter(|entry| path.starts_with(&entry.mount_point))
+        .max_by_key(|entry| entry.mount_point.as_os_str().len())
+        .map(|entry| entry.source)
+        .filter(|source| source.starts_with("/dev/"))
+        .ok_or(Unavailable::Unsupported)?;
+    let name = std::fs::canonicalize(&source)
+        .ok()
+        .and_then(|dev| Some(dev.file_name()?.to_str()?.to_owned()))
+        .ok_or(Unavailable::Unsupported)?;
+    let disk = whole_disk(Path::new("/sys/class/block"), &name).ok_or(Unavailable::Unsupported)?;
+    let output = std::process::Command::new("smartctl")
+        .args(["-j", "-a", "-n", "standby"])
+        .arg(Path::new("/dev").join(disk))
+        .output()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Unavailable::ToolMissing,
+            _ => Unavailable::Unsupported,
+        })?;
+    health::from_smartctl_json(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Disque entier sous un périphérique bloc (`sys` : `/sys/class/block`) : on remonte d'une
+/// partition à son disque, et d'un volume chiffré, LVM ou RAID logiciel (`dm-0`, `md0`) au
+/// premier périphérique qui le porte (`slaves`).
+fn whole_disk(sys: &Path, name: &str) -> Option<String> {
+    let mut name = name.to_owned();
+    for _ in 0..8 {
+        let entry = sys.join(&name);
+        if let Some(slave) = std::fs::read_dir(entry.join("slaves"))
+            .ok()
+            .and_then(|mut slaves| slaves.next()?.ok())
+        {
+            name = slave.file_name().into_string().ok()?;
+        } else if entry.join("partition").exists() {
+            let parent = std::fs::canonicalize(&entry).ok()?;
+            name = parent.parent()?.file_name()?.to_str()?.to_owned();
+        } else {
+            return entry.exists().then_some(name);
+        }
+    }
+    None
+}
+
 /// Dossier local d'un partage SMB déjà ouvert : par le gestionnaire de fichiers (gvfs,
 /// kio-fuse, dans `/run/user/UID`) ou monté en CIFS. `None` si le partage n'est pas ouvert :
 /// ScanDisk ne le monte pas lui-même (identifiants, droits).
@@ -516,6 +566,27 @@ pub fn machine() -> Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_disk_climbs_from_partition_and_encrypted_volume() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("scandisk-sysblock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let devices = root.join("devices/pci/nvme/nvme0n1");
+        let class = root.join("class/block");
+        std::fs::create_dir_all(devices.join("nvme0n1p2")).unwrap();
+        std::fs::write(devices.join("nvme0n1p2/partition"), "2").unwrap();
+        std::fs::create_dir_all(root.join("devices/virtual/dm-0/slaves/nvme0n1p2")).unwrap();
+        std::fs::create_dir_all(&class).unwrap();
+        symlink(&devices, class.join("nvme0n1")).unwrap();
+        symlink(devices.join("nvme0n1p2"), class.join("nvme0n1p2")).unwrap();
+        symlink(root.join("devices/virtual/dm-0"), class.join("dm-0")).unwrap();
+        assert_eq!(whole_disk(&class, "nvme0n1p2").as_deref(), Some("nvme0n1"));
+        assert_eq!(whole_disk(&class, "dm-0").as_deref(), Some("nvme0n1"));
+        assert_eq!(whole_disk(&class, "nvme0n1").as_deref(), Some("nvme0n1"));
+        assert_eq!(whole_disk(&class, "sdz"), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn open_smb_shares_are_found_in_gvfs_kio_fuse_or_cifs_mounts() {

@@ -7,11 +7,12 @@
 use std::fs::{DirEntry, Metadata};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, E_UNEXPECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE, NO_ERROR,
+    CloseHandle, E_UNEXPECTED, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE, GetLastError,
+    HANDLE, INVALID_HANDLE_VALUE, NO_ERROR,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_PINNED,
@@ -23,8 +24,15 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetVolumeInformationW, GetVolumePathNameW, INVALID_FILE_SIZE, OPEN_EXISTING,
     SetFileAttributesW,
 };
+use windows_sys::Win32::Storage::FileSystem::{BusTypeAta, BusTypeSata};
+use windows_sys::Win32::System::Ioctl::{
+    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery,
+    READ_ATTRIBUTES, RETURN_SMART_STATUS, SMART_CMD, SMART_CYL_HI, SMART_CYL_LOW,
+    SMART_RCV_DRIVE_DATA, SMART_SEND_DRIVE_COMMAND, StorageDeviceProperty,
+};
 
 use super::{FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind, round_up};
+use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
 use crate::mft::{self, MftEntry, MftError, apply_fixups, parse_record};
 use windows_sys::Win32::Foundation::{POINT, RECT};
@@ -963,6 +971,163 @@ pub fn relaunch_elevated(args: &[String]) -> std::io::Result<()> {
     } else {
         Err(std::io::Error::last_os_error())
     }
+}
+
+/// Santé du disque qui contient `path` : SMART d'un disque SATA ou ATA, lu sur
+/// `\\.\PhysicalDriveN` (administrateur). NVMe, USB, disque virtuel et réseau : non
+/// disponible.
+pub fn disk_health(path: &Path) -> Health {
+    let letter = match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => char::from(letter),
+            _ => return Err(Unavailable::Unsupported),
+        },
+        _ => return Err(Unavailable::Unsupported),
+    };
+    let volume =
+        open_device(&format!(r"\\.\{letter}:"), 0).map_err(|_| Unavailable::Unsupported)?;
+    // STORAGE_DEVICE_NUMBER : type, numéro du disque, numéro de partition.
+    let mut number = [0u8; 12];
+    if !device_ioctl(&volume, IOCTL_STORAGE_GET_DEVICE_NUMBER, &[], &mut number) {
+        return Err(Unavailable::Unsupported);
+    }
+    let disk = u32::from_le_bytes([number[4], number[5], number[6], number[7]]);
+    let drive = format!(r"\\.\PhysicalDrive{disk}");
+    let (bus, model) = {
+        let handle = open_device(&drive, 0).map_err(|_| Unavailable::Unsupported)?;
+        // STORAGE_PROPERTY_QUERY { StorageDeviceProperty, PropertyStandardQuery }.
+        let mut query = [0u8; 12];
+        query[..4].copy_from_slice(&StorageDeviceProperty.to_le_bytes());
+        query[4..8].copy_from_slice(&PropertyStandardQuery.to_le_bytes());
+        let mut descriptor = [0u8; 1024];
+        if !device_ioctl(
+            &handle,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            &query,
+            &mut descriptor,
+        ) {
+            return Err(Unavailable::Unsupported);
+        }
+        let u32_at = |at: usize| {
+            u32::from_le_bytes([
+                descriptor[at],
+                descriptor[at + 1],
+                descriptor[at + 2],
+                descriptor[at + 3],
+            ])
+        };
+        // STORAGE_DEVICE_DESCRIPTOR : ProductIdOffset à l'octet 16, BusType à l'octet 28.
+        let product = usize::try_from(u32_at(16)).unwrap_or(0);
+        let model = descriptor
+            .get(product..)
+            .filter(|_| product > 0)
+            .map(|rest| {
+                let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+                String::from_utf8_lossy(&rest[..end]).into_owned()
+            })
+            .unwrap_or_default();
+        (i32::from_le_bytes(u32_at(28).to_le_bytes()), model)
+    };
+    if bus != BusTypeSata && bus != BusTypeAta {
+        return Err(Unavailable::Unsupported);
+    }
+    let handle = open_device(&drive, GENERIC_READ | GENERIC_WRITE).map_err(|error| {
+        if error == ERROR_ACCESS_DENIED {
+            Unavailable::NeedsAdmin
+        } else {
+            Unavailable::Unsupported
+        }
+    })?;
+    // SENDCMDINPARAMS sans son octet de tampon : taille attendue, registres IDE, disque.
+    let command = |feature: u32, size: u32| {
+        let mut input = [0u8; 32];
+        input[..4].copy_from_slice(&size.to_le_bytes());
+        input[4..11].copy_from_slice(&[
+            feature as u8,
+            1,
+            1,
+            SMART_CYL_LOW as u8,
+            SMART_CYL_HI as u8,
+            0xA0 | (((disk & 1) as u8) << 4),
+            SMART_CMD as u8,
+        ]);
+        input[12] = disk as u8;
+        input
+    };
+    // SENDCMDOUTPARAMS : 16 octets d'en-tête puis les données (table de 512 octets).
+    let mut data = [0u8; 16 + 512];
+    if !device_ioctl(
+        &handle,
+        SMART_RCV_DRIVE_DATA,
+        &command(READ_ATTRIBUTES, 512),
+        &mut data,
+    ) {
+        return Err(Unavailable::Unsupported);
+    }
+    let attributes = health::parse_ata_attributes(&data[16..]);
+    // RETURN SMART STATUS : registres F4h/2Ch au lieu de 4Fh/C2h = seuil dépassé.
+    let mut status = [0u8; 16 + 8];
+    let failing = device_ioctl(
+        &handle,
+        SMART_SEND_DRIVE_COMMAND,
+        &command(RETURN_SMART_STATUS, 0),
+        &mut status,
+    ) && status[16 + 3] == 0xF4
+        && status[16 + 4] == 0x2C;
+    Ok(health::from_ata(&model, &attributes, failing))
+}
+
+/// Ouvre un périphérique (`\\.\C:`, `\\.\PhysicalDrive0`) ; `access` 0 suffit pour
+/// l'interroger. Erreur : code Windows.
+fn open_device(name: &str, access: u32) -> Result<OwnedHandle, u32> {
+    let wide: Vec<u16> = std::ffi::OsStr::new(name)
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    // SAFETY: `wide` est terminé par NUL ; pas d'attributs de sécurité ni de modèle.
+    let raw = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            ptr::null(),
+            OPEN_EXISTING,
+            0,
+            ptr::null_mut(),
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE || raw.is_null() {
+        // SAFETY: lecture du code d'erreur du thread, sans effet de bord.
+        return Err(unsafe { GetLastError() });
+    }
+    Ok(OwnedHandle(raw))
+}
+
+/// `DeviceIoControl` synchrone avec des tampons d'octets ; vrai si l'appel réussit.
+fn device_ioctl(handle: &OwnedHandle, code: u32, input: &[u8], output: &mut [u8]) -> bool {
+    let (Ok(in_size), Ok(out_size)) = (u32::try_from(input.len()), u32::try_from(output.len()))
+    else {
+        return false;
+    };
+    let mut returned = 0u32;
+    // SAFETY: poignée valide ; tampons locaux de la taille annoncée ; appel synchrone.
+    let ok = unsafe {
+        DeviceIoControl(
+            handle.0,
+            code,
+            if input.is_empty() {
+                ptr::null()
+            } else {
+                input.as_ptr().cast()
+            },
+            in_size,
+            output.as_mut_ptr().cast(),
+            out_size,
+            &mut returned,
+            ptr::null_mut(),
+        )
+    };
+    ok != 0
 }
 
 #[cfg(test)]
