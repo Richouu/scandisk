@@ -524,6 +524,7 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 
 - **Jamais « bonne » sans preuve** (D10, Linux) : une sortie de smartctl sans état (`smart_status.passed`, ou pour un NVMe l'avertissement critique de son journal) donnait « bonne », comme une table d'attributs ATA vide. Les deux donnent maintenant « non disponible ».
 - **smartctl limité à 10 s** (D10, Linux) : un smartctl qui ne répond plus (disque ou pont USB bloqué) retenait `--health` et la ligne de la barre latérale jusqu'aux délais du noyau, 40 s observées en recette. Il est arrêté au bout de 10 s, et la santé est « non disponible : le disque n'a pas répondu en 10 s ». Sans nouvelle crate : le processus est surveillé par `try_wait`, sa sortie lue dans un thread.
+- **Lecteur réseau** (D10, Windows) : un lecteur réseau (`Z:` sur `\\serveur\partage`) recevait « le disque ne la donne pas (clé ou boîtier USB, disque virtuel) ». `GetDriveTypeW` le reconnaît maintenant avant toute ouverture du volume, et il reçoit la même raison qu'un chemin UNC : « pas de disque physique derrière ce dossier (partage réseau…) ». Vérifié dans la VM (`net use Z:`), le test unitaire ne pouvant pas monter de partage.
 
 ## Pistes pour une prochaine version
 

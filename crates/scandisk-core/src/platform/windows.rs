@@ -976,7 +976,7 @@ pub fn relaunch_elevated(args: &[String]) -> std::io::Result<()> {
 
 /// Santé du disque qui contient `path`, lue sur `\\.\PhysicalDriveN` : SMART d'un disque
 /// SATA ou ATA (administrateur), journal de santé d'un disque NVMe. USB et disque virtuel :
-/// non disponible ; réseau : pas de disque.
+/// non disponible ; réseau (chemin UNC ou lecteur réseau) : pas de disque.
 pub fn disk_health(path: &Path) -> Health {
     let letter = match path.components().next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {
@@ -985,6 +985,11 @@ pub fn disk_health(path: &Path) -> Health {
         },
         _ => return Err(Unavailable::NotADisk),
     };
+    let root = wide_str(&format!("{letter}:\\"));
+    // SAFETY: `root` est une chaîne UTF-16 terminée par NUL.
+    if unsafe { GetDriveTypeW(root.as_ptr()) } == DRIVE_REMOTE {
+        return Err(Unavailable::NotADisk);
+    }
     let volume =
         open_device(&format!(r"\\.\{letter}:"), 0).map_err(|_| Unavailable::Unsupported)?;
     // STORAGE_DEVICE_NUMBER : type, numéro du disque, numéro de partition.
