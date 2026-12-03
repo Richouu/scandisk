@@ -64,32 +64,27 @@ fn version_key(title: &str) -> Vec<u64> {
         .collect()
 }
 
+/// Préférences sans version vue : écrites par ScanDisk 0.2.0, la dernière version qui ne
+/// la notait pas.
+const UNRECORDED_VERSION: &str = "0.2.0";
+
 /// Nouveautés à annoncer au lancement : chaque version publiée après `seen`, jusqu'à
-/// `current` comprise. Rien au premier lancement, ni si la version vue est celle-ci.
-/// Sans version vue mais avec des préférences (ScanDisk 0.2.0 et avant) : tout le journal
-/// jusqu'à cette version.
-fn announcement(
-    changelog: &str,
-    seen: Option<&str>,
-    existing_user: bool,
-    current: &str,
-) -> Option<Vec<Release>> {
-    if seen == Some(current) || (seen.is_none() && !existing_user) {
-        return None;
-    }
+/// `current` comprise.
+fn announcement(changelog: &str, seen: &str, current: &str) -> Option<Vec<Release>> {
     let current = version_key(current);
-    let seen = seen.map(version_key);
+    let seen = version_key(seen);
     let releases: Vec<Release> = parse(changelog)
         .into_iter()
         .filter(|release| {
             let key = version_key(&release.title);
-            key <= current && seen.as_ref().is_none_or(|seen| key > *seen)
+            key <= current && key > seen
         })
         .collect();
     (!releases.is_empty()).then_some(releases)
 }
 
-/// Au lancement : l'annonce à afficher, ou `None`. `seen_version` n'est mis à jour ici que
+/// Au lancement : l'annonce à afficher, ou `None`. Rien au premier lancement, ni si la
+/// version vue est celle-ci. `seen_version` n'est mis à jour ici que
 /// s'il n'y a rien à annoncer ; sinon il l'est à la fermeture du dialogue, pour qu'un
 /// lancement que personne n'a regardé ne fasse pas perdre l'annonce.
 pub fn begin(seen_version: &mut Option<String>, existing_user: bool) -> Option<News> {
@@ -105,16 +100,17 @@ fn begin_with(
     if seen_version.as_deref() == Some(current) {
         return None;
     }
-    let Some(releases) = announcement(changelog, seen_version.as_deref(), existing_user, current)
+    let seen = seen_version
+        .as_deref()
+        .or(existing_user.then_some(UNRECORDED_VERSION));
+    let Some((seen, releases)) =
+        seen.and_then(|seen| Some((seen, announcement(changelog, seen, current)?)))
     else {
         *seen_version = Some(current.to_owned());
         return None;
     };
     Some(News {
-        intro: Some(match seen_version {
-            Some(seen) => format!("{} {seen} :", text::GUI_NEWS_SINCE),
-            None => text::GUI_NEWS_CHANGED.to_owned(),
-        }),
+        intro: Some(format!("{} {seen} :", text::GUI_NEWS_SINCE)),
         releases,
         announcement: true,
     })
@@ -225,16 +221,32 @@ mod tests {
     }
 
     #[test]
-    fn first_launch_announces_nothing_and_old_users_get_the_whole_history() {
+    fn first_launch_announces_nothing_and_0_2_0_users_get_what_followed() {
         let mut seen = None;
         assert!(begin_with(&mut seen, false, HISTORY, "0.2.1").is_none());
         assert_eq!(seen.as_deref(), Some("0.2.1"));
         // Préférences de ScanDisk 0.2.0, sans version vue.
         let mut seen = None;
         let news = begin_with(&mut seen, true, HISTORY, "0.2.1").unwrap();
-        assert_eq!(titles(&news), ["0.2.1", "0.2.0", "0.1.0"]);
-        assert_eq!(news.intro.as_deref(), Some("Ce qui a changé :"));
+        assert_eq!(titles(&news), ["0.2.1"]);
+        assert_eq!(
+            news.intro.as_deref(),
+            Some("Ce qui a changé depuis la version 0.2.0 :")
+        );
         assert_eq!(seen, None);
+    }
+
+    #[test]
+    fn users_of_0_2_0_are_shown_0_3_0_then_0_2_1() {
+        for seen in [None, Some("0.2.0".to_owned())] {
+            let mut seen = seen;
+            let news = begin_with(&mut seen, true, CHANGELOG, "0.3.0").unwrap();
+            assert_eq!(titles(&news), ["0.3.0", "0.2.1"]);
+            assert_eq!(
+                news.intro.as_deref(),
+                Some("Ce qui a changé depuis la version 0.2.0 :")
+            );
+        }
     }
 
     #[test]

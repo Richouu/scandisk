@@ -472,7 +472,6 @@ pub const GUI_PORTABLE: &str = "(portable)";
 pub const GUI_RB_NEWS: &str = "Nouveautés";
 pub const GUI_NEWS_TITLE: &str = "Nouveautés de ScanDisk";
 pub const GUI_NEWS_SINCE: &str = "Ce qui a changé depuis la version";
-pub const GUI_NEWS_CHANGED: &str = "Ce qui a changé :";
 pub const GUI_NEWS_CLOSE: &str = "Fermer";
 pub const GUI_VERSION: &str = "Version";
 pub const GUI_GROUP_SIZES: &str = "Tailles";
