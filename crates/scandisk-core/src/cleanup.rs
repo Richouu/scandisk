@@ -14,6 +14,7 @@ use std::path::Path;
 
 use crate::model::{NodeId, Tree};
 use crate::text;
+use crate::units::{UnitSystem, format_size};
 
 /// Catégorie de place à libérer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -86,6 +87,22 @@ impl Category {
             Category::AppCache => text::CLEAN_APP_CACHE_HINT,
             Category::PackageCache => text::CLEAN_PACKAGES_HINT,
             Category::Journal => text::CLEAN_JOURNAL_HINT,
+        }
+    }
+
+    /// Marche à suivre, en une ligne (rapports).
+    pub fn action(self) -> &'static str {
+        match self {
+            Category::Temp => text::CLEAN_TEMP_ACTION,
+            Category::BrowserCache => text::CLEAN_BROWSERS_ACTION,
+            Category::TeamsCache => text::CLEAN_TEAMS_ACTION,
+            Category::RecycleBin => text::CLEAN_RECYCLE_BIN_ACTION,
+            Category::WindowsOld => text::CLEAN_WINDOWS_OLD_ACTION,
+            Category::WindowsUpdate => text::CLEAN_UPDATES_ACTION,
+            Category::RestorePoints => text::CLEAN_RESTORE_POINTS_ACTION,
+            Category::AppCache => text::CLEAN_APP_CACHE_ACTION,
+            Category::PackageCache => text::CLEAN_PACKAGES_ACTION,
+            Category::Journal => text::CLEAN_JOURNAL_ACTION,
         }
     }
 
@@ -189,7 +206,8 @@ pub struct Found {
     pub files: u64,
 }
 
-/// Ce qui peut partir dans `tree`, par catégorie (seulement celles qui ont quelque chose).
+/// Ce qui peut partir dans `tree`, par catégorie (seulement celles qui ont quelque chose),
+/// de la plus grosse à la plus petite.
 /// Un élément déjà compté dans une catégorie ne l'est pas une seconde fois.
 pub fn find(tree: &Tree) -> Vec<Found> {
     let root = root_parts(tree.root_path());
@@ -225,7 +243,24 @@ pub fn find(tree: &Tree) -> Vec<Found> {
             items,
         });
     }
+    found.sort_by_key(|f| std::cmp::Reverse(f.allocated));
     found
+}
+
+/// Phrase de tête des recommandations d'un rapport : « Vous pouvez libérer 38 Gio sans
+/// risque : Ancienne installation de Windows 22 Gio, Fichiers temporaires 11 Gio… ».
+pub fn headline(found: &[Found], units: UnitSystem) -> String {
+    let parts: Vec<String> = found
+        .iter()
+        .map(|f| format!("{} {}", f.category.label(), format_size(f.allocated, units)))
+        .collect();
+    format!(
+        "{} {} {} : {}.",
+        text::REPORT_RECO_CAN_FREE,
+        format_size(total(found), units),
+        text::REPORT_RECO_SAFELY,
+        parts.join(", ")
+    )
 }
 
 /// Total de ce qui peut partir.
@@ -286,14 +321,14 @@ fn resolve(tree: &Tree, root: &[String], pattern: &[&str]) -> Vec<NodeId> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::{Node, NodeFlags, Totals};
     use std::ffi::OsStr;
     use std::path::PathBuf;
 
     /// Arbre construit à la main : `(chemin relatif à la racine, taille)` des fichiers.
-    fn tree(root: &str, files: &[(&str, u64)]) -> Tree {
+    pub(crate) fn tree(root: &str, files: &[(&str, u64)]) -> Tree {
         let mut tree = Tree::new(PathBuf::from(root), None);
         for (path, size) in files {
             let parts: Vec<&str> = path.split('/').collect();
@@ -373,14 +408,20 @@ mod tests {
             summary(&disk),
             [
                 (Category::WindowsOld, 5000, 1),
+                (Category::BrowserCache, 1010, 2),
+                (Category::RecycleBin, 400, 1),
                 (Category::Temp, 350, 3),
                 (Category::WindowsUpdate, 300, 1),
-                (Category::RecycleBin, 400, 1),
-                (Category::BrowserCache, 1010, 2),
                 (Category::TeamsCache, 70, 1),
             ]
         );
         assert_eq!(total(&find(&disk)), 7130);
+        let headline = headline(&find(&disk), UnitSystem::Decimal);
+        assert!(
+            headline.starts_with(&format!("{} 7,1 Ko", text::REPORT_RECO_CAN_FREE)),
+            "{headline}"
+        );
+        assert!(headline.contains("Corbeille 400 o"), "{headline}");
     }
 
     #[test]
@@ -411,10 +452,10 @@ mod tests {
         assert_eq!(
             summary(&disk),
             [
-                (Category::RecycleBin, 20, 1),
-                (Category::AppCache, 30, 1),
                 (Category::PackageCache, 500, 1),
                 (Category::Journal, 80, 1),
+                (Category::AppCache, 30, 1),
+                (Category::RecycleBin, 20, 1),
             ]
         );
     }

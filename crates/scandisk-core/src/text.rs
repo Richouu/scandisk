@@ -590,6 +590,26 @@ pub const CLEAN_JOURNAL: &str = "Journal du système";
 pub const CLEAN_JOURNAL_HINT: &str =
     "Journaux de systemd. « sudo journalctl --vacuum-size=200M » garde les 200 derniers Mo.";
 
+pub const CLEAN_TEMP_ACTION: &str = "Nettoyage de disque › Fichiers temporaires";
+pub const CLEAN_BROWSERS_ACTION: &str =
+    "Dans chaque navigateur : Effacer les données de navigation › Images et fichiers en cache";
+pub const CLEAN_TEAMS_ACTION: &str =
+    "Quitter Teams, puis vider son cache (ou réinitialiser le nouveau Teams)";
+pub const CLEAN_RECYCLE_BIN_ACTION: &str = "Vider la corbeille, avec l'accord de l'utilisateur";
+pub const CLEAN_WINDOWS_OLD_ACTION: &str = "Nettoyage de disque › Nettoyer les fichiers système › Installation(s) précédente(s) de Windows";
+pub const CLEAN_UPDATES_ACTION: &str =
+    "Nettoyage de disque › Nettoyer les fichiers système › Nettoyage de Windows Update";
+pub const CLEAN_RESTORE_POINTS_ACTION: &str =
+    "Protection du système : supprimer les anciens points de restauration";
+pub const CLEAN_APP_CACHE_ACTION: &str = "Vider ~/.cache, applications fermées (ou BleachBit)";
+pub const CLEAN_PACKAGES_ACTION: &str = "paccache -rk1, sudo apt clean ou sudo dnf clean packages";
+pub const CLEAN_JOURNAL_ACTION: &str = "sudo journalctl --vacuum-size=200M";
+pub const REPORT_RECO: &str = "Recommandations";
+pub const REPORT_RECO_CAN_FREE: &str = "Vous pouvez libérer";
+pub const REPORT_RECO_SAFELY: &str = "sans risque";
+pub const REPORT_RECO_WHAT: &str = "Ce qui peut partir";
+pub const REPORT_RECO_HOW: &str = "Comment";
+pub const REPORT_RECO_DUPLICATES: &str = "Doublons à trier avec l'utilisateur";
 pub const GUI_NAV_CLEANUP: &str = "Nettoyage";
 pub const GUI_CLEAN_WAIT: &str = "Ce qui peut partir sera chiffré à la fin de l'analyse.";
 pub const GUI_CLEAN_NONE: &str = "Rien à libérer ici";

@@ -6,6 +6,7 @@ use std::io::{self, Write};
 
 use crate::analysis::{SizeKind, error_nodes, largest_files, sorted_children};
 use crate::categories::type_stats;
+use crate::cleanup;
 use crate::duplicates::DuplicateReport;
 use crate::filter::{AgeBucket, age_stats, now_secs};
 use crate::machine::Machine;
@@ -295,6 +296,46 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     }
     writeln!(w, "</div>")?;
 
+    // Recommandations chiffrées (D3) : ce qui peut partir, et les doublons.
+    let found = cleanup::find(tree);
+    let wasted = input.duplicates.map_or(0, DuplicateReport::wasted);
+    if !found.is_empty() || wasted > 0 {
+        writeln!(w, "<h2>{}</h2>", text::REPORT_RECO)?;
+        if !found.is_empty() {
+            writeln!(
+                w,
+                "<p><b>{}</b></p>",
+                escape(&cleanup::headline(&found, input.units))
+            )?;
+        }
+        writeln!(
+            w,
+            "<table><tr><th>{}</th><th class=\"num\">{}</th><th>{}</th></tr>",
+            text::REPORT_RECO_WHAT,
+            text::GUI_COL_SIZE,
+            text::REPORT_RECO_HOW
+        )?;
+        for entry in &found {
+            writeln!(
+                w,
+                "<tr><td>{}</td><td class=\"num\">{}</td><td>{}</td></tr>",
+                escape(entry.category.label()),
+                size(entry.allocated),
+                escape(entry.category.action())
+            )?;
+        }
+        if wasted > 0 {
+            writeln!(
+                w,
+                "<tr><td>{}</td><td class=\"num\">{}</td><td>{}</td></tr>",
+                text::REPORT_DUPLICATES,
+                size(wasted),
+                text::REPORT_RECO_DUPLICATES
+            )?;
+        }
+        writeln!(w, "</table>")?;
+    }
+
     if let Some(space) = input.volume.filter(|s| s.total > 0) {
         let used = space.total.saturating_sub(space.free);
         let fraction = used as f64 / space.total as f64;
@@ -581,7 +622,63 @@ fn write_folder_row(
 
 #[cfg(test)]
 mod tests {
-    use super::escape;
+    use super::*;
+
+    #[test]
+    fn reports_open_with_figured_recommendations() {
+        let tree = crate::cleanup::tests::tree(
+            r"C:\",
+            &[
+                ("Windows.old/Windows/w", 22_000),
+                ("Windows/Temp/a.tmp", 11_000),
+                ("Users/Jean/Documents/rapport.docx", 50_000),
+            ],
+        );
+        let input = ReportInput {
+            tree: &tree,
+            scanned_at: 0,
+            machine: Machine::default(),
+            client: None,
+            errors: 0,
+            units: UnitSystem::Decimal,
+            kind: SizeKind::Allocated,
+            volume: None,
+            duplicates: None,
+            listing: Listing::default(),
+        };
+        let mut html = Vec::new();
+        write_html(&input, &mut html).expect("HTML");
+        let html = String::from_utf8(html).expect("UTF-8");
+        let reco = html.find(text::REPORT_RECO).expect("section");
+        assert!(
+            reco < html.find(text::REPORT_FOLDERS).expect("dossiers"),
+            "en tête"
+        );
+        assert!(html.contains(&format!(
+            "{} 33,0 Ko {} : {} 22,0 Ko, {} 11,0 Ko.",
+            text::REPORT_RECO_CAN_FREE,
+            text::REPORT_RECO_SAFELY,
+            text::CLEAN_WINDOWS_OLD,
+            text::CLEAN_TEMP
+        )));
+        assert!(html.contains(&escape(text::CLEAN_WINDOWS_OLD_ACTION)));
+        let mut pdf = Vec::new();
+        crate::pdf_report::write_pdf(&input, &mut pdf).expect("PDF");
+        assert!(!pdf.is_empty());
+
+        let plain = crate::cleanup::tests::tree("/srv", &[("a/b", 10)]);
+        let mut html = Vec::new();
+        write_html(
+            &ReportInput {
+                tree: &plain,
+                ..input
+            },
+            &mut html,
+        )
+        .expect("HTML");
+        let html = String::from_utf8(html).expect("UTF-8");
+        assert!(!html.contains(text::REPORT_RECO), "rien à recommander");
+    }
 
     #[test]
     fn escaping() {

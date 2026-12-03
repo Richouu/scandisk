@@ -6,6 +6,8 @@ use std::io::{self, Write};
 
 use crate::analysis::{error_nodes, largest_files};
 use crate::categories::type_stats;
+use crate::cleanup;
+use crate::duplicates::DuplicateReport;
 use crate::filter::{age_stats, now_secs};
 use crate::model::NodeId;
 use crate::pdf::{Document, Font, PAGE_HEIGHT, PAGE_WIDTH, Rgb, fit, text_width};
@@ -148,6 +150,7 @@ pub fn write_pdf(input: &ReportInput<'_>, w: impl Write) -> io::Result<()> {
     };
     layout.new_page();
     summary(&mut layout, input, &path);
+    recommendations_section(&mut layout, input);
     tree_section(&mut layout, input);
     types_section(&mut layout, input);
     ages_section(&mut layout, input);
@@ -450,6 +453,82 @@ fn ages_section(layout: &mut Layout, input: &ReportInput<'_>) {
         );
         doc.text_right(390.0, y, SMALL, Font::Regular, INK, &format_count(t.files));
         layout.bar((238.0, 305.0), y, size, total, color);
+    }
+}
+
+/// Découpe `text` en lignes d'au plus `max` points, aux espaces.
+fn wrap(text: &str, max: f32, size: f32, font: Font) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match lines.last_mut() {
+            Some(line) if text_width(&format!("{line} {word}"), size, font) <= max => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines
+}
+
+/// Recommandations chiffrées (D3) : ce qui peut partir sans risque, et les doublons.
+fn recommendations_section(layout: &mut Layout, input: &ReportInput<'_>) {
+    let found = cleanup::find(input.tree);
+    let wasted = input.duplicates.map_or(0, DuplicateReport::wasted);
+    if found.is_empty() && wasted == 0 {
+        return;
+    }
+    layout.heading(text::REPORT_RECO);
+    if !found.is_empty() {
+        let headline = cleanup::headline(&found, input.units);
+        for line in wrap(&headline, RIGHT - LEFT, 9.0, Font::Bold) {
+            layout.y += 12.0;
+            layout.doc.text(LEFT, layout.y, 9.0, Font::Bold, INK, &line);
+        }
+    }
+    let columns = [
+        (text::REPORT_RECO_WHAT, LEFT, false),
+        (text::GUI_COL_SIZE, 245.0, true),
+        (text::REPORT_RECO_HOW, 255.0, false),
+    ];
+    layout.table_header(&columns);
+    let rows = found
+        .iter()
+        .map(|f| (f.category.label(), f.allocated, f.category.action()))
+        .chain((wasted > 0).then_some((
+            text::REPORT_DUPLICATES,
+            wasted,
+            text::REPORT_RECO_DUPLICATES,
+        )));
+    for (index, (label, bytes, how)) in rows.enumerate() {
+        layout.next_row(&columns);
+        layout.stripe(index);
+        let y = layout.y;
+        let doc = &mut layout.doc;
+        doc.text(
+            LEFT,
+            y,
+            SMALL,
+            Font::Regular,
+            INK,
+            &fit(label, 185.0, SMALL, Font::Regular),
+        );
+        doc.text_right(
+            245.0,
+            y,
+            SMALL,
+            Font::Regular,
+            INK,
+            &format_size(bytes, input.units),
+        );
+        doc.text(
+            255.0,
+            y,
+            SMALL,
+            Font::Regular,
+            WEAK,
+            &fit(how, RIGHT - 255.0, SMALL, Font::Regular),
+        );
     }
 }
 
