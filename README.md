@@ -83,6 +83,8 @@ Un partage réseau s'analyse par son chemin (`\\serveur\partage` sous Windows, p
 
 Options : `--depth`, `--top` (10 par défaut), `--json`, `--csv`, `--html`, `--pdf` (`-` écrit JSON et CSV sur la sortie standard), `--full-tree`, `--with-files`, `--tree-depth`, `--save`, `--compare`, `--cross-mounts`, `--follow-links`, `--decimal`, `--allocated`, `--threads`, `--show-errors`, `--types`, `--ages`, `--duplicates`, `--copy-issues`, `--copy-time`, `--verify-copy`, `--verify-content`, `--cleanup`, `--pattern`, `--min-size`, `--older-than`, `--newer-than`, `--no-mft`, `--quiet`. Détail : `scandisk-cli --help`.
 
+Codes de sortie : 0 si tout s'est bien passé, 1 en cas d'erreur (dossier ou copie introuvable, export impossible), 2 quand `--verify-copy` trouve la copie incomplète. Un script de migration peut donc s'arrêter sur un code non nul.
+
 ## Développement
 
 Workspace de trois crates : `scandisk-core` (le moteur, sans interface), `scandisk-cli` et `scandisk-gui` (egui).

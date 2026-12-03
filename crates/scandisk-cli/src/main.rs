@@ -120,7 +120,7 @@ impl View {
 
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("{} {}", text::CLI_ERROR, error_message(&error));
             ExitCode::FAILURE
@@ -163,7 +163,10 @@ fn io_error_text(kind: io::ErrorKind) -> Option<&'static str> {
     }
 }
 
-fn run() -> Result<()> {
+/// Code de sortie quand `--verify-copy` trouve la copie incomplète (1 : erreur).
+const EXIT_COPY_INCOMPLETE: u8 = 2;
+
+fn run() -> Result<ExitCode> {
     let args = Args::parse();
     let view = View {
         units: if args.decimal {
@@ -225,8 +228,11 @@ fn run() -> Result<()> {
     if let Some(old) = &args.compare {
         print_comparison(&tree, &machine, old, &view)?;
     }
+    let mut code = ExitCode::SUCCESS;
     if let Some(copy) = &args.verify_copy {
-        print_copy_check(&tree, copy, &options, args.verify_content, &view)?;
+        if !print_copy_check(&tree, copy, &options, args.verify_content, &view)? {
+            code = ExitCode::from(EXIT_COPY_INCOMPLETE);
+        }
     }
     if let Some(path) = &args.save {
         let snap = SnapshotMeta {
@@ -272,7 +278,7 @@ fn run() -> Result<()> {
             export::write_csv(&tree, &machine, args.depth, w).map_err(Into::into)
         })?;
     }
-    Ok(())
+    Ok(code)
 }
 
 fn is_stdout(path: Option<&Path>) -> bool {
@@ -445,7 +451,7 @@ fn print_copy_check(
     options: &ScanOptions,
     content: bool,
     view: &View,
-) -> Result<()> {
+) -> Result<bool> {
     let copy_root = platform::resolve_arg(copy_arg)?;
     let cancel = CancelToken::new();
     let outcome = scandisk_core::scan(
@@ -516,7 +522,7 @@ fn print_copy_check(
         }
     }
     out.flush()?;
-    Ok(())
+    Ok(check.is_complete())
 }
 
 fn print_comparison(tree: &Tree, machine: &Machine, old_path: &Path, view: &View) -> Result<()> {
