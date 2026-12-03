@@ -229,6 +229,32 @@ pub fn path_arg(arg: impl Into<OsString>) -> PathBuf {
     PathBuf::from(arg)
 }
 
+/// Arguments de la ligne de commande. Windows : `"N:\" --health` saisi dans cmd arrive en un
+/// seul argument, `N:" --health` : la barre oblique inverse protège le guillemet, et la suite
+/// reste entre guillemets. Un nom Windows ne contient jamais de guillemet : l'argument est
+/// coupé au premier guillemet, qui redevient la barre oblique inverse, et la suite est
+/// redécoupée aux espaces.
+pub fn command_line(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
+    let mut out = Vec::new();
+    for arg in args {
+        match arg
+            .to_str()
+            .filter(|_| cfg!(windows))
+            .and_then(|a| a.split_once('"'))
+        {
+            Some((path, rest)) => {
+                out.push(OsString::from(format!("{path}\\")));
+                out.extend(
+                    rest.split_whitespace()
+                        .map(|word| OsString::from(word.replace('"', ""))),
+                );
+            }
+            None => out.push(arg),
+        }
+    }
+    out
+}
+
 /// Arrondit `size` au multiple supérieur de `unit` (unit = 0 : inchangé).
 pub fn round_up(size: u64, unit: u64) -> u64 {
     if unit == 0 {
@@ -239,7 +265,7 @@ pub fn round_up(size: u64, unit: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{SmbUrl, network_root, path_arg, percent_decode, round_up};
+    use super::{SmbUrl, command_line, network_root, path_arg, percent_decode, round_up};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -253,6 +279,29 @@ mod tests {
             );
         } else {
             assert_eq!(path_arg("a\""), PathBuf::from("a\""));
+        }
+    }
+
+    #[test]
+    fn options_after_a_quoted_drive_are_kept() {
+        let line = |args: &[&str]| -> Vec<String> {
+            command_line(args.iter().map(std::ffi::OsString::from))
+                .into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(
+            line(&["scandisk-cli", "N:", "--health"]),
+            ["scandisk-cli", "N:", "--health"]
+        );
+        if cfg!(windows) {
+            assert_eq!(
+                line(&["scandisk-cli", "N:\" --health -q  --depth 0"]),
+                ["scandisk-cli", "N:\\", "--health", "-q", "--depth", "0"]
+            );
+            assert_eq!(line(&["scandisk-cli", "N:\""]), ["scandisk-cli", "N:\\"]);
+        } else {
+            assert_eq!(line(&["x", "a\" b"]), ["x", "a\" b"]);
         }
     }
 

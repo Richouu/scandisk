@@ -88,7 +88,8 @@ fn main() -> eframe::Result {
 }
 
 fn args() -> Vec<String> {
-    std::env::args_os()
+    platform::command_line(std::env::args_os())
+        .into_iter()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect()
