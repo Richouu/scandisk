@@ -2,6 +2,7 @@
 //! diagrammes affichés, analyse, rapport et réglages à droite.
 
 use eframe::egui::{self, PopupCloseBehavior};
+use scandisk_core::copy_estimate::CopyRate;
 use scandisk_core::{SizeKind, UnitSystem, text};
 
 use super::{ScanDiskApp, Tab, sidebar, zoom_controls};
@@ -204,13 +205,13 @@ impl ScanDiskApp {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.add(
                                 egui::DragValue::new(&mut rate.ms_per_file)
-                                    .range(0.0..=1000.0)
+                                    .range(CopyRate::MS_PER_FILE)
                                     .speed(0.5)
                                     .suffix(" ms/fichier"),
                             );
                             ui.add(
                                 egui::DragValue::new(&mut rate.mb_per_s)
-                                    .range(1.0..=10_000.0)
+                                    .range(CopyRate::MB_PER_S)
                                     .speed(1.0)
                                     .suffix(" Mo/s"),
                             );

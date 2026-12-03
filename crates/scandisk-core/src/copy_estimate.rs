@@ -29,12 +29,30 @@ impl CopyRate {
         ms_per_file: 5.0,
     };
 
-    /// Durée de copie de `volume`. Un débit nul ou négatif compte pour 0,1 Mo/s.
+    /// Bornes des réglages, en Mo/s et en ms par fichier (fenêtre et lecture des
+    /// préférences).
+    pub const MB_PER_S: std::ops::RangeInclusive<f64> = 1.0..=10_000.0;
+    pub const MS_PER_FILE: std::ops::RangeInclusive<f64> = 0.0..=1000.0;
+
+    /// Valeurs ramenées dans les bornes ; une valeur non finie reprend celle de `default`.
+    pub fn clamped(self, default: CopyRate) -> CopyRate {
+        let clamp = |value: f64, fallback: f64, range: &std::ops::RangeInclusive<f64>| {
+            let value = if value.is_finite() { value } else { fallback };
+            value.clamp(*range.start(), *range.end())
+        };
+        CopyRate {
+            mb_per_s: clamp(self.mb_per_s, default.mb_per_s, &Self::MB_PER_S),
+            ms_per_file: clamp(self.ms_per_file, default.ms_per_file, &Self::MS_PER_FILE),
+        }
+    }
+
+    /// Durée de copie de `volume`. Un débit nul ou négatif compte pour 0,1 Mo/s ; une durée
+    /// hors de portée (valeurs aberrantes) vaut `Duration::MAX` au lieu de paniquer.
     pub fn duration(self, volume: Volume) -> Duration {
         let bytes_per_s = self.mb_per_s.max(0.1) * 1e6;
         let secs = volume.bytes as f64 / bytes_per_s
             + volume.files as f64 * self.ms_per_file.max(0.0) / 1000.0;
-        Duration::from_secs_f64(secs)
+        Duration::try_from_secs_f64(secs).unwrap_or(Duration::MAX)
     }
 }
 
@@ -136,6 +154,37 @@ mod tests {
             }),
             Duration::from_secs(1)
         );
+    }
+
+    #[test]
+    fn absurd_rates_never_panic() {
+        let volume = Volume {
+            bytes: u64::MAX,
+            files: u64::MAX,
+            dirs: 0,
+        };
+        let absurd = CopyRate {
+            mb_per_s: 0.0,
+            ms_per_file: 1e300,
+        };
+        assert_eq!(absurd.duration(volume), Duration::MAX);
+        let nan = CopyRate {
+            mb_per_s: f64::NAN,
+            ms_per_file: f64::NAN,
+        };
+        let _ = nan.duration(volume);
+        assert_eq!(
+            CopyRate {
+                mb_per_s: 0.0,
+                ms_per_file: 1e13
+            }
+            .clamped(CopyRate::USB3),
+            CopyRate {
+                mb_per_s: 1.0,
+                ms_per_file: 1000.0
+            }
+        );
+        assert_eq!(nan.clamped(CopyRate::USB3), CopyRate::USB3);
     }
 
     #[test]

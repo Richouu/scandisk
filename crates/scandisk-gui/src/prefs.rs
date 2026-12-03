@@ -280,6 +280,8 @@ impl Prefs {
             self.treemap_ratio = 0.5;
         }
         self.treemap_ratio = self.treemap_ratio.clamp(0.15, 0.85);
+        self.copy_usb = self.copy_usb.clamped(CopyRate::USB3);
+        self.copy_network = self.copy_network.clamped(CopyRate::NETWORK_1G);
         self
     }
 }
@@ -451,6 +453,21 @@ mod tests {
         );
         assert!(!prefs.show_size_map, "valeur manquante : défaut");
         assert!(prefs.show_chart, "valeur manquante : défaut");
+        std::fs::write(
+            &path,
+            br#"{ "copy_usb": { "mb_per_s": 0.0, "ms_per_file": 1e13 }, "copy_network": { "mb_per_s": 1e9, "ms_per_file": -5.0 } }"#,
+        )
+        .expect("écriture");
+        let prefs = Prefs::load_from(&path);
+        assert_eq!(
+            (prefs.copy_usb.mb_per_s, prefs.copy_usb.ms_per_file),
+            (1.0, 1000.0)
+        );
+        assert_eq!(
+            (prefs.copy_network.mb_per_s, prefs.copy_network.ms_per_file),
+            (10_000.0, 0.0),
+            "débits ramenés dans les bornes"
+        );
         std::fs::write(&path, br#"{ "show_treemap": true }"#).expect("écriture");
         assert!(
             !Prefs::load_from(&path).show_size_map,
