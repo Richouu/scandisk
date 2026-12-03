@@ -6,7 +6,9 @@
 //! Les enfants sont appariés par nom, puis sans tenir compte de la casse (une copie vers
 //! un disque Windows ou un partage peut changer la casse). Les dates sont comparées à
 //! deux secondes près, la précision du FAT32 et de l'exFAT. Un dossier absent d'un côté
-//! est listé seul, avec le nombre de fichiers qu'il contient.
+//! est listé seul, avec le nombre de fichiers qu'il contient. Un lien non suivi (jonction,
+//! lien symbolique) présent des deux côtés n'est pas comparé : l'outil de copie a pu le
+//! recopier tel quel ou copier ce qu'il désigne.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -15,7 +17,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::model::{NodeFlags, NodeId, Tree};
+use crate::model::{Node, NodeFlags, NodeId, Tree};
 use crate::progress::CancelToken;
 use crate::text;
 
@@ -241,6 +243,10 @@ impl Walk<'_> {
         for (s, c) in pairs {
             let child = path.join(self.source.get(s).name());
             let (sn, cn) = (self.source.get(s), self.copy.get(c));
+            let unfollowed = |node: &Node| node.flags.contains(NodeFlags::LINK) && !node.is_dir();
+            if unfollowed(sn) || unfollowed(cn) {
+                continue;
+            }
             match (sn.is_dir(), cn.is_dir()) {
                 (true, true) => self.dir(s, c, child, depth + 1),
                 (false, false) => self.file(s, c, child),
@@ -382,6 +388,32 @@ mod tests {
             .collect();
         out.sort();
         out
+    }
+
+    /// Un lien non suivi (jonction, lien symbolique) n'est pas comparé : l'outil de copie a
+    /// pu le recopier tel quel ou copier ce qu'il désigne, et ScanDisk ne l'a pas lu.
+    #[cfg(unix)]
+    #[test]
+    fn unfollowed_links_are_not_reported() {
+        let base = std::env::temp_dir().join(format!("scandisk-copylinks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (src, dst, target) = (base.join("source"), base.join("copie"), base.join("cible"));
+        for dir in [&src, &dst, &target] {
+            fs::create_dir_all(dir).expect("création");
+        }
+        fs::write(target.join("musique.mp3"), vec![1u8; 300]).expect("écriture");
+        std::os::unix::fs::symlink(&target, src.join("Ma musique")).expect("lien");
+        fs::create_dir_all(dst.join("Ma musique")).expect("création");
+        fs::write(dst.join("Ma musique/musique.mp3"), vec![1u8; 300]).expect("écriture");
+        std::os::unix::fs::symlink(&target, src.join("raccourci")).expect("lien");
+        std::os::unix::fs::symlink(&base, dst.join("raccourci")).expect("lien");
+
+        let (result, _) = check(&tree(&src), &tree(&dst));
+        assert!(result.missing.is_empty(), "{:?}", paths(&result.missing));
+        assert!(result.extra.is_empty(), "{:?}", paths(&result.extra));
+        assert!(result.is_identical(), "{result:?}");
+        assert_eq!(result.compared, 0);
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
