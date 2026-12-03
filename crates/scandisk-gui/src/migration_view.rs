@@ -624,7 +624,7 @@ impl MigrationView {
 
 /// Ligne d'un type (problème de copie, écart) : icône, libellé et nombre d'éléments.
 /// Rend son rectangle et si elle a été cliquée.
-fn kind_row(
+pub(crate) fn kind_row(
     ui: &mut egui::Ui,
     icon: Icon,
     label: &str,

@@ -357,6 +357,19 @@ fn find_smb_share(
         .map(|m| m.mount_point.clone())
 }
 
+/// Vide la corbeille de l'utilisateur (`gio trash --empty`, norme freedesktop, comme le
+/// gestionnaire de fichiers). `_root` sert sous Windows, où chaque lecteur a la sienne.
+pub fn empty_recycle_bin(_root: &Path) -> std::io::Result<()> {
+    let status = std::process::Command::new("gio")
+        .args(["trash", "--empty"])
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(status.to_string()))
+    }
+}
+
 /// Sous Unix, les droits root n'accélèrent pas l'analyse : rien à proposer.
 pub fn is_elevated() -> bool {
     true

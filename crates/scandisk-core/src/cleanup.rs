@@ -1,0 +1,421 @@
+//! « Ce qui peut partir » (D1) : ce qu'on peut libérer sans risque, retrouvé dans
+//! l'analyse à des emplacements connus (fichiers temporaires, caches, corbeille,
+//! Windows.old…). ScanDisk ne supprime rien lui-même, à part la corbeille : il chiffre,
+//! puis renvoie vers l'outil du système (Nettoyage de disque sous Windows).
+//!
+//! Les emplacements sont des chemins absolus à jokers (`*` vaut un élément entier, `*:`
+//! une lettre de lecteur). Ils sont confrontés à la racine de l'analyse puis cherchés dans
+//! l'arbre, sans tenir compte de la casse : une analyse de `C:\` ou de
+//! `C:\Users\Jean` trouve chacune ce qui est sous elle, et une analyse faite à
+//! l'intérieur d'un emplacement (`C:\Windows\Temp`) le compte en entier.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use crate::model::{NodeId, Tree};
+use crate::text;
+
+/// Catégorie de place à libérer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Category {
+    Temp,
+    BrowserCache,
+    TeamsCache,
+    RecycleBin,
+    WindowsOld,
+    WindowsUpdate,
+    RestorePoints,
+    AppCache,
+    PackageCache,
+    Journal,
+}
+
+/// Ce que l'utilisateur fait de cette place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remedy {
+    /// Nettoyage de disque de Windows (`cleanmgr`).
+    DiskCleanup,
+    /// ScanDisk vide la corbeille lui-même, après confirmation.
+    EmptyRecycleBin,
+    /// Protection du système de Windows (points de restauration).
+    SystemProtection,
+    /// Seulement une explication (réglage d'une application, commande à lancer).
+    Advice,
+}
+
+const WINDOWS_USERS: [&str; 3] = ["*:", "Users", "*"];
+
+impl Category {
+    pub const ALL: [Category; 10] = [
+        Category::WindowsOld,
+        Category::Temp,
+        Category::WindowsUpdate,
+        Category::RecycleBin,
+        Category::BrowserCache,
+        Category::TeamsCache,
+        Category::RestorePoints,
+        Category::AppCache,
+        Category::PackageCache,
+        Category::Journal,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Category::Temp => text::CLEAN_TEMP,
+            Category::BrowserCache => text::CLEAN_BROWSERS,
+            Category::TeamsCache => text::CLEAN_TEAMS,
+            Category::RecycleBin => text::CLEAN_RECYCLE_BIN,
+            Category::WindowsOld => text::CLEAN_WINDOWS_OLD,
+            Category::WindowsUpdate => text::CLEAN_UPDATES,
+            Category::RestorePoints => text::CLEAN_RESTORE_POINTS,
+            Category::AppCache => text::CLEAN_APP_CACHE,
+            Category::PackageCache => text::CLEAN_PACKAGES,
+            Category::Journal => text::CLEAN_JOURNAL,
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Category::Temp => text::CLEAN_TEMP_HINT,
+            Category::BrowserCache => text::CLEAN_BROWSERS_HINT,
+            Category::TeamsCache => text::CLEAN_TEAMS_HINT,
+            Category::RecycleBin => text::CLEAN_RECYCLE_BIN_HINT,
+            Category::WindowsOld => text::CLEAN_WINDOWS_OLD_HINT,
+            Category::WindowsUpdate => text::CLEAN_UPDATES_HINT,
+            Category::RestorePoints => text::CLEAN_RESTORE_POINTS_HINT,
+            Category::AppCache => text::CLEAN_APP_CACHE_HINT,
+            Category::PackageCache => text::CLEAN_PACKAGES_HINT,
+            Category::Journal => text::CLEAN_JOURNAL_HINT,
+        }
+    }
+
+    pub fn remedy(self) -> Remedy {
+        match self {
+            Category::Temp | Category::WindowsOld | Category::WindowsUpdate => Remedy::DiskCleanup,
+            Category::RecycleBin => Remedy::EmptyRecycleBin,
+            Category::RestorePoints => Remedy::SystemProtection,
+            _ => Remedy::Advice,
+        }
+    }
+
+    /// Emplacements de la catégorie, en chemins absolus à jokers.
+    fn patterns(self) -> Vec<Vec<&'static str>> {
+        let user = |rest: &[&'static str]| {
+            WINDOWS_USERS
+                .iter()
+                .chain(rest)
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let homes = |rest: &[&'static str]| {
+            vec![
+                ["home", "*"]
+                    .iter()
+                    .chain(rest)
+                    .copied()
+                    .collect::<Vec<_>>(),
+                ["root"].iter().chain(rest).copied().collect(),
+            ]
+        };
+        match self {
+            Category::Temp => vec![
+                vec!["*:", "Windows", "Temp"],
+                user(&["AppData", "Local", "Temp"]),
+            ],
+            Category::BrowserCache => {
+                let mut list = Vec::new();
+                for browser in [
+                    &["Google", "Chrome"][..],
+                    &["Microsoft", "Edge"],
+                    &["BraveSoftware", "Brave-Browser"],
+                ] {
+                    for cache in ["Cache", "Code Cache", "GPUCache"] {
+                        let mut path = user(&["AppData", "Local"]);
+                        path.extend_from_slice(browser);
+                        path.extend_from_slice(&["User Data", "*", cache]);
+                        list.push(path);
+                    }
+                }
+                list.push(user(&[
+                    "AppData", "Local", "Mozilla", "Firefox", "Profiles", "*", "cache2",
+                ]));
+                list
+            }
+            Category::TeamsCache => {
+                let mut list: Vec<Vec<&str>> =
+                    ["Cache", "Code Cache", "GPUCache", "Service Worker"]
+                        .into_iter()
+                        .map(|cache| user(&["AppData", "Roaming", "Microsoft", "Teams", cache]))
+                        .collect();
+                list.push(user(&[
+                    "AppData",
+                    "Local",
+                    "Packages",
+                    "MSTeams_8wekyb3d8bbwe",
+                    "LocalCache",
+                ]));
+                list
+            }
+            Category::RecycleBin => {
+                let mut list = vec![vec!["*:", "$Recycle.Bin"]];
+                list.extend(homes(&[".local", "share", "Trash"]));
+                list
+            }
+            Category::WindowsOld => vec![vec!["*:", "Windows.old"]],
+            Category::WindowsUpdate => {
+                vec![vec!["*:", "Windows", "SoftwareDistribution", "Download"]]
+            }
+            Category::RestorePoints => vec![vec!["*:", "System Volume Information"]],
+            Category::AppCache => homes(&[".cache"]),
+            Category::PackageCache => vec![
+                vec!["var", "cache", "pacman", "pkg"],
+                vec!["var", "cache", "apt", "archives"],
+                vec!["var", "cache", "dnf"],
+                vec!["var", "cache", "libdnf5"],
+            ],
+            Category::Journal => vec![vec!["var", "log", "journal"]],
+        }
+    }
+}
+
+/// Place à libérer d'une catégorie.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub category: Category,
+    /// Dossiers trouvés, du plus gros au plus petit.
+    pub items: Vec<NodeId>,
+    /// Taille allouée (la place réellement libérée) et nombre de fichiers.
+    pub allocated: u64,
+    pub files: u64,
+}
+
+/// Ce qui peut partir dans `tree`, par catégorie (seulement celles qui ont quelque chose).
+/// Un élément déjà compté dans une catégorie ne l'est pas une seconde fois.
+pub fn find(tree: &Tree) -> Vec<Found> {
+    let root = root_parts(tree.root_path());
+    let mut taken: HashSet<NodeId> = HashSet::new();
+    let mut found = Vec::new();
+    for category in Category::ALL {
+        let mut items: Vec<NodeId> = category
+            .patterns()
+            .iter()
+            .flat_map(|pattern| resolve(tree, &root, pattern))
+            .filter(|&id| !inside_any(tree, id, &taken))
+            .collect();
+        items.sort_by_key(|&id| std::cmp::Reverse(tree.get(id).allocated));
+        items.dedup();
+        if items.is_empty() {
+            continue;
+        }
+        taken.extend(&items);
+        found.push(Found {
+            category,
+            allocated: items.iter().map(|&id| tree.get(id).allocated).sum(),
+            files: items
+                .iter()
+                .map(|&id| {
+                    let node = tree.get(id);
+                    if node.is_dir() {
+                        u64::from(node.files)
+                    } else {
+                        1
+                    }
+                })
+                .sum(),
+            items,
+        });
+    }
+    found
+}
+
+/// Total de ce qui peut partir.
+pub fn total(found: &[Found]) -> u64 {
+    found.iter().map(|f| f.allocated).sum()
+}
+
+/// `id` ou un de ses ancêtres est dans `taken`.
+fn inside_any(tree: &Tree, id: NodeId, taken: &HashSet<NodeId>) -> bool {
+    std::iter::successors(Some(id), |&n| tree.get(n).parent()).any(|n| taken.contains(&n))
+}
+
+/// Éléments du chemin de la racine (lettre de lecteur « C: », puis noms), découpés aux
+/// deux séparateurs : une analyse Windows rouverte sous Linux se lit de la même façon.
+fn root_parts(path: &Path) -> Vec<String> {
+    let text = path.to_string_lossy();
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    text.split(['\\', '/'])
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn matches(pattern: &str, name: &str) -> bool {
+    match pattern {
+        "*" => true,
+        "*:" => name.len() == 2 && name.ends_with(':'),
+        _ => pattern.eq_ignore_ascii_case(name),
+    }
+}
+
+/// Nœuds de `tree` désignés par `pattern`.
+fn resolve(tree: &Tree, root: &[String], pattern: &[&str]) -> Vec<NodeId> {
+    let common = root.len().min(pattern.len());
+    if !root[..common]
+        .iter()
+        .zip(&pattern[..common])
+        .all(|(name, pat)| matches(pat, name))
+    {
+        return Vec::new();
+    }
+    let mut frontier = vec![NodeId::ROOT];
+    for pat in &pattern[common..] {
+        frontier = frontier
+            .iter()
+            .flat_map(|&id| tree.children(id))
+            .filter(|&child| {
+                let node = tree.get(child);
+                node.is_dir() && matches(pat, &node.name().to_string_lossy())
+            })
+            .collect();
+        if frontier.is_empty() {
+            break;
+        }
+    }
+    frontier.retain(|&id| tree.get(id).allocated > 0);
+    frontier
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Node, NodeFlags, Totals};
+    use std::ffi::OsStr;
+    use std::path::PathBuf;
+
+    /// Arbre construit à la main : `(chemin relatif à la racine, taille)` des fichiers.
+    fn tree(root: &str, files: &[(&str, u64)]) -> Tree {
+        let mut tree = Tree::new(PathBuf::from(root), None);
+        for (path, size) in files {
+            let parts: Vec<&str> = path.split('/').collect();
+            let mut parent = NodeId::ROOT;
+            for (i, part) in parts.iter().enumerate() {
+                let last = i + 1 == parts.len();
+                let existing = tree
+                    .children(parent)
+                    .find(|&c| tree.get(c).name() == OsStr::new(part));
+                parent = match existing {
+                    Some(id) => id,
+                    None => {
+                        let flags = if last {
+                            NodeFlags::empty()
+                        } else {
+                            NodeFlags::DIR
+                        };
+                        let mut node = Node::new(OsStr::new(part).into(), flags);
+                        let mut totals = Totals {
+                            dirs: 1,
+                            ..Totals::default()
+                        };
+                        if last {
+                            node.logical = *size;
+                            node.allocated = *size;
+                            totals = Totals {
+                                logical: *size,
+                                allocated: *size,
+                                files: 1,
+                                dirs: 0,
+                            };
+                        }
+                        let previous = tree.children(parent).last();
+                        let id = tree
+                            .try_append_child(parent, previous, node)
+                            .expect("ajout");
+                        tree.add_to_ancestors(parent, totals);
+                        id
+                    }
+                };
+            }
+        }
+        tree
+    }
+
+    fn summary(tree: &Tree) -> Vec<(Category, u64, usize)> {
+        find(tree)
+            .iter()
+            .map(|f| (f.category, f.allocated, f.items.len()))
+            .collect()
+    }
+
+    #[test]
+    fn known_places_are_found_from_the_whole_disk() {
+        let disk = tree(
+            r"C:\",
+            &[
+                ("Windows/Temp/a.tmp", 100),
+                ("Users/Jean/AppData/Local/Temp/b.tmp", 200),
+                ("Users/Marie/AppData/Local/temp/c.tmp", 50),
+                (
+                    "Users/Jean/AppData/Local/Google/Chrome/User Data/Default/Cache/x",
+                    1000,
+                ),
+                (
+                    "Users/Jean/AppData/Local/Google/Chrome/User Data/Profile 1/Code Cache/y",
+                    10,
+                ),
+                ("Users/Jean/AppData/Roaming/Microsoft/Teams/Cache/z", 70),
+                ("$Recycle.Bin/S-1-5-21/old.docx", 400),
+                ("Windows.old/Windows/w", 5000),
+                ("Windows/SoftwareDistribution/Download/u.cab", 300),
+                ("Users/Jean/Documents/rapport.docx", 9999),
+            ],
+        );
+        assert_eq!(
+            summary(&disk),
+            [
+                (Category::WindowsOld, 5000, 1),
+                (Category::Temp, 350, 3),
+                (Category::WindowsUpdate, 300, 1),
+                (Category::RecycleBin, 400, 1),
+                (Category::BrowserCache, 1010, 2),
+                (Category::TeamsCache, 70, 1),
+            ]
+        );
+        assert_eq!(total(&find(&disk)), 7130);
+    }
+
+    #[test]
+    fn a_folder_scan_finds_what_is_below_it_or_counts_itself() {
+        let home = tree(
+            r"C:\Users\Jean",
+            &[("AppData/Local/Temp/b.tmp", 200), ("Documents/d.docx", 5)],
+        );
+        assert_eq!(summary(&home), [(Category::Temp, 200, 1)]);
+        let temp = tree(r"C:\Windows\Temp", &[("a.tmp", 100)]);
+        assert_eq!(summary(&temp), [(Category::Temp, 100, 1)]);
+        let elsewhere = tree(r"D:\Photos", &[("Temp/a.jpg", 100)]);
+        assert!(find(&elsewhere).is_empty());
+    }
+
+    #[test]
+    fn linux_caches_trash_and_packages_are_found() {
+        let disk = tree(
+            "/",
+            &[
+                ("home/raphael/.cache/thumbnails/t.png", 30),
+                ("home/raphael/.local/share/Trash/files/old.txt", 20),
+                ("var/cache/pacman/pkg/linux.pkg.tar.zst", 500),
+                ("var/log/journal/abc/system.journal", 80),
+                ("home/raphael/Documents/x", 1),
+            ],
+        );
+        assert_eq!(
+            summary(&disk),
+            [
+                (Category::RecycleBin, 20, 1),
+                (Category::AppCache, 30, 1),
+                (Category::PackageCache, 500, 1),
+                (Category::Journal, 80, 1),
+            ]
+        );
+    }
+}

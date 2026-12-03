@@ -35,6 +35,27 @@ pub fn open(path: &Path) {
     });
 }
 
+/// Ouvre le Nettoyage de disque de Windows sur le lecteur de `root` (`cleanmgr /d C`).
+/// Sans objet ailleurs.
+pub fn open_disk_cleanup(root: &Path) {
+    let drive = root
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .chars()
+        .next()
+        .filter(char::is_ascii_alphabetic);
+    let mut command = std::process::Command::new("cleanmgr.exe");
+    if let Some(letter) = drive {
+        command.arg("/d").arg(letter.to_string());
+    }
+    let _ = command.spawn();
+}
+
+/// Ouvre la Protection du système de Windows (points de restauration).
+pub fn open_system_protection() {
+    let _ = std::process::Command::new("SystemPropertiesProtection.exe").spawn();
+}
+
 #[cfg(windows)]
 fn reveal_selected(path: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;

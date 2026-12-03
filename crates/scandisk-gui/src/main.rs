@@ -1,6 +1,6 @@
 //! ScanDisk : analyse graphique de l'occupation disque (Linux et Windows).
 //!
-//! Usage : `scandisk [--types|--ages|--search|--duplicates|--migration|--reports]
+//! Usage : `scandisk [--types|--ages|--search|--duplicates|--migration|--cleanup|--reports]
 //! [--compare ANCIENNE.scandisk] [--verify-copy COPIE [--verify-content]]
 //! [dossier | smb://serveur/partage | analyse.scandisk]` — sans argument, affiche la liste
 //! des lecteurs ; un fichier `.scandisk` est rouvert ; les options ouvrent directement
@@ -14,6 +14,7 @@ mod age_view;
 mod app;
 mod changes_view;
 mod chart_view;
+mod cleanup_view;
 mod disk;
 mod duplicates_view;
 mod file_list;
@@ -123,6 +124,7 @@ impl Launch {
                 "--search" => launch.start_tab = app::Tab::Search,
                 "--duplicates" => launch.start_tab = app::Tab::Duplicates,
                 "--migration" => launch.start_tab = app::Tab::Migration,
+                "--cleanup" => launch.start_tab = app::Tab::Cleanup,
                 "--reports" => launch.start_tab = app::Tab::Reports,
                 _ => launch.initial = Some(PathBuf::from(arg)),
             }

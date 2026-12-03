@@ -81,7 +81,7 @@ scandisk-cli /srv/ancien --verify-copy /mnt/nouveau --verify-content
 
 Un partage réseau s'analyse par son chemin (`\\serveur\partage` sous Windows, point de montage sous Linux) ou par son adresse `smb://serveur/partage`, avec l'interface comme avec `scandisk-cli`. Sous Windows, l'adresse devient `\\serveur\partage`. Sous Linux, ScanDisk prend le partage déjà ouvert par le gestionnaire de fichiers (gvfs, kio-fuse) ou monté en CIFS ; sinon, il demande de l'ouvrir d'abord, sans le monter lui-même.
 
-Options : `--depth`, `--top` (10 par défaut), `--json`, `--csv`, `--html`, `--pdf` (`-` écrit JSON et CSV sur la sortie standard), `--full-tree`, `--with-files`, `--tree-depth`, `--save`, `--compare`, `--cross-mounts`, `--follow-links`, `--decimal`, `--allocated`, `--threads`, `--show-errors`, `--types`, `--ages`, `--duplicates`, `--copy-issues`, `--copy-time`, `--verify-copy`, `--verify-content`, `--pattern`, `--min-size`, `--older-than`, `--newer-than`, `--no-mft`, `--quiet`. Détail : `scandisk-cli --help`.
+Options : `--depth`, `--top` (10 par défaut), `--json`, `--csv`, `--html`, `--pdf` (`-` écrit JSON et CSV sur la sortie standard), `--full-tree`, `--with-files`, `--tree-depth`, `--save`, `--compare`, `--cross-mounts`, `--follow-links`, `--decimal`, `--allocated`, `--threads`, `--show-errors`, `--types`, `--ages`, `--duplicates`, `--copy-issues`, `--copy-time`, `--verify-copy`, `--verify-content`, `--cleanup`, `--pattern`, `--min-size`, `--older-than`, `--newer-than`, `--no-mft`, `--quiet`. Détail : `scandisk-cli --help`.
 
 ## Développement
 

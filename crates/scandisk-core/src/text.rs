@@ -308,6 +308,8 @@ pub const CLI_ARG_COPY_ISSUES: &str = "Lister les problèmes de copie avant une 
 pub const CLI_COPY_TITLE: &str = "Problèmes de copie";
 pub const CLI_ARG_COPY_TIME: &str = "Estimer la durée de copie du dossier analysé : clé USB 3 et réseau 1 Gbit/s (100 Mo/s, plus un temps fixe par fichier)";
 pub const CLI_COPY_TIME_TITLE: &str = "Durée de copie estimée";
+pub const CLI_ARG_CLEANUP: &str = "Chiffrer ce qui peut partir sans risque : fichiers temporaires, caches, corbeille, Windows.old, fichiers de Windows Update…";
+pub const CLI_CLEANUP_TITLE: &str = "Ce qui peut partir";
 pub const CLI_ARG_VERIFY_COPY: &str = "Vérifier une copie du dossier analysé : éléments absents, en plus, de taille ou de date différente";
 pub const CLI_ARG_VERIFY_CONTENT: &str = "Avec --verify-copy : relire aussi le contenu des fichiers de même taille et de même date (plus lent)";
 pub const CLI_VERIFY_TITLE: &str = "Vérification de la copie";
@@ -563,6 +565,48 @@ pub const COPY_BAD_NAMES: &str = "Noms refusés par OneDrive";
 pub const COPY_BAD_NAMES_HINT: &str = "OneDrive et SharePoint refusent ces noms : caractères \" * : < > ? / \\ |, espace au début ou à la fin, point à la fin, noms réservés (CON, NUL, COM1…), fichiers temporaires d'Office (~$).";
 pub const COPY_UNREADABLE: &str = "Éléments illisibles";
 pub const COPY_TIME_UNDER_A_MINUTE: &str = "moins d'une minute";
+
+// --- Nettoyage : ce qui peut partir (D1) ---------------------------------------------------
+
+pub const CLEAN_TEMP: &str = "Fichiers temporaires";
+pub const CLEAN_TEMP_HINT: &str = "Fichiers laissés par Windows et les programmes (dossiers Temp). Le Nettoyage de disque les supprime sans risque ; les fichiers encore ouverts restent en place.";
+pub const CLEAN_BROWSERS: &str = "Caches des navigateurs";
+pub const CLEAN_BROWSERS_HINT: &str = "Copies de pages web gardées par Chrome, Edge, Brave et Firefox. Elles se vident dans chaque navigateur : Paramètres › Confidentialité › Effacer les données de navigation › Images et fichiers en cache. Les mots de passe et l'historique ne sont pas touchés.";
+pub const CLEAN_TEAMS: &str = "Cache de Teams";
+pub const CLEAN_TEAMS_HINT: &str = "Fichiers temporaires de Microsoft Teams. Quitter Teams (y compris dans la zone de notification), puis supprimer ces dossiers ; Teams les recrée au démarrage. Pour le nouveau Teams : Paramètres de Windows › Applications › Teams › Options avancées › Réinitialiser.";
+pub const CLEAN_RECYCLE_BIN: &str = "Corbeille";
+pub const CLEAN_RECYCLE_BIN_HINT: &str = "Fichiers supprimés mais encore récupérables. Vider la corbeille les efface définitivement : vérifiez d'abord avec l'utilisateur qu'il n'y a rien à récupérer.";
+pub const CLEAN_WINDOWS_OLD: &str = "Ancienne installation de Windows";
+pub const CLEAN_WINDOWS_OLD_HINT: &str = "Windows.old garde la version précédente de Windows après une mise à jour majeure, pour revenir en arrière pendant 10 jours. Ensuite, le Nettoyage de disque l'enlève : « Nettoyer les fichiers système », puis « Installation(s) précédente(s) de Windows ».";
+pub const CLEAN_UPDATES: &str = "Fichiers de Windows Update";
+pub const CLEAN_UPDATES_HINT: &str = "Mises à jour déjà téléchargées et installées. Le Nettoyage de disque les enlève : « Nettoyer les fichiers système », puis « Nettoyage de Windows Update ».";
+pub const CLEAN_RESTORE_POINTS: &str = "Points de restauration";
+pub const CLEAN_RESTORE_POINTS_HINT: &str = "System Volume Information contient les points de restauration et les clichés instantanés. Le dernier point est utile en cas de panne : supprimer seulement les anciens (Protection du système › Configurer, ou Nettoyage de disque › Autres options). Sans droits administrateur, la taille n'est souvent pas lisible.";
+pub const CLEAN_APP_CACHE: &str = "Caches des applications";
+pub const CLEAN_APP_CACHE_HINT: &str = "Dossier ~/.cache : vignettes, caches des navigateurs et des applications, qui se recréent au besoin. Fermer les applications, puis vider le dossier, ou utiliser BleachBit.";
+pub const CLEAN_PACKAGES: &str = "Cache des paquets";
+pub const CLEAN_PACKAGES_HINT: &str = "Paquets déjà installés gardés par le gestionnaire de paquets. Arch : « paccache -rk1 » ; Debian, Ubuntu : « sudo apt clean » ; Fedora : « sudo dnf clean packages ».";
+pub const CLEAN_JOURNAL: &str = "Journal du système";
+pub const CLEAN_JOURNAL_HINT: &str =
+    "Journaux de systemd. « sudo journalctl --vacuum-size=200M » garde les 200 derniers Mo.";
+
+pub const GUI_NAV_CLEANUP: &str = "Nettoyage";
+pub const GUI_CLEAN_WAIT: &str = "Ce qui peut partir sera chiffré à la fin de l'analyse.";
+pub const GUI_CLEAN_NONE: &str = "Rien à libérer ici";
+pub const GUI_CLEAN_NONE_DETAIL: &str = "Aucun emplacement connu (fichiers temporaires, caches, corbeille, Windows.old…) dans le dossier analysé. Analysez le disque entier pour tout trouver.";
+pub const GUI_CLEAN_TOTAL: &str = "peuvent partir sans risque";
+pub const GUI_CLEAN_INTRO: &str = "ScanDisk chiffre et explique ; il ne supprime rien lui-même, sauf la corbeille si vous le demandez. Le Nettoyage de disque de Windows se charge du reste.";
+pub const GUI_CLEAN_OPEN_CLEANMGR: &str = "Ouvrir le Nettoyage de disque";
+pub const GUI_CLEAN_OPEN_PROTECTION: &str = "Ouvrir la Protection du système";
+pub const GUI_CLEAN_COL_WHAT: &str = "Ce qui peut partir";
+pub const GUI_CLEAN_COL_SIZE: &str = "Dossiers";
+pub const GUI_CLEAN_EMPTY: &str = "Vider la corbeille…";
+pub const GUI_CLEAN_EMPTY_CONFIRM: &str = "Vider définitivement la corbeille";
+pub const GUI_CLEAN_EMPTY_YES: &str = "Vider";
+pub const GUI_CLEAN_EMPTY_NO: &str = "Annuler";
+pub const GUI_CLEAN_EMPTYING: &str = "Vidage de la corbeille…";
+pub const GUI_CLEAN_EMPTIED: &str = "Corbeille vidée.";
+pub const GUI_CLEAN_EMPTY_FAILED: &str = "La corbeille n'a pas pu être vidée";
 
 // --- Migration : vérification d'une copie ------------------------------------------------
 

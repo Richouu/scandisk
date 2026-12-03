@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE, NO_ERROR,
+    CloseHandle, E_UNEXPECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE, NO_ERROR,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_COMPRESSION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
@@ -49,7 +49,7 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, OpenProcessToken,
 };
 use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::{SHERB_NOCONFIRMATION, SHEmptyRecycleBinW, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 // Attributs de fichier utiles (valeurs documentées par Microsoft, `winnt.h`).
@@ -738,6 +738,29 @@ pub fn machine() -> Machine {
 /// session.
 pub fn smb_share_path(server: &str, share: &str) -> Option<PathBuf> {
     Some(PathBuf::from(format!(r"\\{server}\{share}")))
+}
+
+/// Vide la corbeille du lecteur de `root` (`SHEmptyRecycleBinW`, sans la confirmation
+/// de Windows : ScanDisk a déjà demandé la sienne). Une corbeille déjà vide n'est pas
+/// une erreur.
+pub fn empty_recycle_bin(root: &Path) -> std::io::Result<()> {
+    let text = root.to_string_lossy();
+    let drive = text
+        .trim_start_matches(r"\\?\")
+        .get(..2)
+        .filter(|d| d.ends_with(':'))
+        .map(|d| format!("{d}\\"));
+    let wide = drive.as_deref().map(wide_str);
+    let target = wide.as_ref().map_or(ptr::null(), |w| w.as_ptr());
+    // SAFETY: chaîne UTF-16 terminée par NUL vivante pendant l'appel (ou nulle : toutes
+    // les corbeilles) ; pas de fenêtre parente.
+    let result = unsafe { SHEmptyRecycleBinW(ptr::null_mut(), target, SHERB_NOCONFIRMATION) };
+    // E_UNEXPECTED : corbeille déjà vide.
+    if result >= 0 || result == E_UNEXPECTED {
+        Ok(())
+    } else {
+        Err(std::io::Error::from_raw_os_error(result))
+    }
 }
 
 // --- Droits administrateur ------------------------------------------------------------

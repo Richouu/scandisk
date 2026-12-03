@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use scandisk_core::analysis::{error_nodes, sorted_children};
 use scandisk_core::categories::type_stats;
+use scandisk_core::cleanup;
 use scandisk_core::compare::{ChangeKind, CompareOptions, DiffNode, compare};
 use scandisk_core::copy_check::{self, Mismatch};
 use scandisk_core::copy_estimate::{self, CopyRate};
@@ -89,6 +90,8 @@ struct Args {
     copy_issues: bool,
     #[arg(long, help = text::CLI_ARG_COPY_TIME)]
     copy_time: bool,
+    #[arg(long, help = text::CLI_ARG_CLEANUP)]
+    cleanup: bool,
     #[arg(long, value_name = "MOTIF", help = text::CLI_ARG_PATTERN)]
     pattern: Option<String>,
     #[arg(long, value_name = "TAILLE", value_parser = parse_size_arg, help = text::CLI_ARG_MIN_SIZE)]
@@ -406,6 +409,9 @@ fn print_report(
     }
     if args.copy_time {
         print_copy_time(&mut out, tree, view)?;
+    }
+    if args.cleanup {
+        print_cleanup(&mut out, tree, view)?;
     }
     if args.top > 0 {
         print_top(&mut out, tree, args.top, &file_filter(args), view)?;
@@ -834,6 +840,50 @@ fn print_copy_issues(out: &mut impl Write, tree: &Tree, view: &View) -> io::Resu
     }
     Ok(())
 }
+
+/// Ce qui peut partir sans risque, par catégorie, avec ses plus gros dossiers.
+fn print_cleanup(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> {
+    let found = cleanup::find(tree);
+    write!(out, "\n{}", text::CLI_CLEANUP_TITLE)?;
+    if found.is_empty() {
+        writeln!(out, " : {}", text::CLI_COPY_NONE)?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        " : {} {}",
+        view.size(cleanup::total(&found)),
+        text::GUI_CLEAN_TOTAL
+    )?;
+    for entry in &found {
+        writeln!(
+            out,
+            "  {:>11}  {}",
+            view.size(entry.allocated),
+            entry.category.label()
+        )?;
+        for &id in entry.items.iter().take(CLEANUP_SHOWN) {
+            writeln!(
+                out,
+                "  {:>11}    {}",
+                view.size(tree.get(id).allocated),
+                tree.path(id).display()
+            )?;
+        }
+        if entry.items.len() > CLEANUP_SHOWN {
+            writeln!(
+                out,
+                "               … {} {}",
+                entry.items.len() - CLEANUP_SHOWN,
+                text::CLI_COPY_MORE
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Dossiers listés par catégorie de nettoyage.
+const CLEANUP_SHOWN: usize = 5;
 
 /// Durée estimée de la copie de tout le dossier analysé, aux débits par défaut.
 fn print_copy_time(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> {

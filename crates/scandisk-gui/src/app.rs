@@ -31,6 +31,7 @@ use crate::actions;
 use crate::age_view::AgeView;
 use crate::changes_view::{ChangesView, Comparison};
 use crate::chart_view::{ChartEvent, ChartMode, ChartView};
+use crate::cleanup_view::CleanupView;
 use crate::disk::DiskInfo;
 use crate::duplicates_view::DuplicatesView;
 use crate::format;
@@ -75,6 +76,7 @@ pub enum Tab {
     Search,
     Duplicates,
     Migration,
+    Cleanup,
     Changes,
     Reports,
 }
@@ -86,6 +88,7 @@ struct Session {
     types: TypesView,
     ages: AgeView,
     migration: MigrationView,
+    cleanup: CleanupView,
     search: SearchView,
     duplicates: DuplicatesView,
     treemap: TreemapView,
@@ -132,6 +135,7 @@ impl Session {
             types: TypesView::default(),
             ages: AgeView::default(),
             migration: MigrationView::default(),
+            cleanup: CleanupView::default(),
             search: SearchView::default(),
             duplicates: DuplicatesView::with_min_size(prefs.duplicates_min_size.clone()),
             treemap: TreemapView::default(),
@@ -174,6 +178,7 @@ impl Session {
         self.types.invalidate();
         self.ages.invalidate();
         self.migration.invalidate();
+        self.cleanup.invalidate();
         self.search.invalidate();
         self.treemap.invalidate();
         self.chart.invalidate();
@@ -864,6 +869,7 @@ impl ScanDiskApp {
                 session.types.list.forget(id);
                 session.ages.list.forget(id);
                 session.migration.list.forget(id);
+                session.cleanup.list.forget(id);
                 session.search.list.forget(id);
                 session.duplicates.forget(id);
                 self.info(format!("{} {}", text::GUI_TRASH_DONE, path.display()));
@@ -1325,6 +1331,11 @@ impl ScanDiskApp {
                                 menu,
                                 &mut view_actions,
                             );
+                        }
+                        Tab::Cleanup => {
+                            session
+                                .cleanup
+                                .show(ui, &tree, self.display, menu, &mut view_actions);
                         }
                         Tab::Reports => {}
                     }
@@ -2780,6 +2791,7 @@ mod tests {
             Tab::Search,
             Tab::Duplicates,
             Tab::Migration,
+            Tab::Cleanup,
             Tab::Tree,
         ] {
             h.app.session.as_mut().expect("session").tab = tab;

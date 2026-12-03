@@ -6,6 +6,7 @@
 pub mod analysis;
 pub mod categories;
 pub mod chart;
+pub mod cleanup;
 pub mod compare;
 pub mod copy_check;
 pub mod copy_estimate;
