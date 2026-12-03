@@ -16,7 +16,8 @@ Prérequis
 ---------
 glibc 2.35 ou plus récente : Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à
 jour, ou plus récent. L'interface utilise les bibliothèques graphiques déjà présentes sur un
-bureau : Wayland ou X11, libxkbcommon, et Vulkan ou OpenGL.
+bureau : Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), et Vulkan ou
+OpenGL.
 
 Exemples en ligne de commande
 -----------------------------

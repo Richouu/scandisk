@@ -23,7 +23,7 @@ Une analyse enregistrée sert à consulter et comparer, pas à agir : la mise à
 
 ### Version portable (aucune installation)
 
-- **Linux x86-64** : extraire `scandisk-<version>-linux-x64-portable.tar.gz`, lancer `./scandisk` (interface) ou `./scandisk-cli`. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon, Vulkan ou OpenGL.
+- **Linux x86-64** : extraire `scandisk-<version>-linux-x64-portable.tar.gz`, lancer `./scandisk` (interface) ou `./scandisk-cli`. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
 - **Windows 10/11** : `scandisk-<version>-windows-x64.zip`, ou l'exécutable seul `scandisk-<version>-portable.exe`, à copier où l'on veut, clé USB comprise. Rien n'est écrit sur l'ordinateur du client : les préférences restent à côté de l'exécutable.
 - **Installateur Windows** : `scandisk-<version>-windows-x64-setup.exe` (Inno Setup). Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
 

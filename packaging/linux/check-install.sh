@@ -3,7 +3,7 @@
 echo "--- vérifications"
 missing=$(ldd /usr/bin/scandisk /usr/bin/scandisk-cli | grep -c 'not found' || true)
 [ "$missing" = 0 ] || { echo "bibliothèques manquantes"; exit 1; }
-for lib in libwayland-client.so.0 libxkbcommon.so.0 libEGL.so.1 libvulkan.so.1 libX11.so.6 libXcursor.so.1; do
+for lib in libwayland-client.so.0 libxkbcommon.so.0 libxkbcommon-x11.so.0 libEGL.so.1 libvulkan.so.1 libX11.so.6 libXcursor.so.1 libXi.so.6 libXrandr.so.2; do
     ldconfig -p | grep -q "$lib" || { echo "absente : $lib (chargée à l'exécution)"; exit 1; }
 done
 echo "OK  bibliothèques"
