@@ -40,12 +40,13 @@ const DRIVE_HEIGHT: f32 = 48.0;
 const TEXT_LEFT: f32 = 34.0;
 
 /// Écrans d'une analyse, dans l'ordre de la barre latérale.
-const SCREENS: [(Tab, Icon, &str); 7] = [
+const SCREENS: [(Tab, Icon, &str); 8] = [
     (Tab::Tree, Icon::Tree, text::GUI_NAV_OVERVIEW),
     (Tab::Types, Icon::Grid, text::GUI_NAV_TYPES),
     (Tab::Ages, Icon::Clock, text::GUI_NAV_AGES),
     (Tab::Search, Icon::Search, text::GUI_NAV_SEARCH),
     (Tab::Duplicates, Icon::Duplicates, text::GUI_NAV_DUPLICATES),
+    (Tab::Migration, Icon::Move, text::GUI_NAV_MIGRATION),
     (Tab::Changes, Icon::Compare, text::GUI_NAV_CHANGES),
     (Tab::Reports, Icon::Report, text::GUI_NAV_REPORTS),
 ];

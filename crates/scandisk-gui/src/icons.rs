@@ -50,6 +50,7 @@ pub enum Icon {
     ZoomIn,
     ZoomOut,
     Close,
+    Move,
     Up,
     Info,
     Settings,
@@ -336,6 +337,11 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Close => {
             pen.line(&[pos2(4.0, 4.0), pos2(12.0, 12.0)]);
             pen.line(&[pos2(12.0, 4.0), pos2(4.0, 12.0)]);
+        }
+        Icon::Move => {
+            pen.round_rect(pos2(1.5, 4.5), pos2(8.5, 11.5), 1.5);
+            pen.line(&[pos2(6.0, 8.0), pos2(14.5, 8.0)]);
+            pen.line(&[pos2(11.5, 5.0), pos2(14.5, 8.0), pos2(11.5, 11.0)]);
         }
         Icon::Up => {
             pen.line(&[pos2(8.0, 14.0), pos2(8.0, 2.5)]);
@@ -634,6 +640,7 @@ mod tests {
             Icon::ZoomIn,
             Icon::ZoomOut,
             Icon::Close,
+            Icon::Move,
             Icon::Up,
             Icon::Info,
             Icon::Settings,

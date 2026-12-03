@@ -12,6 +12,7 @@ use clap::Parser;
 use scandisk_core::analysis::{error_nodes, sorted_children};
 use scandisk_core::categories::type_stats;
 use scandisk_core::compare::{ChangeKind, CompareOptions, DiffNode, compare};
+use scandisk_core::copy_issues;
 use scandisk_core::duplicates::{
     DuplicateOptions, DuplicateProgress, DuplicateReport, collect_candidates, find_duplicates,
 };
@@ -78,6 +79,8 @@ struct Args {
     ages: bool,
     #[arg(long, help = text::CLI_ARG_DUPLICATES)]
     duplicates: bool,
+    #[arg(long, help = text::CLI_ARG_COPY_ISSUES)]
+    copy_issues: bool,
     #[arg(long, value_name = "MOTIF", help = text::CLI_ARG_PATTERN)]
     pattern: Option<String>,
     #[arg(long, value_name = "TAILLE", value_parser = parse_size_arg, help = text::CLI_ARG_MIN_SIZE)]
@@ -386,6 +389,9 @@ fn print_report(
     if args.ages {
         print_ages(&mut out, tree, view)?;
     }
+    if args.copy_issues {
+        print_copy_issues(&mut out, tree, view)?;
+    }
     if args.top > 0 {
         print_top(&mut out, tree, args.top, &file_filter(args), view)?;
     }
@@ -687,6 +693,47 @@ fn print_ages(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> 
             total.files,
             bucket.label()
         )?;
+    }
+    Ok(())
+}
+
+/// Éléments listés par type de problème de copie ; les autres sont seulement comptés.
+const COPY_ISSUES_SHOWN: usize = 20;
+
+fn print_copy_issues(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> {
+    let issues = copy_issues::find(tree, NodeId::ROOT);
+    write!(out, "\n{}", text::CLI_COPY_TITLE)?;
+    if issues.is_empty() {
+        writeln!(out, " : {}", text::CLI_COPY_NONE)?;
+        return Ok(());
+    }
+    writeln!(out)?;
+    for (label, items, by_length) in [
+        (text::COPY_LONG_PATHS, &issues.long_paths, true),
+        (text::COPY_LARGE_FILES, &issues.large_files, false),
+        (text::COPY_BAD_NAMES, &issues.bad_names, false),
+        (text::COPY_UNREADABLE, &issues.unreadable, false),
+    ] {
+        if items.is_empty() {
+            continue;
+        }
+        writeln!(out, "  {label} ({})", items.len())?;
+        for &id in items.iter().take(COPY_ISSUES_SHOWN) {
+            let detail = if by_length {
+                format!("{} car.", copy_issues::path_chars(tree, id))
+            } else {
+                view.size(tree.get(id).logical)
+            };
+            writeln!(out, "    {detail:>11}  {}", tree.path(id).display())?;
+        }
+        if items.len() > COPY_ISSUES_SHOWN {
+            writeln!(
+                out,
+                "    … {} {}",
+                items.len() - COPY_ISSUES_SHOWN,
+                text::CLI_COPY_MORE
+            )?;
+        }
     }
     Ok(())
 }

@@ -37,6 +37,7 @@ use crate::format;
 use crate::help;
 use crate::home::{self, HomeAction};
 use crate::icons::{self, Icon};
+use crate::migration_view::MigrationView;
 use crate::prefs::{Prefs, ThemeChoice};
 use crate::search_view::SearchView;
 use crate::style;
@@ -73,6 +74,7 @@ pub enum Tab {
     Ages,
     Search,
     Duplicates,
+    Migration,
     Changes,
     Reports,
 }
@@ -83,6 +85,7 @@ struct Session {
     view: TreeView,
     types: TypesView,
     ages: AgeView,
+    migration: MigrationView,
     search: SearchView,
     duplicates: DuplicatesView,
     treemap: TreemapView,
@@ -128,6 +131,7 @@ impl Session {
             view: TreeView::default(),
             types: TypesView::default(),
             ages: AgeView::default(),
+            migration: MigrationView::default(),
             search: SearchView::default(),
             duplicates: DuplicatesView::with_min_size(prefs.duplicates_min_size.clone()),
             treemap: TreemapView::default(),
@@ -169,6 +173,7 @@ impl Session {
         self.view.invalidate();
         self.types.invalidate();
         self.ages.invalidate();
+        self.migration.invalidate();
         self.search.invalidate();
         self.treemap.invalidate();
         self.chart.invalidate();
@@ -820,6 +825,7 @@ impl ScanDiskApp {
                 session.tree_changed();
                 session.types.list.forget(id);
                 session.ages.list.forget(id);
+                session.migration.list.forget(id);
                 session.search.list.forget(id);
                 session.duplicates.forget(id);
                 self.info(format!("{} {}", text::GUI_TRASH_DONE, path.display()));
@@ -1263,6 +1269,15 @@ impl ScanDiskApp {
                             session
                                 .types
                                 .show(ui, &tree, self.display, menu, &mut view_actions);
+                        }
+                        Tab::Migration => {
+                            session.migration.show(
+                                ui,
+                                &tree,
+                                self.display,
+                                menu,
+                                &mut view_actions,
+                            );
                         }
                         Tab::Reports => {}
                     }
@@ -2188,6 +2203,51 @@ mod tests {
     }
 
     #[test]
+    fn migration_screen_lists_copy_problems_by_kind() {
+        use crate::migration_view::Issue;
+        let clean = sample_dir("migration-rien");
+        let mut h = Harness::new(&clean);
+        h.app.session.as_mut().expect("session").tab = Tab::Migration;
+        h.frame(vec![]);
+        assert!(h.session().migration.issue_rects.is_empty(), "état vide");
+        fs::remove_dir_all(&clean).expect("nettoyage");
+
+        let dir = sample_dir("migration");
+        let long = dir.join("a".repeat(200)).join("b".repeat(200));
+        fs::create_dir_all(&long).expect("création");
+        fs::write(long.join("dedans.txt"), b"x").expect("écriture");
+        fs::write(dir.join("devis?.txt"), b"x").expect("écriture");
+        let mut h = Harness::new(&dir);
+        h.app.session.as_mut().expect("session").tab = Tab::Migration;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let names = |h: &Harness| -> Vec<String> {
+            let tree = h.session().lock();
+            h.session()
+                .migration
+                .list
+                .rects
+                .iter()
+                .map(|(id, _)| tree.get(*id).name().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(h.session().migration.selected, Some(Issue::LongPaths));
+        assert_eq!(names(&h), ["b".repeat(200)]);
+        let bad_names = h
+            .session()
+            .migration
+            .issue_rects
+            .iter()
+            .find(|(issue, _)| *issue == Issue::BadNames)
+            .expect("ligne")
+            .1;
+        h.click(bad_names.center(), PointerButton::Primary);
+        h.frame(vec![]);
+        assert_eq!(names(&h), ["devis?.txt"]);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
     fn ages_and_search_tabs() {
         use scandisk_core::filter::AgeBucket;
         let dir = sample_dir("ages-search");
@@ -2523,6 +2583,7 @@ mod tests {
             Tab::Ages,
             Tab::Search,
             Tab::Duplicates,
+            Tab::Migration,
             Tab::Tree,
         ] {
             h.app.session.as_mut().expect("session").tab = tab;

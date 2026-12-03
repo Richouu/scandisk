@@ -300,6 +300,10 @@ pub const AGE_1_3_YEARS: &str = "1 à 3 ans";
 pub const AGE_MORE_3_YEARS: &str = "Plus de 3 ans";
 pub const AGE_UNKNOWN: &str = "Date inconnue";
 pub const CLI_ARG_AGES: &str = "Afficher la répartition par âge de dernière modification";
+pub const CLI_ARG_COPY_ISSUES: &str = "Lister les problèmes de copie avant une migration : chemins de plus de 259 caractères, fichiers de plus de 4 Gio (FAT32), noms refusés par OneDrive, éléments illisibles";
+pub const CLI_COPY_TITLE: &str = "Problèmes de copie";
+pub const CLI_COPY_NONE: &str = "aucun";
+pub const CLI_COPY_MORE: &str = "autres";
 pub const CLI_ARG_PATTERN: &str =
     "Ne lister (--top) que les fichiers dont le nom correspond : *.log, IMG_????.jpg, *.pst;*.ost…";
 pub const CLI_ARG_MIN_SIZE: &str =
@@ -516,6 +520,27 @@ pub const GUI_NAV_SEARCH: &str = "Recherche";
 pub const GUI_NAV_DUPLICATES: &str = "Doublons";
 pub const GUI_NAV_CHANGES: &str = "Évolution";
 pub const GUI_NAV_REPORTS: &str = "Rapports";
+pub const GUI_NAV_MIGRATION: &str = "Migration";
+
+// --- Migration : problèmes de copie ------------------------------------------------------
+
+pub const GUI_COPY_TITLE: &str = "Problèmes de copie";
+pub const GUI_COPY_WAIT: &str = "Les problèmes de copie seront cherchés à la fin de l'analyse.";
+pub const GUI_COPY_NONE: &str = "Aucun problème de copie";
+pub const GUI_COPY_NONE_DETAIL: &str =
+    "Chemins, tailles et noms conviennent à Windows, à une clé en FAT32 et à OneDrive.";
+pub const GUI_COPY_PICK: &str = "Sélectionnez un problème pour voir les éléments concernés.";
+pub const GUI_COL_PROBLEM: &str = "Problème";
+pub const GUI_COL_ITEMS: &str = "Éléments";
+pub const COPY_LONG_PATHS: &str = "Chemins de plus de 259 caractères";
+pub const COPY_LONG_PATHS_HINT: &str = "L'Explorateur et beaucoup d'outils de copie s'arrêtent sur ces chemins (tout le contenu des dossiers listés est touché). Raccourcir un nom de dossier, ou copier avec robocopy.";
+pub const COPY_LARGE_FILES: &str = "Fichiers de plus de 4 Gio";
+pub const COPY_LARGE_FILES_HINT: &str =
+    "Une clé ou un disque en FAT32 refuse ces fichiers : le formater en exFAT ou en NTFS.";
+pub const COPY_BAD_NAMES: &str = "Noms refusés par OneDrive";
+pub const COPY_BAD_NAMES_HINT: &str = "OneDrive et SharePoint refusent ces noms : caractères \" * : < > ? / \\ |, espace au début ou à la fin, point à la fin, noms réservés (CON, NUL, COM1…), fichiers temporaires d'Office (~$).";
+pub const COPY_UNREADABLE: &str = "Éléments illisibles";
+pub const COPY_UNREADABLE_HINT: &str = "ScanDisk n'a pas pu les lire : une copie avec les mêmes droits échouera aussi. Relancer en administrateur, ou vérifier les autorisations.";
 pub const GUI_SIDE_DRIVES: &str = "Lecteurs";
 pub const GUI_SIDE_DRIVES_REFRESH: &str = "Actualiser la liste des lecteurs";
 pub const GUI_SIDE_SAVED: &str = "Analyses enregistrées";
