@@ -2,8 +2,11 @@
 
 use std::collections::HashSet;
 use std::fs::{DirEntry, Metadata};
+use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use super::{FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind};
 use crate::health::{self, Health, Unavailable};
@@ -278,6 +281,10 @@ pub fn list_volumes() -> Vec<Volume> {
     volumes
 }
 
+/// Délai laissé à smartctl : un disque ou un pont USB qui ne répond plus le bloquerait
+/// jusqu'à ses propres délais (40 s observées).
+const SMARTCTL_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Santé du disque qui contient `path` : `smartctl -j -a -n standby` sur le disque entier
 /// (smartmontools, en root ; un disque en veille n'est pas réveillé).
 pub fn disk_health(path: &Path) -> Health {
@@ -294,15 +301,44 @@ pub fn disk_health(path: &Path) -> Health {
         .and_then(|dev| Some(dev.file_name()?.to_str()?.to_owned()))
         .ok_or(Unavailable::NotADisk)?;
     let disk = whole_disk(Path::new("/sys/class/block"), &name).ok_or(Unavailable::NotADisk)?;
-    let output = std::process::Command::new("smartctl")
+    let mut smartctl = Command::new("smartctl");
+    smartctl
         .args(["-j", "-a", "-n", "standby"])
-        .arg(Path::new("/dev").join(disk))
-        .output()
+        .arg(Path::new("/dev").join(disk));
+    let stdout = output_within(smartctl, SMARTCTL_TIMEOUT)
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => Unavailable::ToolMissing,
             _ => Unavailable::Unsupported,
-        })?;
-    health::from_smartctl_json(&String::from_utf8_lossy(&output.stdout))
+        })?
+        .ok_or(Unavailable::NoAnswer)?;
+    health::from_smartctl_json(&String::from_utf8_lossy(&stdout))
+}
+
+/// Sortie standard de `command`, ou `None` s'il n'a pas fini dans `limit` : il est alors
+/// arrêté.
+fn output_within(mut command: Command, limit: Duration) -> std::io::Result<Option<Vec<u8>>> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let reader = child.stdout.take().map(|mut out| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = out.read_to_end(&mut bytes);
+            bytes
+        })
+    });
+    let start = Instant::now();
+    while child.try_wait()?.is_none() {
+        if start.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(Some(reader.and_then(|r| r.join().ok()).unwrap_or_default()))
 }
 
 /// Disque entier sous un périphérique bloc (`sys` : `/sys/class/block`) : on remonte d'une
@@ -567,6 +603,29 @@ pub fn machine() -> Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_that_does_not_answer_is_stopped() {
+        let start = Instant::now();
+        let mut sleep = Command::new("sleep");
+        sleep.arg("30");
+        assert_eq!(
+            output_within(sleep, Duration::from_millis(300)).unwrap(),
+            None
+        );
+        assert!(start.elapsed() < Duration::from_secs(5));
+        let mut printf = Command::new("sh");
+        printf.args(["-c", "printf ok"]);
+        assert_eq!(
+            output_within(printf, Duration::from_secs(10)).unwrap(),
+            Some(b"ok".to_vec())
+        );
+        assert_eq!(
+            output_within(Command::new("absent-de-scandisk"), Duration::from_secs(1))
+                .map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::NotFound)
+        );
+    }
 
     #[test]
     fn whole_disk_climbs_from_partition_and_encrypted_volume() {

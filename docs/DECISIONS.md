@@ -523,6 +523,7 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 ## 2026-12-03 — 0.4.0, réserves sur la version finale
 
 - **Jamais « bonne » sans preuve** (D10, Linux) : une sortie de smartctl sans état (`smart_status.passed`, ou pour un NVMe l'avertissement critique de son journal) donnait « bonne », comme une table d'attributs ATA vide. Les deux donnent maintenant « non disponible ».
+- **smartctl limité à 10 s** (D10, Linux) : un smartctl qui ne répond plus (disque ou pont USB bloqué) retenait `--health` et la ligne de la barre latérale jusqu'aux délais du noyau, 40 s observées en recette. Il est arrêté au bout de 10 s, et la santé est « non disponible : le disque n'a pas répondu en 10 s ». Sans nouvelle crate : le processus est surveillé par `try_wait`, sa sortie lue dans un thread.
 
 ## Pistes pour une prochaine version
 
