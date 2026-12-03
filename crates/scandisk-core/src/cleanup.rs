@@ -313,9 +313,21 @@ pub fn shortcut(path: &Path) -> Option<Shortcut> {
     if disk_cleanup {
         return Some(Shortcut::DiskCleanup);
     }
-    let onedrive = WINDOWS_USERS.iter().copied().chain(["OneDrive*"]);
-    under(&onedrive.collect::<Vec<_>>()).then_some(Shortcut::FreeUpSpace)
+    let onedrive = match parts.as_slice() {
+        [drive, users, user, folder, ..] => {
+            matches("*:", drive)
+                && users.eq_ignore_ascii_case("Users")
+                && !SHARED_PROFILES.iter().any(|p| user.eq_ignore_ascii_case(p))
+                && (folder.eq_ignore_ascii_case("OneDrive") || matches("OneDrive - *", folder))
+        }
+        _ => false,
+    };
+    onedrive.then_some(Shortcut::FreeUpSpace)
 }
+
+/// Profils de Windows sans compte OneDrive à eux : un dossier « OneDrive » y est une
+/// simple copie, pas un dossier synchronisé.
+const SHARED_PROFILES: [&str; 4] = ["Public", "Default", "Default User", "All Users"];
 
 /// `id` ou un de ses ancêtres est dans `taken`.
 fn inside_any(tree: &Tree, id: NodeId, taken: &HashSet<NodeId>) -> bool {
@@ -542,6 +554,11 @@ pub(crate) mod tests {
             r"C:\Windows",
             r"C:\Users\Jean",
             r"C:\Users\Jean\Documents\OneDrive",
+            r"C:\Users\Jean\OneDrive.bak",
+            r"C:\Users\Jean\OneDriveBackup\Factures",
+            r"C:\Users\Jean\OneDrive-ancien",
+            r"C:\Users\Public\OneDrive",
+            r"C:\Users\Default\OneDrive - Garage",
             r"C:\Users\Jean\Documents\Program Files",
             r"D:\Photos\Temp",
             r"\\nas\partage\Program Files",
