@@ -2,7 +2,6 @@
 //! fichiers trop gros pour une clé en FAT32, noms refusés par OneDrive et SharePoint,
 //! éléments illisibles.
 
-use crate::analysis::counted_file;
 use crate::model::{NodeFlags, NodeId, Tree};
 
 /// Longueur maximale d'un chemin pour l'Explorateur et la plupart des outils de copie :
@@ -49,7 +48,8 @@ pub fn find(tree: &Tree, root: NodeId) -> CopyIssues {
         if node.flags.contains(NodeFlags::ERROR) {
             issues.unreadable.push(id);
         }
-        if counted_file(node) && node.logical > FAT32_MAX_FILE {
+        // Chaque chemin d'un lien dur devient un fichier entier sur la clé : tous comptent.
+        if !node.is_dir() && node.logical > FAT32_MAX_FILE {
             issues.large_files.push(id);
         }
         let sep = if id == root { separator } else { 1 };
@@ -172,11 +172,15 @@ mod tests {
         let bad = add(&mut tree, NodeId::ROOT, "notes?.txt", false, 1);
         let locked = add(&mut tree, NodeId::ROOT, "Privé", true, 0);
         tree.get_mut(locked).flags.insert(NodeFlags::ERROR);
+        let twin = add(&mut tree, locked, "disque-lien.iso", false, 5 << 30);
+        tree.get_mut(twin).flags.insert(NodeFlags::HARDLINK_DUP);
         let issues = find(&tree, NodeId::ROOT);
         assert_eq!(issues.long_paths, [too_long]);
         assert_eq!(path_chars(&tree, too_long), 262);
         assert!(path_chars(&tree, fits) <= MAX_PATH_CHARS);
-        assert_eq!(issues.large_files, [iso, video]);
+        assert_eq!(issues.large_files.len(), 3, "le lien dur aussi");
+        assert!([iso, twin].iter().all(|id| issues.large_files.contains(id)));
+        assert_eq!(issues.large_files[2], video);
         assert_eq!(issues.bad_names, [bad]);
         assert_eq!(issues.unreadable, [locked]);
         assert!(!issues.is_empty());
