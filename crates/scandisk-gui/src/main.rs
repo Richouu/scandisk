@@ -116,8 +116,8 @@ impl Launch {
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
-                "--compare" => launch.compare_with = args.next().map(PathBuf::from),
-                "--verify-copy" => launch.verify_copy = args.next().map(PathBuf::from),
+                "--compare" => launch.compare_with = args.next().map(|a| path_arg(a)),
+                "--verify-copy" => launch.verify_copy = args.next().map(|a| path_arg(a)),
                 "--verify-content" => launch.verify_content = true,
                 "--types" => launch.start_tab = app::Tab::Types,
                 "--ages" => launch.start_tab = app::Tab::Ages,
@@ -126,10 +126,21 @@ impl Launch {
                 "--migration" => launch.start_tab = app::Tab::Migration,
                 "--cleanup" => launch.start_tab = app::Tab::Cleanup,
                 "--reports" => launch.start_tab = app::Tab::Reports,
-                _ => launch.initial = Some(PathBuf::from(arg)),
+                _ => launch.initial = Some(path_arg(arg)),
             }
         }
         launch
+    }
+}
+
+/// Chemin reçu en argument. Windows : l'Explorateur (« Analyser avec ScanDisk ») passe un
+/// lecteur sous la forme `"C:\"`, que la ligne de commande lit `C:"` : la barre oblique
+/// inverse y protège le guillemet. Un nom Windows ne contient jamais de guillemet, donc un
+/// guillemet final redevient la barre oblique inverse.
+fn path_arg(arg: &str) -> PathBuf {
+    match arg.strip_suffix('"').filter(|_| cfg!(windows)) {
+        Some(path) => PathBuf::from(format!("{path}\\")),
+        None => PathBuf::from(arg),
     }
 }
 
@@ -197,6 +208,16 @@ mod tests {
         assert_eq!(launch.compare_with, Some(PathBuf::from("avant.scandisk")));
         let empty = Launch::parse(&[]);
         assert!(empty.start_tab == app::Tab::Tree && empty.initial.is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn explorer_drive_argument_keeps_its_backslash() {
+        let launch = Launch::parse(&strings(&["C:\"", "--verify-copy", "E:\""]));
+        assert_eq!(launch.initial, Some(PathBuf::from("C:\\")));
+        assert_eq!(launch.verify_copy, Some(PathBuf::from("E:\\")));
+        let folder = Launch::parse(&strings(&["C:\\Users\\Jean"]));
+        assert_eq!(folder.initial, Some(PathBuf::from("C:\\Users\\Jean")));
     }
 
     #[cfg(unix)]

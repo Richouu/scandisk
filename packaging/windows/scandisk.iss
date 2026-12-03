@@ -67,6 +67,18 @@ Root: HKA; Subkey: "Software\Classes\.scandisk"; ValueType: string; ValueName: "
 Root: HKA; Subkey: "Software\Classes\ScanDisk.Analyse"; ValueType: string; ValueName: ""; ValueData: "Analyse ScanDisk"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\ScanDisk.Analyse\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\scandisk.exe,0"
 Root: HKA; Subkey: "Software\Classes\ScanDisk.Analyse\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\scandisk.exe"" ""%1"""
+; « Analyser avec ScanDisk » dans le clic droit de l'Explorateur (D11) : sur un dossier, dans
+; le fond d'un dossier ouvert et sur un lecteur. Sous Windows 11, dans « Afficher d'autres
+; options ». Pour un lecteur, "C:\" arrive en C:" : ScanDisk rend la barre oblique inverse.
+Root: HKA; Subkey: "Software\Classes\Directory\shell\ScanDisk"; ValueType: string; ValueName: ""; ValueData: "Analyser avec ScanDisk"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Directory\shell\ScanDisk"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\scandisk.exe,0"
+Root: HKA; Subkey: "Software\Classes\Directory\shell\ScanDisk\command"; ValueType: string; ValueName: ""; ValueData: """{app}\scandisk.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\ScanDisk"; ValueType: string; ValueName: ""; ValueData: "Analyser avec ScanDisk"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\ScanDisk"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\scandisk.exe,0"
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\ScanDisk\command"; ValueType: string; ValueName: ""; ValueData: """{app}\scandisk.exe"" ""%V"""
+Root: HKA; Subkey: "Software\Classes\Drive\shell\ScanDisk"; ValueType: string; ValueName: ""; ValueData: "Analyser avec ScanDisk"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Drive\shell\ScanDisk"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\scandisk.exe,0"
+Root: HKA; Subkey: "Software\Classes\Drive\shell\ScanDisk\command"; ValueType: string; ValueName: ""; ValueData: """{app}\scandisk.exe"" ""%1"""
 
 [Run]
 ; shellexec : ScanDisk demande ensuite lui-même les droits administrateur (invite UAC),
