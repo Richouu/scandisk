@@ -14,12 +14,13 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, E_UNEXPECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE, NO_ERROR,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_COMPRESSION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_PINNED,
+    FILE_ATTRIBUTE_UNPINNED, FILE_COMPRESSION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, FileCompressionInfo, GetCompressedFileSizeW, GetDiskFreeSpaceExW,
     GetDiskFreeSpaceW, GetDriveTypeW, GetFileInformationByHandle, GetFileInformationByHandleEx,
     GetLogicalDriveStringsW, GetVolumeInformationW, GetVolumePathNameW, INVALID_FILE_SIZE,
-    OPEN_EXISTING,
+    OPEN_EXISTING, SetFileAttributesW,
 };
 
 use super::{FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind, round_up};
@@ -763,6 +764,46 @@ pub fn empty_recycle_bin(root: &Path) -> std::io::Result<()> {
     }
 }
 
+/// « Libérer de l'espace » de OneDrive (D9) sur `path` et tout son contenu : chaque
+/// élément est marqué « non épinglé » (`FILE_ATTRIBUTE_UNPINNED`, sans
+/// `FILE_ATTRIBUTE_PINNED`), comme le fait l'Explorateur, et OneDrive ne le garde plus
+/// qu'en ligne. Réversible : un fichier ouvert se télécharge de nouveau. Les liens et
+/// jonctions ne sont ni marqués ni suivis.
+///
+/// Renvoie le nombre d'éléments marqués et celui des éléments en échec ; une erreur
+/// seulement quand `path` lui-même est illisible.
+pub fn free_up_space(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::windows::fs::MetadataExt;
+    std::fs::symlink_metadata(path)?;
+    let (mut marked, mut failed) = (0, 0);
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(item) = stack.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&item) else {
+            failed += 1;
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let attributes = (meta.file_attributes() | FILE_ATTRIBUTE_UNPINNED)
+            & !(FILE_ATTRIBUTE_PINNED | FILE_ATTRIBUTE_NORMAL);
+        let wide = to_wide(&item);
+        // SAFETY: chemin UTF-16 terminé par NUL, vivant pendant l'appel.
+        if unsafe { SetFileAttributesW(wide.as_ptr(), attributes) } == 0 {
+            failed += 1;
+        } else {
+            marked += 1;
+        }
+        if meta.is_dir() {
+            match std::fs::read_dir(&item) {
+                Ok(entries) => stack.extend(entries.flatten().map(|entry| entry.path())),
+                Err(_) => failed += 1,
+            }
+        }
+    }
+    Ok((marked, failed))
+}
+
 // --- Droits administrateur ------------------------------------------------------------
 
 /// Le processus a-t-il les droits administrateur (jeton élevé) ? Sans eux, la lecture
@@ -917,6 +958,30 @@ mod tests {
             r"\\?\UNC\srv\share\x"
         );
         assert_eq!(s(&to_wide(Path::new(r"\\?\C:\x"))), r"\\?\C:\x");
+    }
+
+    #[test]
+    fn free_up_space_unpins_everything_but_links() {
+        use std::os::windows::fs::MetadataExt;
+        let base = std::env::temp_dir().join(format!("scandisk-unpin-{}", std::process::id()));
+        let onedrive = base.join("OneDrive");
+        let outside = base.join("ailleurs");
+        std::fs::create_dir_all(onedrive.join("Factures")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(onedrive.join("Factures").join("f.pdf"), b"pdf").unwrap();
+        std::fs::write(outside.join("hors.txt"), b"x").unwrap();
+        let linked = std::os::windows::fs::symlink_dir(&outside, onedrive.join("lien")).is_ok();
+        let unpinned = |p: &Path| {
+            std::fs::symlink_metadata(p).unwrap().file_attributes() & FILE_ATTRIBUTE_UNPINNED != 0
+        };
+        let (marked, failed) = free_up_space(&onedrive).unwrap();
+        assert_eq!((marked, failed), (3, 0));
+        assert!(unpinned(&onedrive));
+        assert!(unpinned(&onedrive.join("Factures").join("f.pdf")));
+        assert!(linked, "lien symbolique non créé");
+        assert!(!unpinned(&outside.join("hors.txt")), "lien suivi");
+        assert!(free_up_space(&base.join("absent")).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 

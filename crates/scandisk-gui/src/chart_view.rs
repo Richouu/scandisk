@@ -593,7 +593,7 @@ impl ChartView {
                 ui.close();
                 return;
             };
-            context_menu(ui, id, true, false, menu, actions);
+            context_menu(ui, id, true, false, &tree.path(id), menu, actions);
         });
     }
 }

@@ -268,6 +268,55 @@ pub fn total(found: &[Found]) -> u64 {
     found.iter().map(|f| f.allocated).sum()
 }
 
+/// Raccourci vers un outil de Windows, proposé dans le menu d'un élément (D9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    /// Program Files : « Désinstaller un programme » (`appwiz.cpl`).
+    Uninstall,
+    /// Windows.old, dossiers temporaires, téléchargements de Windows Update : Nettoyage
+    /// de disque.
+    DiskCleanup,
+    /// Dossier OneDrive : « Libérer de l'espace » (fichiers gardés seulement en ligne).
+    FreeUpSpace,
+}
+
+impl Shortcut {
+    pub fn label(self) -> &'static str {
+        match self {
+            Shortcut::Uninstall => text::SHORTCUT_UNINSTALL,
+            Shortcut::DiskCleanup => text::SHORTCUT_DISK_CLEANUP,
+            Shortcut::FreeUpSpace => text::SHORTCUT_FREE_UP_SPACE,
+        }
+    }
+}
+
+/// Raccourci proposé pour `path`, quand lui ou un de ses dossiers parents est un
+/// emplacement connu. Les chemins sont lus comme ceux de l'analyse (lettre de lecteur,
+/// casse ignorée).
+pub fn shortcut(path: &Path) -> Option<Shortcut> {
+    let parts = root_parts(path);
+    let under = |pattern: &[&str]| {
+        pattern.len() <= parts.len()
+            && pattern
+                .iter()
+                .zip(&parts)
+                .all(|(pat, name)| matches(pat, name))
+    };
+    if under(&["*:", "Program Files"]) || under(&["*:", "Program Files (x86)"]) {
+        return Some(Shortcut::Uninstall);
+    }
+    let disk_cleanup = Category::ALL
+        .into_iter()
+        .filter(|c| c.remedy() == Remedy::DiskCleanup)
+        .flat_map(Category::patterns)
+        .any(|pattern| under(&pattern));
+    if disk_cleanup {
+        return Some(Shortcut::DiskCleanup);
+    }
+    let onedrive = WINDOWS_USERS.iter().copied().chain(["OneDrive*"]);
+    under(&onedrive.collect::<Vec<_>>()).then_some(Shortcut::FreeUpSpace)
+}
+
 /// `id` ou un de ses ancêtres est dans `taken`.
 fn inside_any(tree: &Tree, id: NodeId, taken: &HashSet<NodeId>) -> bool {
     std::iter::successors(Some(id), |&n| tree.get(n).parent()).any(|n| taken.contains(&n))
@@ -288,7 +337,12 @@ fn matches(pattern: &str, name: &str) -> bool {
     match pattern {
         "*" => true,
         "*:" => name.len() == 2 && name.ends_with(':'),
-        _ => pattern.eq_ignore_ascii_case(name),
+        _ => match pattern.strip_suffix('*') {
+            Some(prefix) => name
+                .get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix)),
+            None => pattern.eq_ignore_ascii_case(name),
+        },
     }
 }
 
@@ -458,5 +512,42 @@ pub(crate) mod tests {
                 (Category::RecycleBin, 20, 1),
             ]
         );
+    }
+
+    #[test]
+    fn windows_shortcuts_follow_the_known_places() {
+        let of = |path: &str| shortcut(Path::new(path));
+        assert_eq!(of(r"C:\Program Files"), Some(Shortcut::Uninstall));
+        assert_eq!(
+            of(r"\\?\D:\program files (x86)\Vieux\app.exe"),
+            Some(Shortcut::Uninstall)
+        );
+        assert_eq!(of(r"C:\Windows.old"), Some(Shortcut::DiskCleanup));
+        assert_eq!(of(r"C:\Windows\Temp\x.log"), Some(Shortcut::DiskCleanup));
+        assert_eq!(
+            of(r"C:\Users\Jean\AppData\Local\Temp"),
+            Some(Shortcut::DiskCleanup)
+        );
+        assert_eq!(
+            of(r"C:\Windows\SoftwareDistribution\Download"),
+            Some(Shortcut::DiskCleanup)
+        );
+        assert_eq!(of(r"C:\Users\Jean\OneDrive"), Some(Shortcut::FreeUpSpace));
+        assert_eq!(
+            of(r"C:\Users\Jean\OneDrive - Garage Martin\Factures"),
+            Some(Shortcut::FreeUpSpace)
+        );
+        for none in [
+            r"C:\",
+            r"C:\Windows",
+            r"C:\Users\Jean",
+            r"C:\Users\Jean\Documents\OneDrive",
+            r"C:\Users\Jean\Documents\Program Files",
+            r"D:\Photos\Temp",
+            r"\\nas\partage\Program Files",
+            "/home/raphael/.cache",
+        ] {
+            assert_eq!(of(none), None, "{none}");
+        }
     }
 }

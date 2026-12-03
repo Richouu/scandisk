@@ -604,6 +604,9 @@ pub const CLEAN_RESTORE_POINTS_ACTION: &str =
 pub const CLEAN_APP_CACHE_ACTION: &str = "Vider ~/.cache, applications fermées (ou BleachBit)";
 pub const CLEAN_PACKAGES_ACTION: &str = "paccache -rk1, sudo apt clean ou sudo dnf clean packages";
 pub const CLEAN_JOURNAL_ACTION: &str = "sudo journalctl --vacuum-size=200M";
+pub const SHORTCUT_UNINSTALL: &str = "Désinstaller un programme";
+pub const SHORTCUT_DISK_CLEANUP: &str = "Nettoyage de disque";
+pub const SHORTCUT_FREE_UP_SPACE: &str = "Libérer de l'espace…";
 pub const REPORT_RECO: &str = "Recommandations";
 pub const REPORT_RECO_CAN_FREE: &str = "Vous pouvez libérer";
 pub const REPORT_RECO_SAFELY: &str = "sans risque";
@@ -627,6 +630,14 @@ pub const GUI_CLEAN_EMPTY_NO: &str = "Annuler";
 pub const GUI_CLEAN_EMPTYING: &str = "Vidage de la corbeille…";
 pub const GUI_CLEAN_EMPTIED: &str = "Corbeille vidée.";
 pub const GUI_CLEAN_EMPTY_FAILED: &str = "La corbeille n'a pas pu être vidée";
+pub const GUI_FREE_UP_TITLE: &str = "Libérer de l'espace ?";
+pub const GUI_FREE_UP_CONFIRM: &str = "Libérer de l'espace";
+pub const GUI_FREE_UP_NOTE: &str = "OneDrive ne gardera plus ces fichiers qu'en ligne : ils restent visibles dans l'Explorateur et se téléchargent de nouveau à la première ouverture. Rien n'est supprimé, mais il faudra une connexion pour les rouvrir.";
+pub const GUI_FREE_UP_DONE: &str = "Libération demandée à OneDrive pour";
+pub const GUI_FREE_UP_ITEMS: &str = "éléments";
+pub const GUI_FREE_UP_ITEMS_FAILED: &str = "en échec";
+pub const GUI_FREE_UP_RESCAN: &str = "Relancez l'analyse du dossier pour voir la place gagnée.";
+pub const GUI_FREE_UP_FAILED: &str = "Impossible de libérer l'espace de";
 
 // --- Migration : vérification d'une copie ------------------------------------------------
 

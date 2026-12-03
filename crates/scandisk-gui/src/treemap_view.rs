@@ -312,7 +312,7 @@ impl TreemapView {
                 events.push(TreemapEvent::Zoom(id));
                 ui.close();
             }
-            context_menu(ui, id, is_dir, false, menu, actions);
+            context_menu(ui, id, is_dir, false, &tree.path(id), menu, actions);
         });
         let _ = ui;
     }

@@ -51,6 +51,13 @@ pub fn open_disk_cleanup(root: &Path) {
     let _ = command.spawn();
 }
 
+/// Ouvre « Désinstaller ou modifier un programme » du Panneau de configuration.
+pub fn open_uninstall() {
+    let _ = std::process::Command::new("control.exe")
+        .arg("appwiz.cpl")
+        .spawn();
+}
+
 /// Ouvre la Protection du système de Windows (points de restauration).
 pub fn open_system_protection() {
     let _ = std::process::Command::new("SystemPropertiesProtection.exe").spawn();

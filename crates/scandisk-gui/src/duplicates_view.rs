@@ -518,7 +518,7 @@ impl DuplicatesView {
                 }
                 response.context_menu(|ui| {
                     self.selected = Some(id);
-                    context_menu(ui, id, false, false, menu, actions);
+                    context_menu(ui, id, false, false, &path, menu, actions);
                 });
             }
         }

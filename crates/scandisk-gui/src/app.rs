@@ -47,6 +47,7 @@ use crate::types_view::TypesView;
 use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction};
 use crate::window;
 use scandisk_core::chart::DiskShare;
+use scandisk_core::cleanup::Shortcut;
 
 /// Délai avant d'enregistrer des préférences modifiées.
 const PREFS_DELAY: Duration = Duration::from_secs(1);
@@ -196,6 +197,9 @@ struct Message {
     error: bool,
 }
 
+/// Fin de « Libérer de l'espace » : le dossier, puis les éléments marqués et en échec.
+type FreeUpResult = (PathBuf, std::io::Result<(u64, u64)>);
+
 pub struct ScanDiskApp {
     volumes: Option<Vec<Volume>>,
     volumes_rx: Option<Receiver<Vec<Volume>>>,
@@ -203,6 +207,10 @@ pub struct ScanDiskApp {
     options: ScanOptions,
     display: DisplayOptions,
     trash_request: Option<NodeId>,
+    /// « Libérer de l'espace » (OneDrive) demandé sur cet élément, en attente de
+    /// confirmation, puis la libération en cours.
+    free_up_request: Option<NodeId>,
+    free_up_rx: Option<Receiver<FreeUpResult>>,
     message: Option<Message>,
     title: String,
     theme: egui::ThemePreference,
@@ -289,6 +297,8 @@ impl ScanDiskApp {
                 },
             },
             trash_request: None,
+            free_up_request: None,
+            free_up_rx: None,
             message: None,
             title: String::new(),
             theme,
@@ -391,6 +401,7 @@ impl ScanDiskApp {
                 };
                 self.session = Some(Session::new(tree, Some(job), &self.prefs));
                 self.trash_request = None;
+                self.free_up_request = None;
                 self.message = None;
             }
             Err(err) => self.error(format!("{} : {err}", text::GUI_SCAN_FAILED)),
@@ -448,6 +459,37 @@ impl ScanDiskApp {
             if let Ok(list) = rx.try_recv() {
                 self.volumes = Some(list);
                 self.volumes_rx = None;
+            }
+        }
+        if let Some(rx) = &self.free_up_rx {
+            if let Ok((path, result)) = rx.try_recv() {
+                self.free_up_rx = None;
+                match result {
+                    Ok((marked, failed)) => {
+                        let failed = if failed > 0 {
+                            format!(
+                                " ({} {})",
+                                format::count(failed),
+                                text::GUI_FREE_UP_ITEMS_FAILED
+                            )
+                        } else {
+                            String::new()
+                        };
+                        self.info(format!(
+                            "{} {} : {} {}{failed}. {}",
+                            text::GUI_FREE_UP_DONE,
+                            path.display(),
+                            format::count(marked),
+                            text::GUI_FREE_UP_ITEMS,
+                            text::GUI_FREE_UP_RESCAN
+                        ));
+                    }
+                    Err(err) => self.error(format!(
+                        "{} {} : {err}",
+                        text::GUI_FREE_UP_FAILED,
+                        path.display()
+                    )),
+                }
             }
         }
         let Some(session) = self.session.as_mut() else {
@@ -689,6 +731,7 @@ impl ScanDiskApp {
                 session.disk = None;
                 self.session = Some(session);
                 self.trash_request = None;
+                self.free_up_request = None;
                 self.message = None;
             }
             Err(e) => {
@@ -849,7 +892,26 @@ impl ScanDiskApp {
                     session.tab = Tab::Types;
                 }
             }
+            ViewAction::Shortcut(id, shortcut) => match shortcut {
+                Shortcut::Uninstall => actions::open_uninstall(),
+                Shortcut::DiskCleanup => actions::open_disk_cleanup(&session.lock().path(id)),
+                Shortcut::FreeUpSpace => self.free_up_request = Some(id),
+            },
         }
+    }
+
+    /// Lance « Libérer de l'espace » dans un thread ; le résultat arrive par `poll`.
+    fn start_free_up(&mut self, id: NodeId) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let path = session.lock().path(id);
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        std::thread::spawn(move || {
+            let result = platform::free_up_space(&path);
+            let _ = tx.send((path, result));
+        });
+        self.free_up_rx = Some(rx);
     }
 
     fn confirm_trash(&mut self, id: NodeId) {
@@ -1039,6 +1101,49 @@ impl ScanDiskApp {
                 self.confirm_trash(id);
             }
             Some(false) => self.trash_request = None,
+            None => {}
+        }
+    }
+
+    fn free_up_dialog(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.free_up_request else {
+            return;
+        };
+        let Some(session) = self.session.as_ref() else {
+            self.free_up_request = None;
+            return;
+        };
+        let (path, size) = {
+            let tree = session.lock();
+            (tree.path(id), tree.get(id).allocated)
+        };
+        let mut decision = None;
+        egui::Modal::new(egui::Id::unique("free-up-confirm")).show(ctx, |ui| {
+            ui.set_max_width(520.0);
+            ui.heading(text::GUI_FREE_UP_TITLE);
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(path.to_string_lossy()).strong());
+            ui.label(format_size(size, self.display.units));
+            ui.add_space(6.0);
+            ui.label(text::GUI_FREE_UP_NOTE);
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if icons::button(ui, Icon::Network, text::GUI_FREE_UP_CONFIRM).clicked() {
+                    decision = Some(true);
+                }
+                if ui.button(text::GUI_CANCEL).clicked()
+                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
+                    decision = Some(false);
+                }
+            });
+        });
+        match decision {
+            Some(true) => {
+                self.free_up_request = None;
+                self.start_free_up(id);
+            }
+            Some(false) => self.free_up_request = None,
             None => {}
         }
     }
@@ -1355,6 +1460,7 @@ impl ScanDiskApp {
             None => {}
         }
         self.trash_dialog(&ctx);
+        self.free_up_dialog(&ctx);
         self.news_dialog(&ctx);
     }
 }
@@ -2603,6 +2709,47 @@ mod tests {
         let keep = Pos2::new(files[0].1.right() - 30.0, files[0].1.center().y);
         h.click(keep, PointerButton::Primary);
         assert_eq!(h.app.trash_request, None);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn free_up_space_asks_first_then_reports() {
+        let dir = sample_dir("free-up");
+        let mut h = Harness::new(&dir);
+        let beta = h.id_of("Beta");
+        let ctx = h.ctx.clone();
+        h.app
+            .handle_action(&ctx, ViewAction::Shortcut(beta, Shortcut::FreeUpSpace));
+        assert_eq!(h.app.free_up_request, Some(beta), "confirmation d'abord");
+        h.frame(vec![]);
+        h.key(Key::Escape);
+        assert_eq!(h.app.free_up_request, None, "Échap annule");
+        assert!(h.app.free_up_rx.is_none(), "rien lancé sans confirmation");
+
+        h.app.start_free_up(beta);
+        for _ in 0..400 {
+            h.frame(vec![]);
+            if h.app.free_up_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let message = h.app.message.as_ref().expect("message");
+        if cfg!(windows) {
+            assert!(!message.error, "{}", message.text);
+            assert!(
+                message.text.starts_with(text::GUI_FREE_UP_DONE),
+                "{}",
+                message.text
+            );
+        } else {
+            assert!(message.error);
+            assert!(
+                message.text.starts_with(text::GUI_FREE_UP_FAILED),
+                "{}",
+                message.text
+            );
+        }
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

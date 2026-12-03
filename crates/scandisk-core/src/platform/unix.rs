@@ -357,6 +357,11 @@ fn find_smb_share(
         .map(|m| m.mount_point.clone())
 }
 
+/// « Libérer de l'espace » de OneDrive : propre à Windows.
+pub fn free_up_space(_path: &Path) -> std::io::Result<(u64, u64)> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// Vide la corbeille de l'utilisateur (`gio trash --empty`, norme freedesktop, comme le
 /// gestionnaire de fichiers). `_root` sert sous Windows, où chaque lecteur a la sienne.
 pub fn empty_recycle_bin(_root: &Path) -> std::io::Result<()> {

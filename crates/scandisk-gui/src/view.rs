@@ -2,10 +2,12 @@
 //! (et triées), et seules les lignes visibles à l'écran sont dessinées.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 use scandisk_core::analysis::SizeKind;
+use scandisk_core::cleanup::{self, Shortcut};
 use scandisk_core::export::flag_labels;
 use scandisk_core::filter::now_secs;
 use scandisk_core::system_items;
@@ -87,6 +89,12 @@ impl MenuState {
     pub(crate) fn can_trash(self, id: NodeId) -> bool {
         matches!(self, Self::Local) && id != NodeId::ROOT
     }
+
+    /// Raccourcis vers les outils de Windows (D9) : seulement sous Windows, et pas sur
+    /// une analyse rouverte, qui peut venir d'un autre poste.
+    pub(crate) fn shortcuts(self) -> bool {
+        cfg!(windows) && !matches!(self, Self::Snapshot)
+    }
 }
 
 /// Format d'export proposé dans le menu contextuel et l'écran « Rapports ».
@@ -120,6 +128,8 @@ pub enum ViewAction {
     TypesOf(NodeId),
     /// Exporte cette arborescence seule (le dossier et tout son contenu).
     Export(NodeId, ReportFormat),
+    /// Raccourci vers un outil de Windows pour cet élément.
+    Shortcut(NodeId, Shortcut),
 }
 
 /// Ligne affichée.
@@ -582,7 +592,15 @@ impl TreeView {
         };
         response.context_menu(|ui| {
             self.selected = Some(row.id);
-            context_menu(ui, row.id, node.is_dir(), true, menu, actions);
+            context_menu(
+                ui,
+                row.id,
+                node.is_dir(),
+                true,
+                &tree.path(row.id),
+                menu,
+                actions,
+            );
         });
     }
 
@@ -634,6 +652,7 @@ pub(crate) fn context_menu(
     id: NodeId,
     is_dir: bool,
     in_tree: bool,
+    path: &Path,
     menu: MenuState,
     actions: &mut Vec<ViewAction>,
 ) {
@@ -673,6 +692,18 @@ pub(crate) fn context_menu(
                 }
             });
         });
+    }
+    if let Some(shortcut) = cleanup::shortcut(path).filter(|_| menu.shortcuts()) {
+        let icon = match shortcut {
+            Shortcut::Uninstall => Icon::Settings,
+            Shortcut::DiskCleanup => Icon::Drive,
+            Shortcut::FreeUpSpace => Icon::Network,
+        };
+        ui.separator();
+        if icons::button(ui, icon, shortcut.label()).clicked() {
+            actions.push(ViewAction::Shortcut(id, shortcut));
+            ui.close();
+        }
     }
     ui.separator();
     let can_trash = menu.can_trash(id);
