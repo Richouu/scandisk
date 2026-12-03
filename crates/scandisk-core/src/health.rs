@@ -226,7 +226,9 @@ fn verdict(failing: bool, bad_sectors: Option<u64>, wear: Option<u8>) -> Verdict
     }
 }
 
-/// Sortie de `smartctl -j -a -n standby` (disque ATA ou NVMe).
+/// Sortie de `smartctl -j -a -n standby` (disque ATA ou NVMe). Jamais « bonne » sans preuve :
+/// il faut l'état annoncé par le disque (`smart_status`, ou l'avertissement critique du
+/// journal NVMe), et pour un disque ATA une table d'attributs non vide.
 pub fn from_smartctl_json(json: &str) -> Health {
     let v: Value = serde_json::from_str(json).map_err(|_| Unavailable::Unsupported)?;
     let exit = v["smartctl"]["exit_status"].as_u64().unwrap_or(0);
@@ -242,7 +244,7 @@ pub fn from_smartctl_json(json: &str) -> Health {
         });
     }
     let model = v["model_name"].as_str().unwrap_or_default();
-    let failing = v["smart_status"]["passed"].as_bool() == Some(false);
+    let passed = v["smart_status"]["passed"].as_bool();
     let hours = v["power_on_time"]["hours"].as_u64();
     let temperature = v["temperature"]["current"]
         .as_u64()
@@ -253,20 +255,24 @@ pub fn from_smartctl_json(json: &str) -> Health {
             .as_u64()
             .map(|w| u8::try_from(w).unwrap_or(u8::MAX));
         let bad_sectors = nvme["media_errors"].as_u64();
-        let warning = nvme["critical_warning"].as_u64().unwrap_or(0) != 0;
+        let warning = nvme["critical_warning"].as_u64();
+        if passed.is_none() && warning.is_none() {
+            return Err(Unavailable::Unsupported);
+        }
         let log_temperature = nvme["temperature"]
             .as_u64()
             .and_then(|t| u8::try_from(t).ok());
         return Ok(self::nvme(
             model,
-            failing || warning,
+            passed == Some(false) || warning.unwrap_or(0) != 0,
             wear,
             bad_sectors,
             hours.or(nvme["power_on_hours"].as_u64()),
             temperature.or(log_temperature),
         ));
     }
-    let Some(table) = v["ata_smart_attributes"]["table"].as_array() else {
+    let (Some(passed), Some(table)) = (passed, v["ata_smart_attributes"]["table"].as_array())
+    else {
         return Err(Unavailable::Unsupported);
     };
     let attributes: Vec<AtaAttribute> = table
@@ -279,7 +285,10 @@ pub fn from_smartctl_json(json: &str) -> Health {
             })
         })
         .collect();
-    let mut health = from_ata(model, &attributes, failing);
+    if attributes.is_empty() {
+        return Err(Unavailable::Unsupported);
+    }
+    let mut health = from_ata(model, &attributes, !passed);
     health.hours = hours.or(health.hours);
     health.temperature = temperature.or(health.temperature);
     Ok(health)
@@ -466,5 +475,32 @@ mod tests {
             from_smartctl_json("pas du json"),
             Err(Unavailable::Unsupported)
         );
+    }
+
+    #[test]
+    fn smartctl_never_says_good_without_a_status() {
+        let ata = r#"{"smartctl":{"exit_status":0},"model_name":"X","smart_status":{"passed":true},
+            "ata_smart_attributes":{"table":[{"id":9,"value":100,"raw":{"value":10}}]}}"#;
+        assert_eq!(from_smartctl_json(ata).unwrap().verdict, Verdict::Good);
+        let no_status = ata.replace(r#""smart_status":{"passed":true},"#, "");
+        assert_eq!(
+            from_smartctl_json(&no_status),
+            Err(Unavailable::Unsupported)
+        );
+        let empty_table = ata.replace(r#"{"id":9,"value":100,"raw":{"value":10}}"#, "");
+        assert_eq!(
+            from_smartctl_json(&empty_table),
+            Err(Unavailable::Unsupported)
+        );
+        let nvme = r#"{"smartctl":{"exit_status":0},"model_name":"Y","smart_status":{"passed":true},
+            "nvme_smart_health_information_log":{"critical_warning":0,"percentage_used":1}}"#;
+        assert_eq!(from_smartctl_json(nvme).unwrap().verdict, Verdict::Good);
+        let log_only = nvme.replace(r#""smart_status":{"passed":true},"#, "");
+        assert_eq!(
+            from_smartctl_json(&log_only).unwrap().verdict,
+            Verdict::Good
+        );
+        let nothing = log_only.replace(r#""critical_warning":0,"#, "");
+        assert_eq!(from_smartctl_json(&nothing), Err(Unavailable::Unsupported));
     }
 }
