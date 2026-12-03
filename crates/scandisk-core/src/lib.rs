@@ -18,6 +18,7 @@ pub mod handle;
 pub mod machine;
 pub mod mft;
 pub mod model;
+mod nfd;
 pub mod pdf;
 pub mod pdf_report;
 pub mod platform;

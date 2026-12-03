@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::model::{Node, NodeFlags, NodeId, Tree};
+use crate::nfd::nfd;
 use crate::progress::CancelToken;
 use crate::text;
 
@@ -47,10 +48,11 @@ pub enum Mismatch {
     Unreadable,
     TooDeep,
     Case,
+    Unicode,
 }
 
 impl Mismatch {
-    pub const ALL: [Mismatch; 9] = [
+    pub const ALL: [Mismatch; 10] = [
         Mismatch::Missing,
         Mismatch::Link,
         Mismatch::Size,
@@ -59,6 +61,7 @@ impl Mismatch {
         Mismatch::TooDeep,
         Mismatch::Date,
         Mismatch::Case,
+        Mismatch::Unicode,
         Mismatch::Extra,
     ];
 
@@ -73,6 +76,7 @@ impl Mismatch {
             Mismatch::Unreadable => text::CHECK_UNREADABLE,
             Mismatch::TooDeep => text::CHECK_TOO_DEEP,
             Mismatch::Case => text::CHECK_CASE,
+            Mismatch::Unicode => text::CHECK_UNICODE,
         }
     }
 
@@ -87,6 +91,7 @@ impl Mismatch {
             Mismatch::Unreadable => text::CHECK_UNREADABLE_HINT,
             Mismatch::TooDeep => text::CHECK_TOO_DEEP_HINT,
             Mismatch::Case => text::CHECK_CASE_HINT,
+            Mismatch::Unicode => text::CHECK_UNICODE_HINT,
         }
     }
 }
@@ -125,6 +130,8 @@ pub struct CopyCheck {
     pub too_deep: Vec<Entry>,
     /// Éléments retrouvés sous un nom écrit autrement (casse).
     pub case: Vec<Entry>,
+    /// Éléments retrouvés sous un nom de forme Unicode différente (NFC et NFD).
+    pub unicode: Vec<Entry>,
     /// Fichiers présents des deux côtés.
     pub compared: u64,
     /// Le contenu des fichiers de même taille et de même date a été relu et comparé.
@@ -143,6 +150,7 @@ impl CopyCheck {
             Mismatch::Unreadable => &self.unreadable,
             Mismatch::TooDeep => &self.too_deep,
             Mismatch::Case => &self.case,
+            Mismatch::Unicode => &self.unicode,
         }
     }
 
@@ -176,6 +184,7 @@ pub fn check(source: &Tree, copy: &Tree) -> (CopyCheck, Vec<Entry>) {
         copy,
         check: CopyCheck::default(),
         same: Vec::new(),
+        pending: Vec::new(),
     };
     let same_dir = match (
         std::fs::canonicalize(source.root_path()),
@@ -192,9 +201,18 @@ pub fn check(source: &Tree, copy: &Tree) -> (CopyCheck, Vec<Entry>) {
             source: PathBuf::new(),
             copy: PathBuf::new(),
         };
-        walk.dir(NodeId::ROOT, NodeId::ROOT, root, 0);
+        walk.pending.push((NodeId::ROOT, NodeId::ROOT, root, 0));
+        while let Some((s, c, at, depth)) = walk.pending.pop() {
+            walk.dir(s, c, at, depth);
+        }
     }
     (walk.check, walk.same)
+}
+
+/// Clé d'appariement d'un nom : sans la casse, lettres accentuées décomposées (NFC et
+/// NFD donnent la même clé).
+fn name_key(name: &OsStr) -> String {
+    nfd(&name.to_string_lossy().to_lowercase())
 }
 
 fn is_link(node: &Node) -> bool {
@@ -222,6 +240,9 @@ struct Walk<'a> {
     copy: &'a Tree,
     check: CopyCheck,
     same: Vec<Entry>,
+    /// Paires de dossiers à parcourir (pile explicite : pas de récursion, quelle que soit
+    /// la profondeur).
+    pending: Vec<(NodeId, NodeId, Paths, usize)>,
 }
 
 fn side(tree: &Tree, id: NodeId) -> Side {
@@ -285,10 +306,7 @@ impl Walk<'_> {
         for id in self.copy.children(copy) {
             let name = self.copy.get(id).name();
             exact.insert(name.to_os_string(), id);
-            folded
-                .entry(name.to_string_lossy().to_lowercase())
-                .or_default()
-                .push(id);
+            folded.entry(name_key(name)).or_default().push(id);
         }
         // Un nom de la copie identique à celui d'un élément de la source revient à cet
         // élément : l'appariement sans la casse ne le lui prend pas.
@@ -302,13 +320,9 @@ impl Walk<'_> {
         for id in self.source.children(source) {
             let name = self.source.get(id).name();
             let found = exact.get(name).copied().or_else(|| {
-                folded
-                    .get(&name.to_string_lossy().to_lowercase())?
-                    .iter()
-                    .copied()
-                    .find(|&c| {
-                        !matched.contains(&c) && !source_names.contains(self.copy.get(c).name())
-                    })
+                folded.get(&name_key(name))?.iter().copied().find(|&c| {
+                    !matched.contains(&c) && !source_names.contains(self.copy.get(c).name())
+                })
             });
             match found {
                 Some(other) if !matched.contains(&other) => {
@@ -332,8 +346,15 @@ impl Walk<'_> {
             let (sn, cn) = (self.source.get(s), self.copy.get(c));
             let child = at.join(sn.name(), cn.name());
             if sn.name() != cn.name() {
-                let entry = self.pair(&child, s, c);
-                self.check.case.push(entry);
+                let (a, b) = (sn.name().to_string_lossy(), cn.name().to_string_lossy());
+                if nfd(&a) != nfd(&b) {
+                    let entry = self.pair(&child, s, c);
+                    self.check.case.push(entry);
+                }
+                if a.to_lowercase() != b.to_lowercase() {
+                    let entry = self.pair(&child, s, c);
+                    self.check.unicode.push(entry);
+                }
             }
             match (is_link(sn), is_link(cn)) {
                 (_, true) => {
@@ -348,7 +369,7 @@ impl Walk<'_> {
                 _ => {}
             }
             match (sn.is_dir(), cn.is_dir()) {
-                (true, true) => self.dir(s, c, child, depth + 1),
+                (true, true) => self.pending.push((s, c, child, depth + 1)),
                 (false, false) => self.file(s, c, &child),
                 _ => {
                     let missing = self.entry(child.source, None, Some(s), None);
@@ -575,6 +596,39 @@ mod tests {
         let (result, _) = check(&tree(&src), &tree(&alias));
         assert_eq!(paths(&result.links), [""], "la copie est la source");
         assert!(!result.is_complete());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn composed_and_decomposed_names_are_the_same_element() {
+        let base = std::env::temp_dir().join(format!("scandisk-copynfd-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("source"), base.join("copie"));
+        fs::create_dir_all(src.join("Été")).expect("création");
+        fs::create_dir_all(dst.join("E\u{301}te\u{301}")).expect("création");
+        for (root, dir) in [(&src, "Été"), (&dst, "E\u{301}te\u{301}")] {
+            fs::write(root.join(dir).join("Noël.txt"), b"noel").expect("écriture");
+            fs::write(root.join("a.txt"), b"a").expect("écriture");
+        }
+        fs::write(src.join("CAFÉ.txt"), b"cafe").expect("écriture");
+        fs::write(dst.join("cafe\u{301}.txt"), b"cafe").expect("écriture");
+
+        let (mut result, same) = check(&tree(&src), &tree(&dst));
+        assert!(result.missing.is_empty(), "{:?}", paths(&result.missing));
+        assert!(result.extra.is_empty(), "{:?}", paths(&result.extra));
+        assert_eq!(paths(&result.unicode), ["CAFÉ.txt", "Été"]);
+        assert_eq!(paths(&result.case), ["CAFÉ.txt"], "casse et forme");
+        assert!(result.is_complete());
+        assert_eq!(result.compared, 3);
+        compare_contents(
+            &mut result,
+            &same,
+            &src,
+            &dst,
+            &CancelToken::default(),
+            &AtomicU64::new(0),
+        );
+        assert!(result.unreadable.is_empty() && result.content.is_empty());
         let _ = fs::remove_dir_all(&base);
     }
 

@@ -126,6 +126,7 @@ fn mismatch_icon(kind: Mismatch) -> Icon {
         Mismatch::Unreadable => Icon::Shield,
         Mismatch::TooDeep => Icon::Info,
         Mismatch::Case => Icon::Compare,
+        Mismatch::Unicode => Icon::Compare,
     }
 }
 
