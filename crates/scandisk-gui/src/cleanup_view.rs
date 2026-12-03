@@ -45,6 +45,8 @@ pub struct CleanupView {
     pub emptied: Option<Result<(), String>>,
     /// Lignes des catégories au dernier affichage (tests).
     pub(crate) rows: Vec<(Category, Rect)>,
+    /// Message du dernier vidage au dernier affichage (tests).
+    pub(crate) emptied_rect: Option<Rect>,
 }
 
 impl CleanupView {
@@ -90,6 +92,18 @@ impl CleanupView {
             );
             return;
         }
+        // En tête de l'écran : après le vidage, la corbeille réanalysée quitte la liste
+        // (ou l'écran n'a plus rien), et le message doit rester visible.
+        self.emptied_rect = self.emptied.as_ref().map(|result| match result {
+            Ok(()) => ui.label(text::GUI_CLEAN_EMPTIED).rect,
+            Err(error) => {
+                ui.label(
+                    egui::RichText::new(format!("{} : {error}", text::GUI_CLEAN_EMPTY_FAILED))
+                        .color(ui.visuals().error_fg_color),
+                )
+                .rect
+            }
+        });
         let found = self.found(tree).to_vec();
         if found.is_empty() {
             empty_state(
@@ -235,18 +249,6 @@ impl CleanupView {
             });
             return;
         }
-        match &self.emptied {
-            Some(Ok(())) => {
-                ui.label(text::GUI_CLEAN_EMPTIED);
-            }
-            Some(Err(error)) => {
-                ui.label(
-                    egui::RichText::new(format!("{} : {error}", text::GUI_CLEAN_EMPTY_FAILED))
-                        .color(ui.visuals().error_fg_color),
-                );
-            }
-            None => {}
-        }
         if !self.confirm_empty {
             if icons::button(ui, Icon::Trash, text::GUI_CLEAN_EMPTY).clicked() {
                 self.confirm_empty = true;
@@ -359,6 +361,16 @@ mod tests {
         click(&ctx, &mut view, &tree, bin.center());
         assert_eq!(view.selected, Some(Category::RecycleBin));
         assert!(!view.confirm_empty, "rien sans demande");
+
+        // Corbeille vidée puis réanalysée : elle quitte la liste, le message reste.
+        view.found = Some(vec![found(Category::Temp, child("Temp"))]);
+        view.emptied = Some(Ok(()));
+        frame(&ctx, &mut view, &tree, vec![]);
+        assert_eq!(view.selected, Some(Category::Temp));
+        assert!(view.emptied_rect.is_some(), "message du vidage affiché");
+        view.found = Some(Vec::new());
+        frame(&ctx, &mut view, &tree, vec![]);
+        assert!(view.emptied_rect.is_some(), "aussi quand il ne reste rien");
         let _ = fs::remove_dir_all(&dir);
     }
 }
