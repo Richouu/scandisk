@@ -13,8 +13,26 @@ use crate::home;
 use crate::icons::{self, Icon};
 use crate::style;
 
-/// Largeur de la barre latérale.
+/// Largeur de la barre latérale, et largeur réduite aux icônes quand la fenêtre est
+/// étroite (fenêtre par défaut sur un écran de 1024 × 768 ou de 1366 × 768) : le contenu
+/// garde alors la place des colonnes de ses tableaux.
 pub(super) const WIDTH: f32 = 220.0;
+pub(super) const COMPACT_WIDTH: f32 = 52.0;
+const COMPACT_BELOW: f32 = 1200.0;
+
+/// Largeur de la barre latérale pour une fenêtre de largeur `window`.
+pub(super) fn width(window: f32) -> f32 {
+    if window < COMPACT_BELOW {
+        COMPACT_WIDTH
+    } else {
+        WIDTH
+    }
+}
+
+/// La barre latérale est réduite aux icônes (libellés au survol).
+fn compact(ui: &egui::Ui) -> bool {
+    ui.available_width() < WIDTH / 2.0
+}
 /// Hauteur d'une ligne et d'un lecteur (nom, jauge, chiffres).
 const ITEM_HEIGHT: f32 = 28.0;
 const DRIVE_HEIGHT: f32 = 48.0;
@@ -79,34 +97,48 @@ fn item(
     } else {
         Sense::hover()
     };
+    let compact = compact(ui);
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), ITEM_HEIGHT), sense);
     if ui.is_rect_visible(rect) {
         let (fill, ink) = colors(ui, &response, selected, enabled);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 6.0, fill);
+        let icon_x = if compact {
+            rect.center().x
+        } else {
+            rect.left() + 17.0
+        };
         icons::paint(
             &painter,
-            Rect::from_center_size(
-                pos2(rect.left() + 17.0, rect.center().y),
-                Vec2::splat(icons::SIZE),
-            ),
+            Rect::from_center_size(pos2(icon_x, rect.center().y), Vec2::splat(icons::SIZE)),
             icon,
             ink,
         );
-        painter.text(
-            pos2(rect.left() + TEXT_LEFT, rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(style::BODY_SIZE),
-            ink,
-        );
+        if !compact {
+            painter.text(
+                pos2(rect.left() + TEXT_LEFT, rect.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(style::BODY_SIZE),
+                ink,
+            );
+        }
     }
-    response
+    if compact {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
 }
 
-/// Titre de section, discret.
+/// Titre de section, discret (un simple trait dans la barre réduite).
 fn heading(ui: &mut egui::Ui, label: &str) {
+    if compact(ui) {
+        ui.add_space(6.0);
+        ui.separator();
+        return;
+    }
     ui.add_space(14.0);
     ui.label(egui::RichText::new(label).small().weak());
     ui.add_space(2.0);
@@ -125,6 +157,9 @@ fn drive(
     } else {
         Sense::hover()
     };
+    if compact(ui) {
+        return compact_drive(ui, volume, selected, sense);
+    }
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), DRIVE_HEIGHT), sense);
     if ui.is_rect_visible(rect) {
@@ -180,19 +215,71 @@ fn drive(
     response
 }
 
+/// Lecteur dans la barre réduite : icône et jauge d'occupation dessous.
+fn compact_drive(
+    ui: &mut egui::Ui,
+    volume: &Volume,
+    selected: bool,
+    sense: Sense,
+) -> egui::Response {
+    let enabled = sense == Sense::click();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), sense);
+    if ui.is_rect_visible(rect) {
+        let (fill, ink) = colors(ui, &response, selected, enabled);
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 6.0, fill);
+        let (icon, _) = home::kind_label(volume.kind);
+        icons::paint(
+            &painter,
+            Rect::from_center_size(
+                pos2(rect.center().x, rect.top() + 13.0),
+                Vec2::splat(icons::SIZE),
+            ),
+            icon,
+            ink,
+        );
+        if let Some(space) = volume.space.filter(|s| s.total > 0) {
+            let fraction = space.total.saturating_sub(space.free) as f32 / space.total as f32;
+            let bar = Rect::from_min_max(
+                pos2(rect.left() + 10.0, rect.bottom() - 7.0),
+                pos2(rect.right() - 10.0, rect.bottom() - 4.0),
+            );
+            painter.rect_filled(bar, 1.5, ui.visuals().extreme_bg_color);
+            let mut filled = bar;
+            filled.set_width(bar.width() * fraction.clamp(0.0, 1.0));
+            painter.rect_filled(filled, 1.5, style::usage_color(fraction));
+        }
+    }
+    response
+}
+
 impl ScanDiskApp {
     /// Dessine la barre latérale et exécute l'action choisie.
     pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) {
         let busy = self.busy();
         ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-            ui.painter().rect_filled(rect, 4.0, style::ACCENT);
-            ui.label(egui::RichText::new(text::GUI_APP_TITLE).strong().size(15.0));
-        });
-        ui.add_space(10.0);
-        if icons::button_enabled(ui, !busy, Icon::FolderOpen, text::GUI_PICK_FOLDER).clicked() {
-            self.pick_folder();
+        if compact(ui) {
+            let (rect, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
+            ui.painter().rect_filled(
+                Rect::from_center_size(rect.center(), Vec2::splat(18.0)),
+                4.0,
+                style::ACCENT,
+            );
+            ui.add_space(10.0);
+            if item(ui, false, !busy, Icon::FolderOpen, text::GUI_PICK_FOLDER).clicked() {
+                self.pick_folder();
+            }
+        } else {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                ui.painter().rect_filled(rect, 4.0, style::ACCENT);
+                ui.label(egui::RichText::new(text::GUI_APP_TITLE).strong().size(15.0));
+            });
+            ui.add_space(10.0);
+            if icons::button_enabled(ui, !busy, Icon::FolderOpen, text::GUI_PICK_FOLDER).clicked() {
+                self.pick_folder();
+            }
         }
         ui.add_space(6.0);
         egui::ScrollArea::vertical()
@@ -213,11 +300,14 @@ impl ScanDiskApp {
             .session
             .as_ref()
             .is_some_and(|s| s.changes.comparison.is_some());
+        self.screen_rects.clear();
         for (tab, icon, label) in SCREENS {
             if tab == Tab::Changes && !has_changes {
                 continue;
             }
-            if item(ui, current == Some(tab), current.is_some(), icon, label).clicked() {
+            let response = item(ui, current == Some(tab), current.is_some(), icon, label);
+            self.screen_rects.push((tab, response.rect));
+            if response.clicked() {
                 if let Some(session) = self.session.as_mut() {
                     session.tab = tab;
                 }
@@ -227,18 +317,26 @@ impl ScanDiskApp {
 
     /// Lecteurs : un clic lance l'analyse du lecteur entier.
     fn drives(&mut self, ui: &mut egui::Ui, busy: bool) {
-        ui.horizontal(|ui| {
+        if compact(ui) {
             heading(ui, text::GUI_SIDE_DRIVES);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
-                if icons::icon_button(ui, Icon::Refresh, text::GUI_SIDE_DRIVES_REFRESH).clicked() {
-                    self.refresh_volumes();
-                }
+        } else {
+            ui.horizontal(|ui| {
+                heading(ui, text::GUI_SIDE_DRIVES);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
+                    if icons::icon_button(ui, Icon::Refresh, text::GUI_SIDE_DRIVES_REFRESH)
+                        .clicked()
+                    {
+                        self.refresh_volumes();
+                    }
+                });
             });
-        });
+        }
         let Some(volumes) = self.volumes.as_deref() else {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(egui::RichText::new(text::GUI_HOME_LOADING).weak());
+                if !compact(ui) {
+                    ui.label(egui::RichText::new(text::GUI_HOME_LOADING).weak());
+                }
             });
             return;
         };

@@ -211,6 +211,8 @@ pub struct ScanDiskApp {
     export_listing: Listing,
     /// Écran « Rapports » : exporter seulement le dossier sélectionné.
     export_selection: bool,
+    /// Lignes des écrans dans la barre latérale au dernier affichage (tests).
+    screen_rects: Vec<(Tab, egui::Rect)>,
     /// Écran « Rapports » : client nommé en tête du rapport, et format choisi.
     report_client: String,
     report_format: ExportKind,
@@ -285,6 +287,7 @@ impl ScanDiskApp {
             auto_compare: None,
             export_listing,
             export_selection: false,
+            screen_rects: Vec::new(),
             report_client: String::new(),
             report_format: ExportKind::Pdf,
             portable: crate::prefs::is_portable(),
@@ -1088,7 +1091,7 @@ impl ScanDiskApp {
 
         egui::Panel::left("sidebar")
             .resizable(false)
-            .exact_size(sidebar::WIDTH)
+            .exact_size(sidebar::width(ui.available_width()))
             .show(ui, |ui| self.sidebar(ui));
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.add_space(4.0);
@@ -2528,6 +2531,34 @@ mod tests {
         h.frame(vec![]);
         h.frame(vec![]);
         assert!(h.row_rect("Beta").right() > 1300.0);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn narrow_window_reduces_the_sidebar_to_icons() {
+        let dir = sample_dir("barre-reduite");
+        let mut h = Harness::new(&dir);
+        // Fenêtre ouverte sur un écran de 1024 × 768 (voir `window`).
+        h.size = Vec2::new(906.0, 609.0);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let row = h.row_rect("Beta");
+        assert!(
+            row.left() >= sidebar::COMPACT_WIDTH && row.left() < sidebar::WIDTH,
+            "{row:?}"
+        );
+        // Les écrans restent accessibles : l'icône « Types » ouvre l'écran des types.
+        let (tab, rect) = h.app.screen_rects[1];
+        assert_eq!(tab, Tab::Types);
+        assert!(rect.right() <= sidebar::COMPACT_WIDTH, "{rect:?}");
+        h.click(rect.center(), PointerButton::Primary);
+        assert_eq!(h.session().tab, Tab::Types);
+        // Fenêtre plus large : barre complète.
+        h.size = Vec2::new(1366.0, 768.0);
+        h.app.session.as_mut().expect("session").tab = Tab::Tree;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!(h.row_rect("Beta").left() >= sidebar::WIDTH);
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
