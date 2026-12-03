@@ -1194,7 +1194,11 @@ impl ScanDiskApp {
                                                 let disk = session
                                                     .disk
                                                     .as_ref()
-                                                    .filter(|d| d.whole && folder == NodeId::ROOT)
+                                                    .filter(|d| {
+                                                        d.whole
+                                                            && !d.network
+                                                            && folder == NodeId::ROOT
+                                                    })
                                                     .map(|d| DiskShare {
                                                         // Place réelle sur le disque : taille
                                                         // allouée, quel que soit l'affichage.
@@ -1563,7 +1567,8 @@ enum Segment {
 
 /// Parts de la barre d'occupation, en octets : les plus gros éléments de la racine
 /// (`sizes`, du plus gros au plus petit), le reste de l'analyse (`analysed` en tout),
-/// puis, si le disque est connu, l'espace occupé hors de l'analyse et l'espace libre.
+/// puis, si le disque est connu, l'espace occupé hors de l'analyse (sauf sur un partage
+/// réseau) et l'espace libre.
 fn bar_segments(sizes: &[u64], analysed: u64, disk: Option<&DiskInfo>) -> Vec<(Segment, u64)> {
     let mut segments: Vec<(Segment, u64)> = sizes
         .iter()
@@ -1574,7 +1579,11 @@ fn bar_segments(sizes: &[u64], analysed: u64, disk: Option<&DiskInfo>) -> Vec<(S
     let shown: u64 = segments.iter().map(|&(_, size)| size).sum();
     segments.push((Segment::Rest, analysed.saturating_sub(shown)));
     if let Some(disk) = disk {
-        segments.push((Segment::Unscanned, disk.used().saturating_sub(analysed)));
+        // Partage réseau : le volume du serveur contient bien d'autres choses ; seul son
+        // espace libre a un sens ici.
+        if !disk.network {
+            segments.push((Segment::Unscanned, disk.used().saturating_sub(analysed)));
+        }
         segments.push((Segment::Free, disk.space.free));
     }
     segments.retain(|&(_, size)| size > 0);
@@ -1802,18 +1811,25 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
                 ui.add_space(8.0);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!(
+                let state = if disk.network {
+                    format!(
+                        "{} {} : {} {}",
+                        text::GUI_SUM_SHARE,
+                        disk.mount.display(),
+                        format_size(disk.space.free, units),
+                        text::GUI_SUM_FREE_ON_SERVER,
+                    )
+                } else {
+                    format!(
                         "{} {} : {} {} {}",
                         text::GUI_SUM_DISK,
                         disk.mount.display(),
                         format_size(disk.used(), units),
                         text::GUI_SUM_USED_OF,
                         format_size(disk.space.total, units),
-                    ))
-                    .small()
-                    .weak(),
-                );
+                    )
+                };
+                ui.label(egui::RichText::new(state).small().weak());
             });
         });
     }
@@ -2145,6 +2161,7 @@ mod tests {
                     free: 40_000,
                 },
                 whole: true,
+                network: false,
             });
         }
         h.frame(vec![]);
@@ -2530,6 +2547,7 @@ mod tests {
                 free: 3_000,
             },
             whole: true,
+            network: false,
         };
         let segments = bar_segments(&sizes, 6_000, Some(&disk));
         let kinds: Vec<Segment> = segments.iter().map(|&(s, _)| s).collect();
@@ -2547,6 +2565,27 @@ mod tests {
         assert_eq!(
             bar_segments(&[700, 300], 1_000, None),
             [(Segment::Item(0), 700), (Segment::Item(1), 300)]
+        );
+    }
+
+    #[test]
+    fn network_share_bar_shows_free_space_but_nothing_unscanned() {
+        let share = DiskInfo {
+            mount: PathBuf::from(r"\\serveur\Partage"),
+            space: platform::Space {
+                total: 10_000,
+                free: 3_000,
+            },
+            whole: true,
+            network: true,
+        };
+        assert_eq!(
+            bar_segments(&[700, 300], 1_000, Some(&share)),
+            [
+                (Segment::Item(0), 700),
+                (Segment::Item(1), 300),
+                (Segment::Free, 3_000)
+            ]
         );
     }
 
@@ -2644,6 +2683,7 @@ mod tests {
                 free: 40_000_000_000,
             },
             whole: true,
+            network: false,
         });
         h.frame(vec![]);
         h.frame(vec![]);

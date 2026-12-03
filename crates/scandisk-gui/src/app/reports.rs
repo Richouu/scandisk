@@ -457,7 +457,11 @@ impl ScanDiskApp {
                     .duplicates
                     .current_report()
                     .map(|r| (r.groups.len(), r.wasted()));
-                let disk = session.disk.as_ref().filter(|_| whole).map(|d| d.space);
+                let disk = session
+                    .disk
+                    .as_ref()
+                    .filter(|d| whole && !d.network)
+                    .map(|d| d.space);
                 let (scanned_at, machine) = (session.scanned_at, session.machine.clone());
                 let Some(preview) = session.report_preview.as_ref() else {
                     return;

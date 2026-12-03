@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use scandisk_core::platform::{self, Space, Volume};
+use scandisk_core::platform::{self, Space, Volume, VolumeKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskInfo {
@@ -12,21 +12,32 @@ pub struct DiskInfo {
     pub space: Space,
     /// L'analyse porte sur le disque entier (et pas sur un de ses dossiers).
     pub whole: bool,
+    /// Partage réseau : `mount` est la racine du partage, et seul l'espace libre annoncé
+    /// par le serveur a un sens (son volume contient bien d'autres choses).
+    pub network: bool,
 }
 
 impl DiskInfo {
     /// Disque contenant `root` : le volume dont le point de montage est le plus long
-    /// préfixe de `root`. `None` si l'espace du disque n'a pas pu être lu.
+    /// préfixe de `root`, ou le partage réseau. `None` si l'espace n'a pas pu être lu.
     pub fn of(root: &Path) -> Option<DiskInfo> {
         let space = platform::space_of_path(root)?;
-        let volumes = platform::list_volumes();
-        let mount = containing_mount(&volumes, root)
+        Some(DiskInfo::describe(root, &platform::list_volumes(), space))
+    }
+
+    fn describe(root: &Path, volumes: &[Volume], space: Space) -> DiskInfo {
+        let volume = containing_volume(volumes, root);
+        let share = platform::network_root(root);
+        let network = share.is_some() || volume.is_some_and(|v| v.kind == VolumeKind::Network);
+        let mount = share
+            .or_else(|| volume.map(|v| v.mount_point.clone()))
             .unwrap_or_else(|| root.ancestors().last().unwrap_or(root).to_path_buf());
-        Some(DiskInfo {
+        DiskInfo {
             whole: mount == root,
             mount,
             space,
-        })
+            network,
+        }
     }
 
     pub fn used(&self) -> u64 {
@@ -34,20 +45,17 @@ impl DiskInfo {
     }
 }
 
-/// Point de montage le plus long qui contient `root`.
-fn containing_mount(volumes: &[Volume], root: &Path) -> Option<PathBuf> {
+/// Volume au point de montage le plus long qui contient `root`.
+fn containing_volume<'a>(volumes: &'a [Volume], root: &Path) -> Option<&'a Volume> {
     volumes
         .iter()
-        .map(|v| &v.mount_point)
-        .filter(|m| root.starts_with(m))
-        .max_by_key(|m| m.components().count())
-        .cloned()
+        .filter(|v| root.starts_with(&v.mount_point))
+        .max_by_key(|v| v.mount_point.components().count())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use scandisk_core::platform::VolumeKind;
 
     fn volume(mount: &str) -> Volume {
         Volume {
@@ -60,9 +68,33 @@ mod tests {
     }
 
     #[test]
+    fn network_shares_are_described_as_such() {
+        let mut nas = volume("/mnt/nas");
+        nas.kind = VolumeKind::Network;
+        let volumes = [volume("/"), nas];
+        let space = Space {
+            total: 1000,
+            free: 400,
+        };
+        let describe = |p: &str| DiskInfo::describe(Path::new(p), &volumes, space);
+        let local = describe("/home/moi");
+        assert!(!local.network && !local.whole);
+        assert_eq!(local.mount, PathBuf::from("/"));
+        let mounted = describe("/mnt/nas/photos");
+        assert!(mounted.network && !mounted.whole);
+        assert_eq!(mounted.mount, PathBuf::from("/mnt/nas"));
+        let gvfs = describe("/run/user/1000/gvfs/smb-share:server=nas,share=photos");
+        assert!(gvfs.network && gvfs.whole, "partage entier");
+        let unc = describe(r"\\serveur\Partage\Compta");
+        assert!(unc.network && !unc.whole);
+        assert_eq!(unc.mount, PathBuf::from(r"\\serveur\Partage"));
+    }
+
+    #[test]
     fn longest_mount_point_wins() {
         let volumes = [volume("/"), volume("/home"), volume("/mnt/data")];
-        let mount = |p: &str| containing_mount(&volumes, Path::new(p));
+        let mount =
+            |p: &str| containing_volume(&volumes, Path::new(p)).map(|v| v.mount_point.clone());
         assert_eq!(mount("/home/moi/Documents"), Some(PathBuf::from("/home")));
         assert_eq!(mount("/home"), Some(PathBuf::from("/home")));
         assert_eq!(mount("/usr"), Some(PathBuf::from("/")));

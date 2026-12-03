@@ -23,7 +23,7 @@ mod windows;
 pub use windows::*;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Identité stable d'un fichier sur la machine : `(dev, ino)` sous Unix,
 /// `(numéro de série du volume, index de fichier)` sous Windows.
@@ -91,6 +91,35 @@ pub struct Volume {
 /// Rectangle du bureau en pixels physiques : gauche, haut, largeur, hauteur.
 pub type ScreenRect = [i32; 4];
 
+/// Racine du partage réseau qui contient `path`, reconnue au chemin seul : `\\serveur\partage`
+/// (ou `\\?\UNC\serveur\partage`) sous Windows, partage ouvert par le gestionnaire de
+/// fichiers sous Linux (gvfs : `/run/user/N/gvfs/smb-share:…`, kio-fuse :
+/// `/run/user/N/kio-fuse-…/smb/serveur/partage`). `None` pour un chemin local, ou pour un
+/// partage monté ailleurs (lecteur réseau, montage NFS ou CIFS), reconnu par son volume.
+pub fn network_root(path: &Path) -> Option<PathBuf> {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\").or_else(|| {
+        text.strip_prefix(r"\\")
+            .filter(|r| !r.starts_with(['?', '.']))
+    }) {
+        let mut parts = rest.split(['\\', '/']).filter(|p| !p.is_empty());
+        let (server, share) = (parts.next()?, parts.next()?);
+        return Some(PathBuf::from(format!(r"\\{server}\{share}")));
+    }
+    let parts: Vec<&str> = text.split('/').collect();
+    // ["", "run", "user", "1000", "gvfs" | "kio-fuse-XXXX", …]
+    if parts.len() < 6 || parts[1] != "run" || parts[2] != "user" {
+        return None;
+    }
+    let depth = match parts[4] {
+        "gvfs" => 6,
+        dir if dir.starts_with("kio-fuse-") => 8,
+        _ => return None,
+    };
+    (parts.len() >= depth && parts[depth - 1..depth].iter().all(|p| !p.is_empty()))
+        .then(|| PathBuf::from(parts[..depth].join("/")))
+}
+
 /// Arrondit `size` au multiple supérieur de `unit` (unit = 0 : inchangé).
 pub fn round_up(size: u64, unit: u64) -> u64 {
     if unit == 0 {
@@ -101,7 +130,35 @@ pub fn round_up(size: u64, unit: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::round_up;
+    use super::{network_root, round_up};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn network_shares_are_recognised_from_their_path() {
+        let root = |p: &str| network_root(Path::new(p));
+        let unc = Some(PathBuf::from(r"\\serveur\Partage"));
+        assert_eq!(root(r"\\serveur\Partage"), unc);
+        assert_eq!(root(r"\\serveur\Partage\Compta\2026"), unc);
+        assert_eq!(root(r"\\?\UNC\serveur\Partage\Compta"), unc);
+        assert_eq!(root(r"\\serveur"), None, "serveur sans partage");
+        assert_eq!(root(r"\\?\C:\Users"), None);
+        assert_eq!(root(r"\\.\PhysicalDrive0"), None);
+        assert_eq!(root(r"C:\Users"), None);
+        assert_eq!(
+            root("/run/user/1000/gvfs/smb-share:server=nas,share=photos/2024"),
+            Some(PathBuf::from(
+                "/run/user/1000/gvfs/smb-share:server=nas,share=photos"
+            ))
+        );
+        assert_eq!(
+            root("/run/user/1000/kio-fuse-AbCd/smb/nas/photos/2024"),
+            Some(PathBuf::from("/run/user/1000/kio-fuse-AbCd/smb/nas/photos"))
+        );
+        assert_eq!(root("/run/user/1000/gvfs"), None);
+        assert_eq!(root("/run/user/1000/kio-fuse-AbCd/smb/nas"), None);
+        assert_eq!(root("/home/moi/gvfs/x/y"), None);
+        assert_eq!(root("/mnt/nas/photos"), None, "reconnu par son volume");
+    }
 
     #[test]
     fn rounding() {
