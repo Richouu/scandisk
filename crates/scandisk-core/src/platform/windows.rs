@@ -17,10 +17,11 @@ use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_PINNED,
     FILE_ATTRIBUTE_UNPINNED, FILE_COMPRESSION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FileCompressionInfo, GetCompressedFileSizeW, GetDiskFreeSpaceExW,
-    GetDiskFreeSpaceW, GetDriveTypeW, GetFileInformationByHandle, GetFileInformationByHandleEx,
-    GetLogicalDriveStringsW, GetVolumeInformationW, GetVolumePathNameW, INVALID_FILE_SIZE,
-    OPEN_EXISTING, SetFileAttributesW,
+    FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileCompressionInfo, FileStandardInfo,
+    GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetDiskFreeSpaceW, GetDriveTypeW,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, GetLogicalDriveStringsW,
+    GetVolumeInformationW, GetVolumePathNameW, INVALID_FILE_SIZE, OPEN_EXISTING,
+    SetFileAttributesW,
 };
 
 use super::{FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind, round_up};
@@ -161,13 +162,21 @@ struct HandleInfo {
     links: u32,
     /// Taille compressée lue sur la poignée (si demandée et disponible).
     compressed: Option<u64>,
+    /// AllocationSize (`FileStandardInfo`), lue seulement pour un petit fichier : sous un
+    /// cluster, c'est un fichier résident dans la MFT.
+    allocation: Option<u64>,
 }
 
 /// Ouvre la cible avec le seul droit « lire les attributs » (aucun accès au contenu,
 /// donc aucun téléchargement de placeholder) et lit identité, nombre de liens et,
-/// si `want_compressed`, la taille compressée. `open_reparse` : ouvrir le point
-/// d'analyse lui-même plutôt que sa cible.
-fn query_handle(wide: &[u16], open_reparse: bool, want_compressed: bool) -> Option<HandleInfo> {
+/// si `want_compressed`, la taille compressée, et sous `small` octets, AllocationSize.
+/// `open_reparse` : ouvrir le point d'analyse lui-même plutôt que sa cible.
+fn query_handle(
+    wide: &[u16],
+    open_reparse: bool,
+    want_compressed: bool,
+    small: u64,
+) -> Option<HandleInfo> {
     let mut flags = FILE_FLAG_BACKUP_SEMANTICS;
     if open_reparse {
         flags |= FILE_FLAG_OPEN_REPARSE_POINT;
@@ -211,6 +220,23 @@ fn query_handle(wide: &[u16], open_reparse: bool, want_compressed: bool) -> Opti
     } else {
         None
     };
+    let allocation = match compressed {
+        Some(size) if size > 0 && size < small => {
+            let mut standard = FILE_STANDARD_INFO::default();
+            let size = u32::try_from(std::mem::size_of::<FILE_STANDARD_INFO>()).ok()?;
+            // SAFETY: poignée valide ; `standard` est une sortie locale de la taille annoncée.
+            let ok = unsafe {
+                GetFileInformationByHandleEx(
+                    handle.0,
+                    FileStandardInfo,
+                    (&mut standard as *mut FILE_STANDARD_INFO).cast(),
+                    size,
+                )
+            };
+            (ok != 0).then(|| u64::try_from(standard.AllocationSize).unwrap_or(0))
+        }
+        _ => None,
+    };
     Some(HandleInfo {
         id: FileId {
             volume: u64::from(info.dwVolumeSerialNumber),
@@ -218,6 +244,7 @@ fn query_handle(wide: &[u16], open_reparse: bool, want_compressed: bool) -> Opti
         },
         links: info.nNumberOfLinks,
         compressed,
+        allocation,
     })
 }
 
@@ -235,10 +262,16 @@ pub fn file_info(ctx: &VolumeCtx, entry: &DirEntry, meta: &Metadata, follow: boo
     let logical = meta.len();
     let wide = to_wide(&entry.path());
     let cloud = attrs & CLOUD_ATTRS != 0;
-    let handle = query_handle(&wide, !follow, true);
+    let handle = query_handle(&wide, !follow, true, ctx.cluster);
     let raw_alloc = match handle.as_ref().and_then(|h| h.compressed) {
         Some(size) => size,
         None => compressed_size(&wide).unwrap_or(logical),
+    };
+    // Fichier résident dans la MFT : AllocationSize (taille arrondie à 8 octets), comme la
+    // lecture directe de la MFT, au lieu d'un cluster entier.
+    let allocated = match handle.as_ref().and_then(|h| h.allocation) {
+        Some(size) if size < ctx.cluster => size,
+        _ => round_up(raw_alloc, ctx.cluster),
     };
     let (id, links) = match handle {
         Some(h) => (Some(h.id), h.links),
@@ -246,7 +279,7 @@ pub fn file_info(ctx: &VolumeCtx, entry: &DirEntry, meta: &Metadata, follow: boo
     };
     FileInfo {
         logical,
-        allocated: round_up(raw_alloc, ctx.cluster),
+        allocated,
         id,
         links,
         cloud,
@@ -255,7 +288,7 @@ pub fn file_info(ctx: &VolumeCtx, entry: &DirEntry, meta: &Metadata, follow: boo
 
 /// Identité d'un dossier atteint en suivant un lien (détection de boucles).
 pub fn dir_id(path: &Path, _meta: &Metadata) -> Option<FileId> {
-    query_handle(&to_wide(path), false, false).map(|h| h.id)
+    query_handle(&to_wide(path), false, false, 0).map(|h| h.id)
 }
 
 /// Sous Windows, les autres volumes ne sont atteignables que par des jonctions ou
@@ -958,6 +991,25 @@ mod tests {
             r"\\?\UNC\srv\share\x"
         );
         assert_eq!(s(&to_wide(Path::new(r"\\?\C:\x"))), r"\\?\C:\x");
+    }
+
+    #[test]
+    fn resident_file_counts_its_allocation_size_not_a_cluster() {
+        let base = std::env::temp_dir().join(format!("scandisk-resident-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("petit.txt"), [7u8; 301]).unwrap();
+        std::fs::write(base.join("grand.bin"), vec![7u8; 65_537]).unwrap();
+        let ctx = VolumeCtx::for_root(&base);
+        let mut sizes = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(&base).unwrap() {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            let info = file_info(&ctx, &entry, &meta, false);
+            sizes.insert(entry.file_name().into_string().unwrap(), info.allocated);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(sizes["petit.txt"], 304, "fichier résident : AllocationSize");
+        assert_eq!(sizes["grand.bin"], round_up(65_537, ctx.cluster));
     }
 
     #[test]

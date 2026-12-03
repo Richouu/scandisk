@@ -284,8 +284,11 @@ fn parse_attribute(attr: &[u8], kind: u32, entry: &mut MftEntry) {
                 return; // autre flux nommé (Zone.Identifier…) : ignoré
             }
             if non_resident == 0 {
+                // Données dans l'enregistrement MFT : Windows compte comme taille allouée
+                // la taille arrondie à 8 octets (AllocationSize de FileStandardInfo).
                 if !is_wof {
                     entry.logical = u32_at(attr, 0x10).map_or(0, u64::from);
+                    entry.allocated = entry.logical.next_multiple_of(8);
                 }
                 return;
             }
@@ -737,6 +740,16 @@ mod tests {
             [(Some(0x100), 0x10), (Some(0x100 - 0x10), 8), (None, 4)]
         );
         assert!(decode_runs(&[0x21, 0x10]).is_none(), "tronqué");
+    }
+
+    #[test]
+    fn resident_data_counts_its_size_rounded_to_8_bytes() {
+        let rec = RecordBuilder::new(RECORD_IN_USE, 0)
+            .file_name(40, "$IABC123.txt", 1)
+            .resident(ATTR_DATA, &[7u8; 301])
+            .finish();
+        let e = parse(rec).entry;
+        assert_eq!((e.logical, e.allocated), (301, 304));
     }
 
     #[test]
