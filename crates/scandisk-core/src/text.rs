@@ -631,6 +631,8 @@ pub const GUI_CLEAN_EMPTY_NO: &str = "Annuler";
 pub const GUI_CLEAN_EMPTYING: &str = "Vidage de la corbeille…";
 pub const GUI_CLEAN_EMPTIED: &str = "Corbeille vidée.";
 pub const GUI_CLEAN_EMPTY_FAILED: &str = "La corbeille n'a pas pu être vidée";
+pub const GUI_CLEAN_EMPTY_LIVE_ONLY: &str =
+    "Analyse rouverte : la corbeille se vide depuis une analyse en direct du disque.";
 pub const GUI_FREE_UP_TITLE: &str = "Libérer de l'espace ?";
 pub const GUI_FREE_UP_CONFIRM: &str = "Libérer de l'espace";
 pub const GUI_FREE_UP_NOTE: &str = "OneDrive ne gardera plus ces fichiers qu'en ligne : ils restent visibles dans l'Explorateur et se téléchargent de nouveau à la première ouverture. Rien n'est supprimé, mais il faudra une connexion pour les rouvrir.";

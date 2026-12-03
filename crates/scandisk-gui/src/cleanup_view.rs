@@ -47,6 +47,8 @@ pub struct CleanupView {
     pub(crate) rows: Vec<(Category, Rect)>,
     /// Message du dernier vidage au dernier affichage (tests).
     pub(crate) emptied_rect: Option<Rect>,
+    /// Bouton « Vider la corbeille… » au dernier affichage (tests).
+    pub(crate) empty_button: Option<Rect>,
 }
 
 impl CleanupView {
@@ -69,6 +71,7 @@ impl CleanupView {
         actions: &mut Vec<ViewAction>,
     ) {
         self.rows.clear();
+        self.empty_button = None;
         if let Some(result) = self.emptying.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.emptying = None;
             // Corbeille vidée : sa taille est relue.
@@ -231,7 +234,10 @@ impl CleanupView {
                     actions::open_system_protection();
                 }
             }
-            Remedy::EmptyRecycleBin => self.recycle_bin(ui, tree, entry, opts),
+            Remedy::EmptyRecycleBin if menu.live() => self.recycle_bin(ui, tree, entry, opts),
+            Remedy::EmptyRecycleBin => {
+                ui.label(egui::RichText::new(text::GUI_CLEAN_EMPTY_LIVE_ONLY).weak());
+            }
             _ => {}
         }
         ui.add_space(6.0);
@@ -250,7 +256,9 @@ impl CleanupView {
             return;
         }
         if !self.confirm_empty {
-            if icons::button(ui, Icon::Trash, text::GUI_CLEAN_EMPTY).clicked() {
+            let button = icons::button(ui, Icon::Trash, text::GUI_CLEAN_EMPTY);
+            self.empty_button = Some(button.rect);
+            if button.clicked() {
                 self.confirm_empty = true;
                 self.emptied = None;
             }
@@ -291,6 +299,16 @@ mod tests {
     use std::fs;
 
     fn frame(ctx: &egui::Context, view: &mut CleanupView, tree: &Tree, events: Vec<Event>) {
+        frame_as(ctx, view, tree, events, MenuState::Local);
+    }
+
+    fn frame_as(
+        ctx: &egui::Context,
+        view: &mut CleanupView,
+        tree: &Tree,
+        events: Vec<Event>,
+        menu: MenuState,
+    ) {
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0))),
             events,
@@ -302,7 +320,7 @@ mod tests {
                 units: UnitSystem::Binary,
                 basis: SizeKind::Allocated,
             };
-            view.show(ui, tree, opts, MenuState::Local, &mut actions);
+            view.show(ui, tree, opts, menu, &mut actions);
         });
         output.textures_delta.clear();
     }
@@ -361,6 +379,15 @@ mod tests {
         click(&ctx, &mut view, &tree, bin.center());
         assert_eq!(view.selected, Some(Category::RecycleBin));
         assert!(!view.confirm_empty, "rien sans demande");
+        assert!(
+            view.empty_button.is_some(),
+            "analyse en direct : bouton proposé"
+        );
+        frame_as(&ctx, &mut view, &tree, vec![], MenuState::Snapshot);
+        assert!(
+            view.empty_button.is_none(),
+            "analyse rouverte : pas de vidage"
+        );
 
         // Corbeille vidée puis réanalysée : elle quitte la liste, le message reste.
         view.found = Some(vec![found(Category::Temp, child("Temp"))]);

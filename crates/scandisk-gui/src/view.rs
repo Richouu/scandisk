@@ -90,6 +90,11 @@ impl MenuState {
         matches!(self, Self::Local) && id != NodeId::ROOT
     }
 
+    /// Analyse en direct (ni rouverte, ni en cours) : on peut agir sur le disque.
+    pub(crate) fn live(self) -> bool {
+        matches!(self, Self::Local)
+    }
+
     /// Raccourcis vers les outils de Windows (D9) : seulement sous Windows, et pas sur
     /// une analyse rouverte, qui peut venir d'un autre poste.
     pub(crate) fn shortcuts(self) -> bool {
