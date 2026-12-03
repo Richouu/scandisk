@@ -2632,6 +2632,35 @@ mod tests {
     }
 
     #[test]
+    fn chart_header_and_legend_fit_their_panel_on_a_small_screen() {
+        let dir = sample_dir("anneau-etroit");
+        let mut h = Harness::new(&dir);
+        // Fenêtre ouverte sur un écran de 1024 × 768, disque entier analysé.
+        h.size = Vec2::new(906.0, 609.0);
+        h.app.session.as_mut().expect("session").disk = Some(DiskInfo {
+            mount: dir.clone(),
+            space: platform::Space {
+                total: 100_000_000_000,
+                free: 40_000_000_000,
+            },
+            whole: true,
+        });
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let chart = &h.session().chart;
+        let toggle = chart.free_toggle.expect("case « Tout le disque »");
+        assert!(toggle.right() <= h.size.x, "{toggle:?}");
+        assert!(chart.legend.right() <= h.size.x, "{:?}", chart.legend);
+        assert!(
+            chart.center.x + chart.radius <= h.size.x,
+            "{:?} {}",
+            chart.center,
+            chart.radius
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
     fn narrow_window_reduces_the_sidebar_to_icons() {
         let dir = sample_dir("barre-reduite");
         let mut h = Harness::new(&dir);

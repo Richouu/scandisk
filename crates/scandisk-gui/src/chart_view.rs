@@ -62,6 +62,8 @@ const MIN_RING_SHARE: f32 = 0.45;
 const LIGHTEST: f32 = 0.7;
 /// Agrandissement de la part survolée.
 const HOVER_GROW: f32 = 6.0;
+/// Largeur minimale du chemin dans l'en-tête avant de passer à deux lignes.
+const PATH_MIN_WIDTH: f32 = 90.0;
 
 /// Demande issue du diagramme, traitée par l'application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,7 +92,9 @@ pub struct ChartView {
     pub(crate) center: Pos2,
     pub(crate) radius: f32,
     /// Zone de la légende et hauteur d'une de ses lignes.
-    legend: egui::Rect,
+    pub(crate) legend: egui::Rect,
+    /// Case « Tout le disque » au dernier affichage (tests).
+    pub(crate) free_toggle: Option<egui::Rect>,
     legend_row: f32,
     types_cache: Option<TypesCache>,
     /// L'arbre a changé depuis le dernier calcul par type.
@@ -109,6 +113,7 @@ impl Default for ChartView {
             center: Pos2::ZERO,
             radius: 0.0,
             legend: egui::Rect::NOTHING,
+            free_toggle: None,
             legend_row: 20.0,
         }
     }
@@ -364,7 +369,7 @@ impl ChartView {
         can_show_free: bool,
         events: &mut Vec<ChartEvent>,
     ) {
-        ui.horizontal(|ui| {
+        let second_line = ui.horizontal(|ui| {
             if let Some(parent) = tree.get(folder).parent()
                 && icons::icon_button(ui, Icon::Up, text::GUI_CHART_PARENT_HINT).clicked()
             {
@@ -407,9 +412,16 @@ impl ChartView {
                     + ui.spacing().icon_spacing
                     + spacing;
             }
-            let path_width = (ui.available_width() - reserved).max(40.0);
+            // Panneau étroit (fenêtre d'un écran de 1024 × 768) : la taille de référence et
+            // la case passent sur une seconde ligne plutôt que de déborder.
+            let inline = ui.available_width() - reserved >= PATH_MIN_WIDTH;
+            let path_width = if inline {
+                ui.available_width() - reserved
+            } else {
+                ui.available_width()
+            };
             ui.scope(|ui| {
-                ui.set_max_width(path_width);
+                ui.set_max_width(path_width.max(40.0));
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(tree.path(folder).to_string_lossy()).strong(),
@@ -417,10 +429,22 @@ impl ChartView {
                     .truncate(),
                 );
             });
-            ui.label(egui::RichText::new(basis).weak());
-            if can_show_free {
-                ui.checkbox(&mut self.show_free, text::GUI_CHART_SHOW_FREE);
+            if inline {
+                self.basis_and_free_toggle(ui, basis, can_show_free);
             }
+            (!inline).then_some(basis)
+        });
+        if let Some(basis) = second_line.inner {
+            ui.horizontal(|ui| self.basis_and_free_toggle(ui, basis, can_show_free));
+        }
+    }
+
+    /// Taille de référence et case « Tout le disque » de l'en-tête.
+    fn basis_and_free_toggle(&mut self, ui: &mut egui::Ui, basis: &str, can_show_free: bool) {
+        ui.label(egui::RichText::new(basis).weak());
+        self.free_toggle = can_show_free.then(|| {
+            ui.checkbox(&mut self.show_free, text::GUI_CHART_SHOW_FREE)
+                .rect
         });
     }
 
