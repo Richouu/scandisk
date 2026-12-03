@@ -643,6 +643,8 @@ pub const GUI_FREE_UP_FAILED: &str = "Impossible de libérer l'espace de";
 
 pub const CHECK_MISSING: &str = "Absents de la copie";
 pub const CHECK_MISSING_HINT: &str = "Ces éléments de la source ne sont pas dans la copie (un dossier absent est listé seul, avec ses fichiers). Les recopier avant d'éteindre l'ancien poste ou serveur.";
+pub const CHECK_LINK: &str = "Liens au lieu de copies";
+pub const CHECK_LINK_HINT: &str = "Dans la copie, un lien (jonction ou lien symbolique) remplace un vrai dossier ou fichier de la source, renvoie ailleurs que le lien de la source, ou ne mène nulle part : les données ne sont pas copiées. Recopier ces éléments pour de vrai.";
 pub const CHECK_EXTRA: &str = "En plus dans la copie";
 pub const CHECK_EXTRA_HINT: &str = "La copie contient ces éléments, absents de la source : fichiers ajoutés depuis, ou fichiers créés par le système (Thumbs.db, desktop.ini). Rien à faire en général.";
 pub const CHECK_SIZE: &str = "Taille différente";

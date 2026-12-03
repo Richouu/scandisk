@@ -6,9 +6,15 @@
 //! Les enfants sont appariés par nom, puis sans tenir compte de la casse (une copie vers
 //! un disque Windows ou un partage peut changer la casse). Les dates sont comparées à
 //! deux secondes près, la précision du FAT32 et de l'exFAT. Un dossier absent d'un côté
-//! est listé seul, avec le nombre de fichiers qu'il contient. Un lien non suivi (jonction,
-//! lien symbolique) présent des deux côtés n'est pas comparé : l'outil de copie a pu le
-//! recopier tel quel ou copier ce qu'il désigne.
+//! est listé seul, avec le nombre de fichiers qu'il contient.
+//!
+//! Liens (jonctions, liens symboliques) : un lien de la copie à la place d'un vrai élément
+//! de la source est un écart, puisque les données ne sont pas copiées (une « copie » qui
+//! renvoie vers la source passerait sinon pour complète). Deux liens se comparent par leur
+//! cible, sans la suivre : un lien cassé n'est accepté que s'il reproduit celui de la
+//! source. Un lien de la source recopié en vrai dossier est accepté ; son contenu n'est
+//! comparé que si la source a été analysée en suivant les liens. Une copie qui est le
+//! dossier source lui-même (racine identique une fois les liens résolus) est un écart.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -32,6 +38,7 @@ const CHUNK: usize = 1 << 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mismatch {
     Missing,
+    Link,
     Extra,
     Size,
     Date,
@@ -40,8 +47,9 @@ pub enum Mismatch {
 }
 
 impl Mismatch {
-    pub const ALL: [Mismatch; 6] = [
+    pub const ALL: [Mismatch; 7] = [
         Mismatch::Missing,
+        Mismatch::Link,
         Mismatch::Size,
         Mismatch::Content,
         Mismatch::Unreadable,
@@ -52,6 +60,7 @@ impl Mismatch {
     pub fn label(self) -> &'static str {
         match self {
             Mismatch::Missing => text::CHECK_MISSING,
+            Mismatch::Link => text::CHECK_LINK,
             Mismatch::Extra => text::CHECK_EXTRA,
             Mismatch::Size => text::CHECK_SIZE,
             Mismatch::Date => text::CHECK_DATE,
@@ -63,6 +72,7 @@ impl Mismatch {
     pub fn hint(self) -> &'static str {
         match self {
             Mismatch::Missing => text::CHECK_MISSING_HINT,
+            Mismatch::Link => text::CHECK_LINK_HINT,
             Mismatch::Extra => text::CHECK_EXTRA_HINT,
             Mismatch::Size => text::CHECK_SIZE_HINT,
             Mismatch::Date => text::CHECK_DATE_HINT,
@@ -93,6 +103,8 @@ pub struct Entry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CopyCheck {
     pub missing: Vec<Entry>,
+    /// Liens de la copie à la place d'un vrai élément, ou dont la cible diffère.
+    pub links: Vec<Entry>,
     pub extra: Vec<Entry>,
     pub size: Vec<Entry>,
     pub date: Vec<Entry>,
@@ -108,6 +120,7 @@ impl CopyCheck {
     pub fn items(&self, kind: Mismatch) -> &[Entry] {
         match kind {
             Mismatch::Missing => &self.missing,
+            Mismatch::Link => &self.links,
             Mismatch::Extra => &self.extra,
             Mismatch::Size => &self.size,
             Mismatch::Date => &self.date,
@@ -120,6 +133,7 @@ impl CopyCheck {
     pub fn is_complete(&self) -> bool {
         [
             Mismatch::Missing,
+            Mismatch::Link,
             Mismatch::Size,
             Mismatch::Content,
             Mismatch::Unreadable,
@@ -145,8 +159,24 @@ pub fn check(source: &Tree, copy: &Tree) -> (CopyCheck, Vec<Entry>) {
         check: CopyCheck::default(),
         same: Vec::new(),
     };
-    walk.dir(NodeId::ROOT, NodeId::ROOT, PathBuf::new(), 0);
+    let same_dir = match (
+        std::fs::canonicalize(source.root_path()),
+        std::fs::canonicalize(copy.root_path()),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if same_dir {
+        let entry = walk.entry(PathBuf::new(), Some(NodeId::ROOT), Some(NodeId::ROOT));
+        walk.check.links.push(entry);
+    } else {
+        walk.dir(NodeId::ROOT, NodeId::ROOT, PathBuf::new(), 0);
+    }
     (walk.check, walk.same)
+}
+
+fn is_link(node: &Node) -> bool {
+    node.flags.contains(NodeFlags::LINK)
 }
 
 struct Walk<'a> {
@@ -243,9 +273,17 @@ impl Walk<'_> {
         for (s, c) in pairs {
             let child = path.join(self.source.get(s).name());
             let (sn, cn) = (self.source.get(s), self.copy.get(c));
-            let unfollowed = |node: &Node| node.flags.contains(NodeFlags::LINK) && !node.is_dir();
-            if unfollowed(sn) || unfollowed(cn) {
-                continue;
+            match (is_link(sn), is_link(cn)) {
+                (_, true) => {
+                    let faithful = is_link(sn) && self.same_target(s, c);
+                    if !faithful {
+                        let entry = self.entry(child, Some(s), Some(c));
+                        self.check.links.push(entry);
+                    }
+                    continue;
+                }
+                (true, false) if !(sn.is_dir() && cn.is_dir()) => continue,
+                _ => {}
             }
             match (sn.is_dir(), cn.is_dir()) {
                 (true, true) => self.dir(s, c, child, depth + 1),
@@ -257,6 +295,17 @@ impl Walk<'_> {
                     self.check.extra.push(extra);
                 }
             }
+        }
+    }
+
+    /// Les deux liens désignent-ils la même cible (lue sans la suivre) ?
+    fn same_target(&self, source: NodeId, copy: NodeId) -> bool {
+        match (
+            std::fs::read_link(self.source.path(source)),
+            std::fs::read_link(self.copy.path(copy)),
+        ) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
         }
     }
 
@@ -390,11 +439,11 @@ mod tests {
         out
     }
 
-    /// Un lien non suivi (jonction, lien symbolique) n'est pas comparé : l'outil de copie a
-    /// pu le recopier tel quel ou copier ce qu'il désigne, et ScanDisk ne l'a pas lu.
+    /// Un lien de la source recopié en vrai dossier, ou en lien vers la même cible, est
+    /// une copie fidèle.
     #[cfg(unix)]
     #[test]
-    fn unfollowed_links_are_not_reported() {
+    fn faithful_links_are_accepted() {
         let base = std::env::temp_dir().join(format!("scandisk-copylinks-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let (src, dst, target) = (base.join("source"), base.join("copie"), base.join("cible"));
@@ -406,13 +455,68 @@ mod tests {
         fs::create_dir_all(dst.join("Ma musique")).expect("création");
         fs::write(dst.join("Ma musique/musique.mp3"), vec![1u8; 300]).expect("écriture");
         std::os::unix::fs::symlink(&target, src.join("raccourci")).expect("lien");
-        std::os::unix::fs::symlink(&base, dst.join("raccourci")).expect("lien");
+        std::os::unix::fs::symlink(&target, dst.join("raccourci")).expect("lien");
+        std::os::unix::fs::symlink("nulle-part", src.join("casse")).expect("lien");
+        std::os::unix::fs::symlink("nulle-part", dst.join("casse")).expect("lien");
 
         let (result, _) = check(&tree(&src), &tree(&dst));
         assert!(result.missing.is_empty(), "{:?}", paths(&result.missing));
         assert!(result.extra.is_empty(), "{:?}", paths(&result.extra));
         assert!(result.is_identical(), "{result:?}");
         assert_eq!(result.compared, 0);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Aucun faux « complet » : un lien de la copie qui remplace un vrai élément, un lien
+    /// cassé, un lien vers une autre cible, ou une copie qui est la source elle-même.
+    #[cfg(unix)]
+    #[test]
+    fn links_in_place_of_data_are_reported() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("scandisk-copyfake-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("source"), base.join("copie"));
+        fs::create_dir_all(src.join("docs")).expect("création");
+        fs::create_dir_all(&dst).expect("création");
+        fs::write(src.join("docs/contrat.pdf"), vec![1u8; 500]).expect("écriture");
+        fs::write(src.join("photo.jpg"), vec![2u8; 300]).expect("écriture");
+        fs::write(src.join("notes.txt"), b"notes").expect("écriture");
+        symlink(src.join("docs"), dst.join("docs")).expect("lien");
+        symlink(base.join("absent.jpg"), dst.join("photo.jpg")).expect("lien");
+        fs::write(dst.join("notes.txt"), b"notes").expect("écriture");
+        symlink(src.join("docs"), src.join("raccourci")).expect("lien");
+        symlink(&base, dst.join("raccourci")).expect("lien");
+
+        let (result, _) = check(&tree(&src), &tree(&dst));
+        assert_eq!(
+            paths(&result.links),
+            ["docs", "photo.jpg", "raccourci"],
+            "jonction vers la source, lien cassé, autre cible"
+        );
+        assert!(!result.is_complete());
+        assert!(result.missing.is_empty() && result.extra.is_empty());
+
+        let follow = ScanOptions {
+            follow_links: true,
+            ..ScanOptions::default()
+        };
+        let followed = |dir: &Path| {
+            scan(dir, &follow, &CancelToken::default(), &Progress::default())
+                .expect("analyse")
+                .tree
+        };
+        let (result, _) = check(&followed(&src), &followed(&dst));
+        assert!(
+            paths(&result.links).contains(&"docs".to_string()),
+            "même en suivant les liens"
+        );
+        assert!(!result.is_complete());
+
+        let alias = base.join("alias");
+        symlink(&src, &alias).expect("lien");
+        let (result, _) = check(&tree(&src), &tree(&alias));
+        assert_eq!(paths(&result.links), [""], "la copie est la source");
+        assert!(!result.is_complete());
         let _ = fs::remove_dir_all(&base);
     }
 

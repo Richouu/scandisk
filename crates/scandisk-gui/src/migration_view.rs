@@ -118,6 +118,7 @@ const CHECK_ROWS_SHOWN: usize = 1000;
 fn mismatch_icon(kind: Mismatch) -> Icon {
     match kind {
         Mismatch::Missing => Icon::Close,
+        Mismatch::Link => Icon::Link,
         Mismatch::Extra => Icon::Copy,
         Mismatch::Size => Icon::Ruler,
         Mismatch::Date => Icon::Clock,
