@@ -116,8 +116,8 @@ impl Launch {
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
-                "--compare" => launch.compare_with = args.next().map(|a| path_arg(a)),
-                "--verify-copy" => launch.verify_copy = args.next().map(|a| path_arg(a)),
+                "--compare" => launch.compare_with = args.next().map(platform::path_arg),
+                "--verify-copy" => launch.verify_copy = args.next().map(platform::path_arg),
                 "--verify-content" => launch.verify_content = true,
                 "--types" => launch.start_tab = app::Tab::Types,
                 "--ages" => launch.start_tab = app::Tab::Ages,
@@ -126,21 +126,10 @@ impl Launch {
                 "--migration" => launch.start_tab = app::Tab::Migration,
                 "--cleanup" => launch.start_tab = app::Tab::Cleanup,
                 "--reports" => launch.start_tab = app::Tab::Reports,
-                _ => launch.initial = Some(path_arg(arg)),
+                _ => launch.initial = Some(platform::path_arg(arg)),
             }
         }
         launch
-    }
-}
-
-/// Chemin reçu en argument. Windows : l'Explorateur (« Analyser avec ScanDisk ») passe un
-/// lecteur sous la forme `"C:\"`, que la ligne de commande lit `C:"` : la barre oblique
-/// inverse y protège le guillemet. Un nom Windows ne contient jamais de guillemet, donc un
-/// guillemet final redevient la barre oblique inverse.
-fn path_arg(arg: &str) -> PathBuf {
-    match arg.strip_suffix('"').filter(|_| cfg!(windows)) {
-        Some(path) => PathBuf::from(format!("{path}\\")),
-        None => PathBuf::from(arg),
     }
 }
 

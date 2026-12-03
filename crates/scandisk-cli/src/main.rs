@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use clap::builder::{OsStringValueParser, TypedValueParser};
 use scandisk_core::analysis::{error_nodes, online_sizes, sorted_children};
 use scandisk_core::categories::type_stats;
 use scandisk_core::cleanup;
@@ -38,7 +39,7 @@ const PROGRESS_PATH_MAX: usize = 60;
 #[derive(Parser, Debug)]
 #[command(name = "scandisk-cli", version, about = text::CLI_ABOUT)]
 struct Args {
-    #[arg(help = text::CLI_ARG_PATH)]
+    #[arg(help = text::CLI_ARG_PATH, value_parser = OsStringValueParser::new().map(platform::path_arg))]
     path: PathBuf,
     #[arg(long, value_name = "N", help = text::CLI_ARG_DEPTH)]
     depth: Option<usize>,
@@ -62,7 +63,7 @@ struct Args {
     save: Option<PathBuf>,
     #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_COMPARE)]
     compare: Option<PathBuf>,
-    #[arg(long, value_name = "COPIE", help = text::CLI_ARG_VERIFY_COPY)]
+    #[arg(long, value_name = "COPIE", help = text::CLI_ARG_VERIFY_COPY, value_parser = OsStringValueParser::new().map(platform::path_arg))]
     verify_copy: Option<PathBuf>,
     #[arg(long, requires = "verify_copy", help = text::CLI_ARG_VERIFY_CONTENT)]
     verify_content: bool,

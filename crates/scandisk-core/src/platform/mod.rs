@@ -24,6 +24,7 @@ mod windows;
 pub use windows::*;
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -214,6 +215,20 @@ pub fn resolve_arg(arg: &Path) -> io::Result<PathBuf> {
     Ok(url.rest.iter().fold(share, |path, part| path.join(part)))
 }
 
+/// Chemin reçu en argument (fenêtre et ligne de commande). Windows : un lecteur passé sous la
+/// forme `"C:\"` (par l'Explorateur, ou saisi ainsi dans cmd) arrive en `C:"`, la barre
+/// oblique inverse y protégeant le guillemet. Un nom Windows ne contient jamais de guillemet,
+/// donc un guillemet final redevient la barre oblique inverse.
+pub fn path_arg(arg: impl Into<OsString>) -> PathBuf {
+    let arg = arg.into();
+    if cfg!(windows)
+        && let Some(path) = arg.to_str().and_then(|a| a.strip_suffix('"'))
+    {
+        return PathBuf::from(format!("{path}\\"));
+    }
+    PathBuf::from(arg)
+}
+
 /// Arrondit `size` au multiple supérieur de `unit` (unit = 0 : inchangé).
 pub fn round_up(size: u64, unit: u64) -> u64 {
     if unit == 0 {
@@ -224,8 +239,22 @@ pub fn round_up(size: u64, unit: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{SmbUrl, network_root, percent_decode, round_up};
+    use super::{SmbUrl, network_root, path_arg, percent_decode, round_up};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn closing_quote_after_a_drive_becomes_a_backslash() {
+        assert_eq!(path_arg("dossier"), PathBuf::from("dossier"));
+        if cfg!(windows) {
+            assert_eq!(path_arg("N:\""), PathBuf::from("N:\\"));
+            assert_eq!(
+                path_arg("C:\\Users\\Jean\""),
+                PathBuf::from("C:\\Users\\Jean\\")
+            );
+        } else {
+            assert_eq!(path_arg("a\""), PathBuf::from("a\""));
+        }
+    }
 
     #[test]
     fn smb_urls_are_split_and_decoded() {
