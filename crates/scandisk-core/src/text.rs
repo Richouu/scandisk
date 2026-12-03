@@ -89,6 +89,7 @@ pub const CLI_ARG_QUIET: &str = "Ne pas afficher la progression";
 
 pub const CLI_HEADER_SIZE: &str = "Taille";
 pub const CLI_HEADER_ALLOCATED: &str = "Allouée";
+pub const CLI_HEADER_ONLINE: &str = "En ligne";
 pub const CLI_HEADER_PERCENT: &str = "% parent";
 pub const CLI_HEADER_FILES: &str = "Fichiers";
 pub const CLI_HEADER_DIRS: &str = "Dossiers";
@@ -103,6 +104,9 @@ pub const CLI_IO_FULL: &str = "plus de place sur le support";
 pub const CLI_SUMMARY_ROOT: &str = "Dossier";
 pub const CLI_SUMMARY_SIZE: &str = "Taille";
 pub const CLI_SUMMARY_ALLOCATED: &str = "Allouée";
+pub const CLI_SUMMARY_ONLINE: &str = "En ligne";
+pub const CLI_ONLINE_HINT: &str =
+    "(fichiers en ligne uniquement, OneDrive… : comptés dans la taille, mais pas sur le disque)";
 pub const CLI_SUMMARY_CONTENT: &str = "Contenu";
 pub const CLI_SUMMARY_DURATION: &str = "Durée";
 pub const CLI_SUMMARY_ERRORS: &str = "Erreurs d'accès";
@@ -149,6 +153,7 @@ pub const GUI_KIND_OTHER: &str = "Autre";
 pub const GUI_COL_NAME: &str = "Nom";
 pub const GUI_COL_SIZE: &str = "Taille";
 pub const GUI_COL_ALLOCATED: &str = "Allouée";
+pub const GUI_COL_ONLINE: &str = "En ligne";
 pub const GUI_COL_PERCENT: &str = "% du parent";
 pub const GUI_COL_FILES: &str = "Fichiers";
 pub const GUI_COL_DIRS: &str = "Dossiers";

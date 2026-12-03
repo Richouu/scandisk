@@ -78,3 +78,87 @@ pub fn error_nodes(tree: &Tree) -> Vec<NodeId> {
         .filter(|&id| tree.get(id).flags.contains(NodeFlags::ERROR))
         .collect()
 }
+
+/// Taille des fichiers « en ligne uniquement » (OneDrive…) contenus dans chaque nœud,
+/// indexée par [`NodeId::index`] : leur contenu n'est pas sur le disque. Vide si l'arbre
+/// n'en contient aucun.
+pub fn online_sizes(tree: &Tree) -> Vec<u64> {
+    let mut sizes = Vec::new();
+    for (id, node) in tree.iter() {
+        let cloud = counted_file(node) && node.flags.contains(NodeFlags::CLOUD);
+        if !cloud || !tree.is_attached(id) {
+            continue;
+        }
+        if sizes.is_empty() {
+            sizes = vec![0; tree.len()];
+        }
+        let mut current = Some(id);
+        while let Some(at) = current {
+            sizes[at.index()] += node.logical;
+            current = tree.get(at).parent();
+        }
+    }
+    sizes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cleanup::tests::tree;
+
+    fn find(tree: &Tree, path: &str) -> NodeId {
+        path.split('/').fold(NodeId::ROOT, |at, part| {
+            tree.children(at)
+                .find(|&c| tree.get(c).name() == part)
+                .unwrap()
+        })
+    }
+
+    #[test]
+    fn online_sizes_add_up_cloud_files_per_folder() {
+        let mut t = tree(
+            "C:\\Users\\Jean\\OneDrive",
+            &[
+                ("Photos/2025/plage.jpg", 4_000),
+                ("Photos/2025/local.jpg", 1_000),
+                ("Factures/f.pdf", 300),
+                ("notes.txt", 20),
+            ],
+        );
+        assert!(online_sizes(&t).is_empty(), "aucun fichier en ligne");
+        for path in ["Photos/2025/plage.jpg", "Factures/f.pdf"] {
+            let id = find(&t, path);
+            t.add_flags(id, NodeFlags::CLOUD);
+        }
+        let sizes = online_sizes(&t);
+        let at = |path: &str| sizes[find(&t, path).index()];
+        assert_eq!(sizes[NodeId::ROOT.index()], 4_300);
+        assert_eq!(at("Photos"), 4_000);
+        assert_eq!(at("Photos/2025"), 4_000);
+        assert_eq!(at("Photos/2025/plage.jpg"), 4_000);
+        assert_eq!(at("Photos/2025/local.jpg"), 0);
+        assert_eq!(at("Factures"), 300);
+        assert_eq!(at("notes.txt"), 0);
+    }
+
+    #[test]
+    fn online_sizes_skip_detached_and_hardlink_duplicates() {
+        let mut t = tree(
+            "/racine",
+            &[
+                ("a/en-ligne.bin", 500),
+                ("a/lien.bin", 500),
+                ("b/parti.bin", 70),
+            ],
+        );
+        for path in ["a/en-ligne.bin", "a/lien.bin", "b/parti.bin"] {
+            let id = find(&t, path);
+            t.add_flags(id, NodeFlags::CLOUD);
+        }
+        let dup = find(&t, "a/lien.bin");
+        t.add_flags(dup, NodeFlags::HARDLINK_DUP);
+        let gone = find(&t, "b");
+        assert!(t.detach(gone));
+        assert_eq!(online_sizes(&t)[NodeId::ROOT.index()], 500);
+    }
+}

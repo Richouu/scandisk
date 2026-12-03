@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
-use scandisk_core::analysis::SizeKind;
+use scandisk_core::analysis::{self, SizeKind};
 use scandisk_core::cleanup::{self, Shortcut};
 use scandisk_core::export::flag_labels;
 use scandisk_core::filter::now_secs;
@@ -35,16 +35,18 @@ pub enum Column {
     Name,
     Size,
     Allocated,
+    Online,
     Percent,
     Files,
     Dirs,
     Modified,
 }
 
-const COLUMNS: [(Column, &str, f32); 7] = [
+const COLUMNS: [(Column, &str, f32); 8] = [
     (Column::Name, text::GUI_COL_NAME, 0.0),
     (Column::Size, text::GUI_COL_SIZE, 92.0),
     (Column::Allocated, text::GUI_COL_ALLOCATED, 92.0),
+    (Column::Online, text::GUI_COL_ONLINE, 92.0),
     (Column::Percent, text::GUI_COL_PERCENT, 130.0),
     (Column::Files, text::GUI_COL_FILES, 82.0),
     (Column::Dirs, text::GUI_COL_DIRS, 76.0),
@@ -52,7 +54,8 @@ const COLUMNS: [(Column, &str, f32); 7] = [
 ];
 /// Colonnes secondaires, ajoutées dans cet ordre tant que le nom garde `NAME_COMFORT` :
 /// rien n'est coupé sur un écran de 1366 px, et tout est visible sur un grand écran.
-/// La date n'est masquée que si le nom n'a plus `NAME_MIN_WIDTH`.
+/// La date n'est masquée que si le nom n'a plus `NAME_MIN_WIDTH`. « En ligne » n'existe que
+/// si l'analyse contient des fichiers en ligne uniquement.
 const OPTIONAL: [Column; 3] = [Column::Files, Column::Allocated, Column::Dirs];
 const NAME_COMFORT: f32 = 320.0;
 
@@ -61,7 +64,9 @@ pub(crate) fn comfortable_width() -> f32 {
     NAME_COMFORT
         + COLUMNS
             .iter()
-            .filter(|(column, _, _)| *column != Column::Name && !OPTIONAL.contains(column))
+            .filter(|(column, _, _)| {
+                ![Column::Name, Column::Online].contains(column) && !OPTIONAL.contains(column)
+            })
             .map(|(_, _, width)| width)
             .sum::<f32>()
 }
@@ -162,6 +167,9 @@ pub struct TreeView {
     /// Rectangles des lignes visibles et des en-têtes au dernier affichage (tests).
     pub(crate) row_rects: Vec<(NodeId, Rect)>,
     pub(crate) header_rects: Vec<(Column, Rect)>,
+    /// Taille en ligne uniquement de chaque nœud (`analysis::online_sizes`), recalculée
+    /// avec les lignes ; vide sans fichier en ligne, et la colonne « En ligne » disparaît.
+    online: Vec<u64>,
 }
 
 impl Default for TreeView {
@@ -179,17 +187,20 @@ impl Default for TreeView {
             viewport: (0.0, 0.0),
             row_rects: Vec::new(),
             header_rects: Vec::new(),
+            online: Vec::new(),
         }
     }
 }
 
 /// Enfants triés selon une colonne. Le nom est comparé sans tenir compte de la casse.
+/// `online` : tailles en ligne uniquement par nœud (vide s'il n'y en a pas).
 pub fn sorted_children(
     tree: &Tree,
     id: NodeId,
     column: Column,
     descending: bool,
     basis: SizeKind,
+    online: &[u64],
 ) -> Vec<NodeId> {
     let mut children: Vec<NodeId> = tree.children(id).collect();
     let name_key = |id: NodeId| tree.get(id).name().to_string_lossy().to_lowercase();
@@ -210,6 +221,7 @@ pub fn sorted_children(
                 match column {
                     Column::Size => i128::from(n.logical),
                     Column::Allocated => i128::from(n.allocated),
+                    Column::Online => i128::from(online_of(online, id)),
                     Column::Percent => i128::from(basis.of(n)),
                     Column::Files => i128::from(n.files),
                     Column::Dirs => i128::from(n.dirs),
@@ -269,6 +281,11 @@ impl TreeView {
 
     fn build(&mut self, tree: &Tree, basis: SizeKind) {
         self.rows.clear();
+        self.online = analysis::online_sizes(tree);
+        if self.online.is_empty() && self.sort == Column::Online {
+            self.sort = Column::Size;
+            self.descending = true;
+        }
         let mut stack = vec![(NodeId::ROOT, 0u16)];
         while let Some((id, depth)) = stack.pop() {
             let has_children = tree.children(id).next().is_some();
@@ -280,7 +297,8 @@ impl TreeView {
                 expanded,
             });
             if expanded {
-                let children = sorted_children(tree, id, self.sort, self.descending, basis);
+                let children =
+                    sorted_children(tree, id, self.sort, self.descending, basis, &self.online);
                 stack.extend(
                     children
                         .into_iter()
@@ -326,7 +344,7 @@ impl TreeView {
         self.handle_keys(ui, tree);
         self.row_rects.clear();
         self.header_rects.clear();
-        let widths = column_widths(ui.available_width());
+        let widths = column_widths(ui.available_width(), !self.online.is_empty());
         self.header(ui, &widths);
 
         let mut area = egui::ScrollArea::vertical()
@@ -353,7 +371,7 @@ impl TreeView {
         self.viewport = (output.state.clamped_offset().y, output.inner_rect.height());
     }
 
-    fn header(&mut self, ui: &mut egui::Ui, widths: &[f32; 7]) {
+    fn header(&mut self, ui: &mut egui::Ui, widths: &[f32; 8]) {
         let (rect, _) = ui.allocate_exact_size(
             Vec2::new(ui.available_width(), ROW_HEIGHT + 2.0),
             Sense::hover(),
@@ -429,7 +447,7 @@ impl TreeView {
         ui: &mut egui::Ui,
         tree: &Tree,
         row: Row,
-        widths: &[f32; 7],
+        widths: &[f32; 8],
         opts: DisplayOptions,
         menu: MenuState,
         actions: &mut Vec<ViewAction>,
@@ -541,6 +559,7 @@ impl TreeView {
             let value = match column {
                 Column::Size => format_size(node.logical, opts.units),
                 Column::Allocated => format_size(node.allocated, opts.units),
+                Column::Online => format_size(online_of(&self.online, row.id), opts.units),
                 Column::Percent => {
                     percent_bar(
                         &painter,
@@ -566,6 +585,7 @@ impl TreeView {
             let empty = match column {
                 Column::Size | Column::Percent => node.logical == 0,
                 Column::Allocated => node.allocated == 0,
+                Column::Online => online_of(&self.online, row.id) == 0,
                 _ => false,
             };
             let cell_color = if empty && !selected {
@@ -718,17 +738,25 @@ pub(crate) fn context_menu(
     }
 }
 
+/// Taille en ligne uniquement d'un nœud (0 sans fichier en ligne).
+fn online_of(online: &[u64], id: NodeId) -> u64 {
+    online.get(id.index()).copied().unwrap_or(0)
+}
+
 /// Largeurs des colonnes : fixes pour les valeurs, le reste pour le nom.
-/// Une colonne secondaire masquée a une largeur nulle.
-pub(crate) fn column_widths(available: f32) -> [f32; 7] {
-    let mut widths = [0.0; 7];
+/// Une colonne secondaire masquée a une largeur nulle. `online` : l'analyse contient des
+/// fichiers en ligne uniquement, la colonne « En ligne » est affichée.
+pub(crate) fn column_widths(available: f32, online: bool) -> [f32; 8] {
+    let mut widths = [0.0; 8];
     for (i, (column, _, w)) in COLUMNS.iter().enumerate() {
-        if !OPTIONAL.contains(column) {
+        if !OPTIONAL.contains(column) && (online || *column != Column::Online) {
             widths[i] = *w;
         }
     }
-    if available - widths.iter().sum::<f32>() < NAME_MIN_WIDTH {
-        widths[Column::Modified as usize] = 0.0;
+    for hidden in [Column::Modified, Column::Online] {
+        if available - widths.iter().sum::<f32>() < NAME_MIN_WIDTH {
+            widths[hidden as usize] = 0.0;
+        }
     }
     for column in OPTIONAL {
         if let Some(i) = COLUMNS.iter().position(|(c, _, _)| *c == column) {
@@ -1025,7 +1053,7 @@ mod tests {
     /// s'effacent plutôt que de couper le nom ; sur un grand écran, tout est là.
     #[test]
     fn secondary_columns_appear_when_there_is_room() {
-        let shown = |widths: [f32; 7]| -> Vec<Column> {
+        let shown = |widths: [f32; 8]| -> Vec<Column> {
             COLUMNS
                 .iter()
                 .zip(widths)
@@ -1033,7 +1061,7 @@ mod tests {
                 .map(|((c, _, _), _)| *c)
                 .collect()
         };
-        let narrow = column_widths(700.0);
+        let narrow = column_widths(700.0, false);
         assert_eq!(
             shown(narrow),
             [
@@ -1044,7 +1072,7 @@ mod tests {
             ]
         );
         assert!(narrow[0] >= NAME_COMFORT);
-        let medium = column_widths(780.0);
+        let medium = column_widths(780.0, false);
         assert_eq!(
             shown(medium),
             [
@@ -1055,9 +1083,58 @@ mod tests {
                 Column::Modified
             ]
         );
-        let wide = column_widths(1400.0);
+        let wide = column_widths(1400.0, false);
         assert_eq!(shown(wide).len(), 7);
         assert!((wide.iter().sum::<f32>() - 1400.0).abs() < 0.01);
+        assert!(
+            !shown(wide).contains(&Column::Online),
+            "sans fichier en ligne"
+        );
+        // Avec des fichiers en ligne uniquement, « En ligne » passe avant les colonnes
+        // secondaires : elle est là dès la fenêtre étroite.
+        assert_eq!(
+            shown(column_widths(700.0, true)),
+            [
+                Column::Name,
+                Column::Size,
+                Column::Online,
+                Column::Percent,
+                Column::Modified
+            ]
+        );
+        assert_eq!(shown(column_widths(1400.0, true)).len(), 8);
+    }
+
+    #[test]
+    fn sorting_by_online_size() {
+        let (tree, dir) = sample_tree("online");
+        let id = |name: &str| {
+            tree.children(NodeId::ROOT)
+                .find(|&c| tree.get(c).name() == name)
+                .unwrap()
+        };
+        let mut online = vec![0; tree.len()];
+        online[id("alpha").index()] = 9_000;
+        online[id("Gamma.txt").index()] = 50;
+        let by_online = sorted_children(
+            &tree,
+            NodeId::ROOT,
+            Column::Online,
+            true,
+            SizeKind::Logical,
+            &online,
+        );
+        assert_eq!(names(&tree, &by_online), ["alpha", "Gamma.txt", "Beta"]);
+        let plain = sorted_children(
+            &tree,
+            NodeId::ROOT,
+            Column::Online,
+            true,
+            SizeKind::Logical,
+            &[],
+        );
+        assert_eq!(plain.len(), 3, "sans tailles en ligne : rien ne manque");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1130,9 +1207,23 @@ mod tests {
     #[test]
     fn sorting_by_size_and_name() {
         let (tree, dir) = sample_tree("sort");
-        let by_size = sorted_children(&tree, NodeId::ROOT, Column::Size, true, SizeKind::Logical);
+        let by_size = sorted_children(
+            &tree,
+            NodeId::ROOT,
+            Column::Size,
+            true,
+            SizeKind::Logical,
+            &[],
+        );
         assert_eq!(names(&tree, &by_size), ["Beta", "Gamma.txt", "alpha"]);
-        let by_name = sorted_children(&tree, NodeId::ROOT, Column::Name, false, SizeKind::Logical);
+        let by_name = sorted_children(
+            &tree,
+            NodeId::ROOT,
+            Column::Name,
+            false,
+            SizeKind::Logical,
+            &[],
+        );
         assert_eq!(
             names(&tree, &by_name),
             ["alpha", "Beta", "Gamma.txt"],

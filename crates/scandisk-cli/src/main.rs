@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use scandisk_core::analysis::{error_nodes, sorted_children};
+use scandisk_core::analysis::{error_nodes, online_sizes, sorted_children};
 use scandisk_core::categories::type_stats;
 use scandisk_core::cleanup;
 use scandisk_core::compare::{ChangeKind, CompareOptions, DiffNode, compare};
@@ -374,6 +374,16 @@ fn print_report(
         view.size(root.allocated),
         root.allocated
     )?;
+    if let Some(&online) = online_sizes(tree).first().filter(|&&bytes| bytes > 0) {
+        writeln!(
+            out,
+            "{:<16}{} ({} o) {}",
+            text::CLI_SUMMARY_ONLINE,
+            view.size(online),
+            online,
+            text::CLI_ONLINE_HINT
+        )?;
+    }
     writeln!(
         out,
         "{:<16}{} {}, {} {}",
@@ -595,10 +605,18 @@ fn print_comparison(tree: &Tree, machine: &Machine, old_path: &Path, view: &View
     Ok(())
 }
 
+/// Arborescence en tableau. La colonne « En ligne » n'apparaît que si l'analyse contient des
+/// fichiers en ligne uniquement.
 fn print_tree(out: &mut impl Write, tree: &Tree, max_depth: usize, view: &View) -> io::Result<()> {
+    let online = online_sizes(tree);
+    let online_header = if online.is_empty() {
+        String::new()
+    } else {
+        format!("{:>11} ", text::CLI_HEADER_ONLINE)
+    };
     writeln!(
         out,
-        "{:>11} {:>11} {:>8} {:>10} {:>9}  {}",
+        "{:>11} {:>11} {online_header}{:>8} {:>10} {:>9}  {}",
         text::CLI_HEADER_SIZE,
         text::CLI_HEADER_ALLOCATED,
         text::CLI_HEADER_PERCENT,
@@ -608,7 +626,7 @@ fn print_tree(out: &mut impl Write, tree: &Tree, max_depth: usize, view: &View) 
     )?;
     let mut stack = vec![(NodeId::ROOT, 0usize)];
     while let Some((id, depth)) = stack.pop() {
-        print_tree_row(out, tree, id, depth, view)?;
+        print_tree_row(out, tree, id, depth, view, &online)?;
         if depth < max_depth {
             let children = sorted_children(tree, id, view.sort);
             stack.extend(children.into_iter().rev().map(|c| (c, depth + 1)));
@@ -623,8 +641,13 @@ fn print_tree_row(
     id: NodeId,
     depth: usize,
     view: &View,
+    online: &[u64],
 ) -> io::Result<()> {
     let node = tree.get(id);
+    let online = match online.get(id.index()) {
+        Some(&bytes) => format!("{:>11} ", view.size(bytes)),
+        None => String::new(),
+    };
     let parent_size = node
         .parent()
         .map_or(view.sort.of(node), |p| view.sort.of(tree.get(p)));
@@ -645,7 +668,7 @@ fn print_tree_row(
     };
     writeln!(
         out,
-        "{:>11} {:>11} {:>8} {:>10} {:>9}  {}{}{}",
+        "{:>11} {:>11} {online}{:>8} {:>10} {:>9}  {}{}{}",
         view.size(node.logical),
         view.size(node.allocated),
         format_percent(view.sort.of(node), parent_size),

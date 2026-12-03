@@ -2976,14 +2976,17 @@ mod tests {
     fn table_beside_the_chart_keeps_its_date_column_on_a_small_screen() {
         // Contenu de 680 points (fenêtre minimale) à 1400 ; environ 840 dans la fenêtre par
         // défaut d'un écran de 1024 × 768, barre latérale réduite.
-        for width in (680..=1400).step_by(10).map(|w| w as f32) {
+        for (width, online) in (680..=1400)
+            .step_by(10)
+            .flat_map(|w| [(w as f32, false), (w as f32, true)])
+        {
             let table = width - chart_width(width) - CHART_GAP;
-            let widths = crate::view::column_widths(table);
+            let widths = crate::view::column_widths(table, online);
             assert!(
                 widths.iter().sum::<f32>() <= table + 0.01,
                 "{width} : colonnes coupées"
             );
-            if width >= 830.0 {
+            if width >= 830.0 && !online {
                 assert!(
                     widths[Column::Modified as usize] > 0.0,
                     "{width} : date masquée"
