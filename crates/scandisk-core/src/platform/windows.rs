@@ -312,6 +312,11 @@ pub fn dir_id(path: &Path, _meta: &Metadata) -> Option<FileId> {
     query_handle(&to_wide(path), false, false, 0).map(|h| h.id)
 }
 
+/// Identité de l'élément lui-même (point d'analyse ouvert, pas sa cible).
+pub fn entry_id(path: &Path) -> Option<FileId> {
+    query_handle(&to_wide(path), true, false, 0).map(|h| h.id)
+}
+
 /// Sous Windows, les autres volumes ne sont atteignables que par des jonctions ou
 /// dossiers de montage (points d'analyse), jamais suivis par défaut : pas besoin de
 /// comparer les volumes.

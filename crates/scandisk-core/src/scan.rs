@@ -119,7 +119,9 @@ impl Root {
     }
 
     pub(crate) fn empty_tree(&self) -> Tree {
-        Tree::new(self.display.clone(), platform::modified_secs(&self.meta))
+        let mut tree = Tree::new(self.display.clone(), platform::modified_secs(&self.meta));
+        tree.set_root_id(platform::dir_id(&self.walk, &self.meta));
+        tree
     }
 }
 

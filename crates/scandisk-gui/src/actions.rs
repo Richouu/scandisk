@@ -4,6 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use scandisk_core::platform::FileId;
 use scandisk_core::{NodeFlags, NodeId, Tree, platform, text};
 
 /// Ouvre le gestionnaire de fichiers sur l'élément, sélectionné si possible.
@@ -121,14 +122,29 @@ fn file_uri(path: &Path) -> String {
     uri
 }
 
-/// Chemin à mettre à la corbeille, revérifié sur le disque juste avant d'agir. La
-/// corbeille du système résout les dossiers parents du chemin : aucun dossier entre la
-/// racine et l'élément ne doit donc être un lien ou une jonction (suivi pendant l'analyse,
-/// ou devenu lien depuis), et l'élément doit avoir le type, la taille et la date de
-/// l'analyse. Sinon, la raison du refus.
-pub fn trash_target(tree: &Tree, id: NodeId) -> Result<PathBuf, &'static str> {
+/// Élément à mettre à la corbeille, vérifié sur le disque : son chemin et son identité
+/// (lien non suivi) au moment de la vérification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashTarget {
+    pub path: PathBuf,
+    pub id: FileId,
+}
+
+/// Élément à mettre à la corbeille, revérifié sur le disque. La corbeille du système
+/// résout le chemin : la racine doit donc être le même dossier qu'à l'analyse (même
+/// identité, lien résolu), aucun dossier entre la racine et l'élément ne doit être un
+/// lien ou une jonction (suivi pendant l'analyse, ou devenu lien depuis), et l'élément
+/// doit avoir le type, la taille et la date de l'analyse. Sinon, la raison du refus.
+pub fn trash_target(tree: &Tree, id: NodeId) -> Result<TrashTarget, &'static str> {
     if id == NodeId::ROOT || tree.under_link(id) {
         return Err(text::GUI_TRASH_UNDER_LINK);
+    }
+    let root = tree.root_path();
+    let root_now = std::fs::metadata(root)
+        .ok()
+        .and_then(|meta| platform::dir_id(root, &meta));
+    if tree.root_id().is_none() || root_now != tree.root_id() {
+        return Err(text::GUI_TRASH_CHANGED);
     }
     let path = tree.path(id);
     let relative = path
@@ -156,8 +172,23 @@ pub fn trash_target(tree: &Tree, id: NodeId) -> Result<PathBuf, &'static str> {
             || node
                 .modified_secs()
                 .is_none_or(|secs| platform::modified_secs(&meta) == Some(secs)));
-    if unchanged {
-        Ok(path)
+    if !unchanged {
+        return Err(text::GUI_TRASH_CHANGED);
+    }
+    let entry = platform::entry_id(&path).ok_or(text::GUI_TRASH_CHANGED)?;
+    Ok(TrashTarget { path, id: entry })
+}
+
+/// Au clic final : la cible est revérifiée, et doit être le même élément (même chemin,
+/// même identité) que celui vérifié à l'ouverture de la confirmation.
+pub fn confirm_target(
+    tree: &Tree,
+    id: NodeId,
+    seen: &TrashTarget,
+) -> Result<PathBuf, &'static str> {
+    let now = trash_target(tree, id)?;
+    if now == *seen {
+        Ok(now.path)
     } else {
         Err(text::GUI_TRASH_CHANGED)
     }
@@ -170,7 +201,7 @@ pub fn trash(path: &Path) -> Result<(), String> {
 
 #[cfg(all(test, not(windows)))]
 mod tests {
-    use super::{file_uri, trash_target};
+    use super::{confirm_target, file_uri, trash_target};
     use scandisk_core::{CancelToken, NodeId, Progress, ScanOptions, scan, text};
     use std::fs;
     use std::path::Path;
@@ -202,7 +233,7 @@ mod tests {
         let f = id_of("f.txt");
         let g = id_of("g.txt");
         assert_eq!(
-            trash_target(&tree, f),
+            trash_target(&tree, f).map(|t| t.path),
             Ok(base.join("analyse/dossier/f.txt"))
         );
         assert_eq!(
@@ -227,6 +258,86 @@ mod tests {
         assert_eq!(trash_target(&tree, g), Err(text::GUI_TRASH_CHANGED));
         assert!(base.join("ailleurs/f.txt").exists());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Remplace `to` par une copie de `from` : même taille, même date, autre fichier.
+    fn same_looking_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+        let modified = fs::metadata(from)?.modified()?;
+        let staged = to.with_extension("copie");
+        fs::copy(from, &staged)?;
+        fs::File::options()
+            .write(true)
+            .open(&staged)?
+            .set_modified(modified)?;
+        fs::rename(&staged, to)
+    }
+
+    /// La racine analysée est un lien, qui pointe ensuite vers un autre dossier ayant un
+    /// « photos » de même forme : ni ce dossier ni son fichier ne doivent être visés.
+    #[test]
+    fn trash_target_checks_the_root_identity() {
+        let base = std::env::temp_dir().join(format!("scandisk-racine-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        for side in ["a", "b"] {
+            fs::create_dir_all(base.join(side).join("photos")).expect("création");
+        }
+        fs::write(base.join("a/photos/p.jpg"), b"0123456789").expect("écriture");
+        same_looking_copy(&base.join("a/photos/p.jpg"), &base.join("b/photos/p.jpg"))
+            .expect("copie");
+        std::os::unix::fs::symlink("a", base.join("racine")).expect("lien");
+        let tree = scan(
+            &base.join("racine"),
+            &ScanOptions::default(),
+            &CancelToken::default(),
+            &Progress::default(),
+        )
+        .expect("analyse")
+        .tree;
+        let id_of = |name: &str| {
+            tree.descendants(NodeId::ROOT)
+                .find(|&id| tree.get(id).name() == name)
+                .expect("nœud")
+        };
+        let photos = id_of("photos");
+        let p = id_of("p.jpg");
+        assert!(trash_target(&tree, photos).is_ok());
+        assert!(trash_target(&tree, p).is_ok());
+
+        fs::remove_file(base.join("racine")).expect("suppression");
+        std::os::unix::fs::symlink("b", base.join("racine")).expect("lien");
+        let photos_now = trash_target(&tree, photos);
+        let p_now = trash_target(&tree, p);
+        let _ = fs::remove_dir_all(&base);
+        assert_eq!(photos_now, Err(text::GUI_TRASH_CHANGED));
+        assert_eq!(p_now, Err(text::GUI_TRASH_CHANGED));
+    }
+
+    /// Entre l'ouverture de la confirmation et le clic, le fichier est remplacé par un
+    /// autre de même taille et de même date : le clic est refusé.
+    #[test]
+    fn confirmed_target_is_the_same_file() {
+        let base = std::env::temp_dir().join(format!("scandisk-meme-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).expect("création");
+        fs::write(base.join("g.txt"), b"abc").expect("écriture");
+        let tree = scan(
+            &base,
+            &ScanOptions::default(),
+            &CancelToken::default(),
+            &Progress::default(),
+        )
+        .expect("analyse")
+        .tree;
+        let g = tree
+            .descendants(NodeId::ROOT)
+            .find(|&id| tree.get(id).name() == "g.txt")
+            .expect("nœud");
+        let seen = trash_target(&tree, g).expect("cible");
+        assert_eq!(confirm_target(&tree, g, &seen), Ok(base.join("g.txt")));
+        same_looking_copy(&base.join("g.txt"), &base.join("g.txt")).expect("copie");
+        let now = confirm_target(&tree, g, &seen);
+        let _ = fs::remove_dir_all(&base);
+        assert_eq!(now, Err(text::GUI_TRASH_CHANGED));
     }
 
     #[test]

@@ -53,6 +53,13 @@ pub fn dir_id(_path: &Path, meta: &Metadata) -> Option<FileId> {
     Some(id_of(meta))
 }
 
+/// Identité de l'élément lui-même (un lien n'est pas suivi).
+pub fn entry_id(path: &Path) -> Option<FileId> {
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|meta| id_of(&meta))
+}
+
 /// Identifiant du système de fichiers contenant l'élément.
 pub fn device_id(_path: &Path, meta: &Metadata) -> Option<u64> {
     Some(meta.dev())

@@ -212,6 +212,8 @@ pub struct ScanDiskApp {
     options: ScanOptions,
     display: DisplayOptions,
     trash_request: Option<NodeId>,
+    /// Cible vérifiée à l'ouverture de la confirmation, comparée au clic final.
+    trash_seen: Option<actions::TrashTarget>,
     /// « Libérer de l'espace » (OneDrive) demandé sur cet élément, en attente de
     /// confirmation, puis la libération en cours.
     free_up_request: Option<NodeId>,
@@ -307,6 +309,7 @@ impl ScanDiskApp {
                 },
             },
             trash_request: None,
+            trash_seen: None,
             free_up_request: None,
             free_up_rx: None,
             free_up_check: platform::free_up_check,
@@ -921,7 +924,21 @@ impl ScanDiskApp {
             ViewAction::Rescan(id) => self.start_rescan(id),
             ViewAction::Trash(id) => {
                 if session.menu_state().can_trash(&session.lock(), id) {
-                    self.trash_request = Some(id);
+                    let checked = actions::trash_target(&session.lock(), id);
+                    match checked {
+                        Ok(target) => {
+                            self.trash_seen = Some(target);
+                            self.trash_request = Some(id);
+                        }
+                        Err(reason) => {
+                            let path = session.lock().path(id);
+                            self.error(format!(
+                                "{} {} : {reason}",
+                                text::GUI_TRASH_FAILED,
+                                path.display()
+                            ));
+                        }
+                    }
                 }
             }
             ViewAction::ShowInTree(id) => {
@@ -972,6 +989,7 @@ impl ScanDiskApp {
     }
 
     fn confirm_trash(&mut self, id: NodeId) {
+        let seen = self.trash_seen.take();
         let Some(session) = self
             .session
             .as_mut()
@@ -979,7 +997,10 @@ impl ScanDiskApp {
         else {
             return;
         };
-        let checked = actions::trash_target(&session.lock(), id);
+        let checked = match &seen {
+            Some(seen) => actions::confirm_target(&session.lock(), id, seen),
+            None => Err(text::GUI_TRASH_CHANGED),
+        };
         let path = match checked {
             Ok(path) => path,
             Err(reason) => {
@@ -2726,6 +2747,9 @@ mod tests {
 
         // Un exemplaire à la corbeille : le groupe n'a plus lieu d'être.
         let copy = h.id_of("gamma_copie.txt");
+        let ctx = h.ctx.clone();
+        h.app.handle_action(&ctx, ViewAction::Trash(copy));
+        h.app.trash_request = None;
         h.app.confirm_trash(copy);
         let trashed = !dir.join("alpha/gamma_copie.txt").exists();
         h.app.session.as_mut().expect("session").tab = Tab::Duplicates;

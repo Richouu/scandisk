@@ -7,6 +7,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use crate::platform::FileId;
+
 /// Valeur sentinelle « pas de nœud » pour les liens de l'arène.
 const NONE: u32 = u32::MAX;
 
@@ -161,6 +163,10 @@ pub struct Totals {
 pub struct Tree {
     root_path: PathBuf,
     nodes: Vec<Node>,
+    /// Identité du dossier racine (lien résolu) au moment de l'analyse, pour vérifier
+    /// avant d'agir que le chemin mène toujours au même dossier. Inconnue pour une
+    /// analyse rouverte.
+    root_id: Option<FileId>,
 }
 
 impl Tree {
@@ -171,6 +177,7 @@ impl Tree {
         Tree {
             root_path,
             nodes: vec![root],
+            root_id: None,
         }
     }
 
@@ -193,6 +200,15 @@ impl Tree {
 
     pub fn root_path(&self) -> &Path {
         &self.root_path
+    }
+
+    /// Identité du dossier racine relevée à l'analyse (lien résolu), si connue.
+    pub fn root_id(&self) -> Option<FileId> {
+        self.root_id
+    }
+
+    pub(crate) fn set_root_id(&mut self, id: Option<FileId>) {
+        self.root_id = id;
     }
 
     pub fn len(&self) -> usize {
