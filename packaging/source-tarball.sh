@@ -9,15 +9,24 @@ set -eu
 # (fichier Markdown inattendu à la racine, caché ou non, code de suivi interne : préfixe, tiret, numéro)
 # sont refusées. Construire depuis l'export publié. Les préfixes des codes de suivi internes
 # ne figurent ici que par leur empreinte SHA-256 (16 premiers chiffres hexadécimaux) ; les
-# autres identifiants de la même forme (UTF-8, MFT-1…) sont admis.
-internal_prefixes='77e86824b1bccafe 5c745a8c841e0cac'
+# autres identifiants de la même forme (UTF-8, MFT-1…) sont admis. SOURCE_GUARD_HASHES ajoute
+# des empreintes à la liste (tests). Une source illisible fait aussi refuser les sources.
+internal_prefixes="77e86824b1bccafe 5c745a8c841e0cac ${SOURCE_GUARD_HASHES:-}"
+
+unreadable() {
+    echo "Sources refusées : lecture impossible dans $1." >&2
+    exit 1
+}
 
 check_sources() {
     dir=$1
     shift
-    internal=$(cd "$dir" && ls -1A | grep -E '\.md$' | grep -vxE '(README|README\.fr|CHANGELOG)\.md' || true)
+    listing=$(cd "$dir" && ls -1A) || unreadable "$dir"
+    internal=$(printf '%s\n' "$listing" | grep -E '\.md$' | grep -vxE '(README|README\.fr|CHANGELOG)\.md' || true)
+    status=0
     matches=$(grep -rIoE --exclude-dir=target --exclude-dir=dist --exclude-dir=.git "$@" \
-        '\b[A-Z]{2,8}-[0-9]+\b' "$dir" || true)
+        '\b[A-Z]{2,8}-[0-9]+\b' "$dir") || status=$?
+    [ "$status" -le 1 ] || unreadable "$dir"
     refused=''
     for prefix in $(printf '%s\n' "$matches" | sed -n 's/.*:\([A-Z]*\)-[0-9]*$/\1/p' | sort -u); do
         case " $internal_prefixes " in

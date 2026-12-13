@@ -39,4 +39,26 @@ fixture
 printf 'note\n' > "$TMP/src/vendor/x/notes.md"
 expect 'Markdown des crates embarquées ignoré' 0
 
+# Code de suivi d'essai : son préfixe est ajouté aux préfixes internes par son empreinte.
+SOURCE_GUARD_HASHES=$(printf 'ZQX' | sha256sum | cut -c1-16)
+export SOURCE_GUARD_HASHES
+fixture
+printf 'Suivi : ZQX-12\n' > "$TMP/src/docs/notes.txt"
+expect 'code de suivi interne refusé sous docs/' 1
+fixture
+printf 'Suivi : ZQX-12\n' > "$TMP/src/vendor/x/notes.txt"
+expect 'même code admis sous vendor/' 0
+unset SOURCE_GUARD_HASHES
+fixture
+printf 'Suivi : ZQX-12\n' > "$TMP/src/docs/notes.txt"
+expect 'même identifiant admis quand son préfixe n'\''est pas interne' 0
+
+if [ "$(id -u)" -ne 0 ]; then
+    fixture
+    printf 'x\n' > "$TMP/src/docs/illisible.txt"
+    chmod 000 "$TMP/src/docs/illisible.txt"
+    expect 'fichier illisible : sources refusées' 1
+    chmod 644 "$TMP/src/docs/illisible.txt"
+fi
+
 [ "$failures" -eq 0 ] && echo "Garde des sources : tout est conforme." || exit 1
