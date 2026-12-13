@@ -990,15 +990,15 @@ mod tests {
     }
 
     const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\n\
-raphael:x:1000:1000:Raphael Martin,,,:/srv/raphael:/bin/zsh\n\
+camille:x:1000:1000:Camille Martin,,,:/srv/camille:/bin/zsh\n\
 sansnom:x:1001:1001::/srv/sansnom:/bin/sh\n";
 
     #[test]
     fn session_is_the_user_behind_sudo_pkexec_or_login() {
         let session = |sudo, pkexec, login| session_account(sudo, pkexec, login, 0);
         assert_eq!(
-            session(Some("raphael"), Some("1001"), Some("1002")),
-            Account::Name("raphael".into())
+            session(Some("camille"), Some("1001"), Some("1002")),
+            Account::Name("camille".into())
         );
         assert_eq!(session(Some(" "), Some("1001"), None), Account::Uid(1001));
         assert_eq!(session(None, None, Some("1000\n")), Account::Uid(1000));
@@ -1008,17 +1008,17 @@ sansnom:x:1001:1001::/srv/sansnom:/bin/sh\n";
 
     #[test]
     fn accounts_are_found_by_name_or_uid_with_their_full_name() {
-        let raphael = UserEntry {
-            name: "raphael".into(),
-            full_name: Some("Raphael Martin".into()),
+        let camille = UserEntry {
+            name: "camille".into(),
+            full_name: Some("Camille Martin".into()),
         };
         assert_eq!(
             find_account(PASSWD, &Account::Uid(1000)),
-            Some(raphael.clone())
+            Some(camille.clone())
         );
         assert_eq!(
-            find_account(PASSWD, &Account::Name("raphael".into())),
-            Some(raphael)
+            find_account(PASSWD, &Account::Name("camille".into())),
+            Some(camille)
         );
         assert_eq!(
             find_account(PASSWD, &Account::Uid(1001)).and_then(|u| u.full_name),

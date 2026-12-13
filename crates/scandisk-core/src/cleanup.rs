@@ -538,11 +538,11 @@ pub(crate) mod tests {
         let disk = tree(
             "/",
             &[
-                ("home/raphael/.cache/thumbnails/t.png", 30),
-                ("home/raphael/.local/share/Trash/files/old.txt", 20),
+                ("home/camille/.cache/thumbnails/t.png", 30),
+                ("home/camille/.local/share/Trash/files/old.txt", 20),
                 ("var/cache/pacman/pkg/linux.pkg.tar.zst", 500),
                 ("var/log/journal/abc/system.journal", 80),
-                ("home/raphael/Documents/x", 1),
+                ("home/camille/Documents/x", 1),
             ],
         );
         assert_eq!(

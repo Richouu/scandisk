@@ -64,7 +64,7 @@ impl Machine {
             .unwrap_or(text::MACHINE_UNKNOWN_COMPUTER)
     }
 
-    /// « raphael (Raphael Martin) », suivi de « , analyse lancée en tant que root » si
+    /// « camille (Camille Martin) », suivi de « , analyse lancée en tant que root » si
     /// le compte effectif diffère ; « inconnue » sans identifiant.
     pub fn session_label(&self) -> String {
         let mut label = match (&self.user, &self.full_name) {
@@ -78,7 +78,7 @@ impl Machine {
         label
     }
 
-    /// « Ordinateur : PC-COMPTA · Session : raphael (Raphael Martin) ».
+    /// « Ordinateur : PC-COMPTA · Session : camille (Camille Martin) ».
     pub fn summary(&self) -> String {
         format!(
             "{} : {} · {} : {}",
@@ -128,16 +128,16 @@ mod tests {
     fn normalization_drops_empty_and_redundant_fields() {
         let machine = Machine {
             computer: some("  "),
-            user: some(" Raphael "),
-            full_name: some("raphael"),
-            run_as: some("RAPHAEL"),
+            user: some(" Camille "),
+            full_name: some("camille"),
+            run_as: some("CAMILLE"),
         }
         .normalized();
         assert_eq!(
             machine,
             Machine {
                 computer: None,
-                user: some("Raphael"),
+                user: some("Camille"),
                 full_name: None,
                 run_as: None,
             }
