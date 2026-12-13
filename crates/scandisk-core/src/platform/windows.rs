@@ -857,13 +857,18 @@ pub fn empty_recycle_bin(root: &Path) -> std::io::Result<()> {
 /// ouvert se télécharge de nouveau.
 ///
 /// Refusé hors d'une racine de synchronisation et à travers un lien (`free_up_check`).
-/// Les éléments qui ne sont pas des placeholders (pas de copie en ligne connue) sont
-/// laissés tels quels ; les liens et jonctions ne sont ni marqués ni suivis. Une erreur
+/// Seuls les placeholders sont marqués, et la racine de synchronisation elle-même si
+/// c'est elle qui est demandée. Les autres éléments (pas de copie en ligne connue) sont
+/// laissés tels quels, et les dossiers ordinaires sont parcourus sans être marqués ; les
+/// liens et jonctions ne sont ni marqués ni suivis. Une erreur
 /// seulement quand `path` lui-même est illisible ou refusé.
 pub fn free_up_space(path: &Path) -> std::io::Result<FreeUpCount> {
     use std::os::windows::fs::MetadataExt;
     std::fs::symlink_metadata(path)?;
     free_up_check(path).map_err(std::io::Error::other)?;
+    let registered_root = sync_root_id(path).is_some_and(|root| {
+        entry_id(path).is_some_and(|id| id.index == u64::from_ne_bytes(root.to_ne_bytes()))
+    });
     let mut count = FreeUpCount::default();
     let mut stack = vec![path.to_path_buf()];
     while let Some(item) = stack.pop() {
@@ -874,8 +879,8 @@ pub fn free_up_space(path: &Path) -> std::io::Result<FreeUpCount> {
         if meta.file_type().is_symlink() {
             continue;
         }
-        let requested_folder = item == path && meta.is_dir();
-        if !requested_folder && !is_placeholder(&item) {
+        let eligible = is_placeholder(&item) || (item == path && registered_root);
+        if !eligible {
             count.skipped += 1;
         } else {
             let attributes = (meta.file_attributes() | FILE_ATTRIBUTE_UNPINNED)
@@ -918,11 +923,15 @@ pub fn free_up_check(path: &Path) -> Result<(), FreeUpRefusal> {
 
 /// `path` est-il dans une racine de synchronisation enregistrée (`CfGetSyncRootInfoByPath`) ?
 fn in_sync_root(path: &Path) -> bool {
+    sync_root_id(path).is_some()
+}
+
+/// Identifiant de fichier de la racine de synchronisation qui contient `path`, si elle
+/// existe (`CfGetSyncRootInfoByPath`).
+fn sync_root_id(path: &Path) -> Option<i64> {
     let wide = to_wide(path);
     let mut info = CF_SYNC_ROOT_BASIC_INFO { SyncRootFileId: 0 };
-    let Ok(size) = u32::try_from(std::mem::size_of::<CF_SYNC_ROOT_BASIC_INFO>()) else {
-        return false;
-    };
+    let size = u32::try_from(std::mem::size_of::<CF_SYNC_ROOT_BASIC_INFO>()).ok()?;
     let mut returned = 0u32;
     // SAFETY: chemin UTF-16 terminé par NUL, vivant pendant l'appel ; `info` est une
     // sortie locale de la taille annoncée.
@@ -935,7 +944,7 @@ fn in_sync_root(path: &Path) -> bool {
             &mut returned,
         )
     };
-    result >= 0
+    (result >= 0).then_some(info.SyncRootFileId)
 }
 
 /// `path` est-il un placeholder du service de synchronisation ? Lu sur le point
@@ -1525,9 +1534,10 @@ mod tests {
         }
     }
 
-    /// Dans une vraie racine de synchronisation : seuls les placeholders (et le dossier
-    /// demandé) sont marqués, un fichier local reste tel quel, un lien n'est pas suivi, et
-    /// un chemin qui passe par une jonction est refusé.
+    /// Dans une vraie racine de synchronisation : seuls les placeholders (et la racine
+    /// enregistrée, quand c'est elle qui est demandée) sont marqués. Un dossier ordinaire
+    /// sélectionné est parcouru sans être marqué, un fichier local reste tel quel, un lien
+    /// n'est pas suivi, et un chemin qui passe par une jonction est refusé.
     #[test]
     fn free_up_space_unpins_only_the_placeholders_of_a_sync_root() {
         let sync = TestSyncRoot::new("unpin-sync");
@@ -1538,6 +1548,8 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(factures.join("f.pdf"), b"pdf").unwrap();
         std::fs::write(root.join("local.txt"), b"pas encore en ligne").unwrap();
+        std::fs::create_dir_all(root.join("Local")).unwrap();
+        std::fs::write(root.join("Local").join("l.txt"), b"local").unwrap();
         std::fs::write(outside.join("hors.txt"), b"x").unwrap();
         sync.placeholder(&factures);
         sync.placeholder(&factures.join("f.pdf"));
@@ -1550,16 +1562,30 @@ mod tests {
             .output()
             .is_ok_and(|out| out.status.success());
 
+        assert_eq!(free_up_check(&root.join("Local")), Ok(()));
+        let local = free_up_space(&root.join("Local")).unwrap();
+        assert_eq!(
+            local,
+            FreeUpCount {
+                marked: 0,
+                skipped: 2,
+                failed: 0
+            },
+            "dossier ordinaire sélectionné : rien à marquer"
+        );
+        assert!(!unpinned(&root.join("Local")));
+
         assert_eq!(free_up_check(&root), Ok(()));
         let count = free_up_space(&root).unwrap();
         assert_eq!(
             count,
             FreeUpCount {
                 marked: 3,
-                skipped: 1,
+                skipped: 3,
                 failed: 0
             }
         );
+        assert!(!unpinned(&root.join("Local").join("l.txt")));
         assert!(unpinned(&root));
         assert!(unpinned(&factures.join("f.pdf")));
         assert!(!unpinned(&root.join("local.txt")), "fichier local marqué");
