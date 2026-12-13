@@ -53,6 +53,14 @@ pub struct FileInfo {
     pub cloud: bool,
 }
 
+/// Ce que le système viderait en vidant la corbeille, mesuré au moment de le demander.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BinContents {
+    pub bytes: u64,
+    /// Éléments mis à la corbeille (un dossier compte pour un).
+    pub items: u64,
+}
+
 /// Table des montages lue au démarrage du scan.
 #[derive(Debug, Clone, Default)]
 pub struct MountTable {

@@ -3,11 +3,13 @@
 //! rien lui-même, à part la corbeille, après confirmation.
 
 use std::io;
+use std::path::Path;
 
 use crossbeam_channel::Receiver;
 use eframe::egui::{self, Rect, Vec2};
 use scandisk_core::cleanup::{self, Category, Found, Remedy};
-use scandisk_core::{Tree, format_size, platform, text};
+use scandisk_core::platform::{self, BinContents};
+use scandisk_core::{Tree, format_size, text};
 
 use crate::actions;
 use crate::file_list::{FileList, header};
@@ -38,8 +40,13 @@ pub struct CleanupView {
     found: Option<Vec<Found>>,
     pub selected: Option<Category>,
     pub list: FileList,
-    /// Confirmation demandée avant de vider la corbeille.
-    pub confirm_empty: bool,
+    /// Ce que le système viderait, mesuré après le clic sur « Vider la corbeille… » :
+    /// la confirmation est alors affichée.
+    pub confirm_empty: Option<BinContents>,
+    measuring: Option<Receiver<io::Result<BinContents>>>,
+    measure_failed: Option<String>,
+    /// Mesure de la corbeille (`platform::recycle_bin_contents` ; remplacée en test).
+    pub(crate) measure_bin: Option<fn(&Path) -> io::Result<BinContents>>,
     emptying: Option<Receiver<io::Result<()>>>,
     /// Résultat du dernier vidage de la corbeille.
     pub emptied: Option<Result<(), String>>,
@@ -49,6 +56,8 @@ pub struct CleanupView {
     pub(crate) emptied_rect: Option<Rect>,
     /// Bouton « Vider la corbeille… » au dernier affichage (tests).
     pub(crate) empty_button: Option<Rect>,
+    /// Question de la confirmation au dernier affichage (tests).
+    pub(crate) confirm_text: Option<String>,
 }
 
 impl CleanupView {
@@ -72,6 +81,7 @@ impl CleanupView {
     ) {
         self.rows.clear();
         self.empty_button = None;
+        self.confirm_text = None;
         if let Some(result) = self.emptying.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.emptying = None;
             // Corbeille vidée : sa taille est relue.
@@ -196,7 +206,8 @@ impl CleanupView {
             if clicked && !selected {
                 self.selected = Some(entry.category);
                 self.list.selected = None;
-                self.confirm_empty = false;
+                self.confirm_empty = None;
+                self.measure_failed = None;
             }
         }
     }
@@ -245,36 +256,84 @@ impl CleanupView {
             .show(ui, "cleanup", tree, &entry.items, opts, menu, actions);
     }
 
-    /// Vider la corbeille : confirmation, puis vidage par le système dans un thread et
-    /// réanalyse de la corbeille.
+    /// Vider la corbeille. Le système vide toute la corbeille de la session, pas seulement
+    /// ce que montre l'analyse : il la mesure d'abord (dans un thread), et la confirmation
+    /// annonce ce total. Puis vidage par le système dans un thread et réanalyse.
     fn recycle_bin(&mut self, ui: &mut egui::Ui, tree: &Tree, entry: &Found, opts: DisplayOptions) {
-        if self.emptying.is_some() {
+        if let Some(result) = self.measuring.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.measuring = None;
+            match result {
+                Ok(contents) => self.confirm_empty = Some(contents),
+                Err(error) => self.measure_failed = Some(error.to_string()),
+            }
+        }
+        if self.emptying.is_some() || self.measuring.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(text::GUI_CLEAN_EMPTYING);
+                ui.label(if self.emptying.is_some() {
+                    text::GUI_CLEAN_EMPTYING
+                } else {
+                    text::GUI_CLEAN_MEASURING
+                });
             });
             return;
         }
-        if !self.confirm_empty {
+        let Some(contents) = self.confirm_empty else {
+            if let Some(error) = &self.measure_failed {
+                ui.label(
+                    egui::RichText::new(format!("{} : {error}", text::GUI_CLEAN_MEASURE_FAILED))
+                        .color(ui.visuals().error_fg_color),
+                );
+            }
             let button = icons::button(ui, Icon::Trash, text::GUI_CLEAN_EMPTY);
             self.empty_button = Some(button.rect);
             if button.clicked() {
-                self.confirm_empty = true;
                 self.emptied = None;
+                self.measure_failed = None;
+                let (tx, rx) = crossbeam_channel::bounded(1);
+                let root = tree.root_path().to_path_buf();
+                let measure = self.measure_bin.unwrap_or(platform::recycle_bin_contents);
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(measure(&root));
+                    ctx.request_repaint();
+                });
+                self.measuring = Some(rx);
+            }
+            return;
+        };
+        if contents.items == 0 {
+            ui.label(text::GUI_CLEAN_ALREADY_EMPTY);
+            if ui.button(text::GUI_CLEAN_EMPTY_NO).clicked() {
+                self.confirm_empty = None;
             }
             return;
         }
+        let question = format!(
+            "{} : {} ({} {}) ?",
+            text::GUI_CLEAN_EMPTY_CONFIRM,
+            format_size(contents.bytes, opts.units),
+            format::count(contents.items),
+            if contents.items == 1 {
+                text::GUI_CLEAN_ITEM
+            } else {
+                text::GUI_CLEAN_ITEMS
+            }
+        );
+        ui.label(egui::RichText::new(&question).strong());
         ui.label(
             egui::RichText::new(format!(
-                "{} ({}) ?",
-                text::GUI_CLEAN_EMPTY_CONFIRM,
+                "{} {} {}.",
+                text::GUI_CLEAN_EMPTY_SCOPE,
+                text::GUI_CLEAN_EMPTY_IN_SCAN,
                 format_size(entry.allocated, opts.units)
             ))
-            .strong(),
+            .weak(),
         );
+        self.confirm_text = Some(question);
         ui.horizontal(|ui| {
             if icons::button(ui, Icon::Trash, text::GUI_CLEAN_EMPTY_YES).clicked() {
-                self.confirm_empty = false;
+                self.confirm_empty = None;
                 let (tx, rx) = crossbeam_channel::bounded(1);
                 let root = tree.root_path().to_path_buf();
                 let ctx = ui.ctx().clone();
@@ -285,7 +344,7 @@ impl CleanupView {
                 self.emptying = Some(rx);
             }
             if ui.button(text::GUI_CLEAN_EMPTY_NO).clicked() {
-                self.confirm_empty = false;
+                self.confirm_empty = None;
             }
         });
     }
@@ -378,7 +437,7 @@ mod tests {
         let bin = view.rows[1].1;
         click(&ctx, &mut view, &tree, bin.center());
         assert_eq!(view.selected, Some(Category::RecycleBin));
-        assert!(!view.confirm_empty, "rien sans demande");
+        assert!(view.confirm_empty.is_none(), "rien sans demande");
         assert!(
             view.empty_button.is_some(),
             "analyse en direct : bouton proposé"
@@ -398,6 +457,81 @@ mod tests {
         view.found = Some(Vec::new());
         frame(&ctx, &mut view, &tree, vec![]);
         assert!(view.emptied_rect.is_some(), "aussi quand il ne reste rien");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Analyse d'un seul sous-dossier de la corbeille : le système viderait toute la
+    /// corbeille, et la confirmation doit annoncer ce total, pas celui de l'analyse.
+    #[test]
+    fn emptying_announces_the_whole_recycle_bin() {
+        let dir = std::env::temp_dir().join(format!("scandisk-corbeille-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Trash/files/photos")).expect("création");
+        fs::write(dir.join("Trash/files/photos/a.jpg"), vec![1u8; 100]).expect("écriture");
+        let tree = scan(
+            &dir.join("Trash/files/photos"),
+            &ScanOptions::default(),
+            &CancelToken::default(),
+            &Progress::default(),
+        )
+        .expect("analyse")
+        .tree;
+        let opts_units = UnitSystem::Binary;
+        let in_scan = tree.get(NodeId::ROOT).allocated;
+        let mut view = CleanupView {
+            found: Some(vec![Found {
+                category: Category::RecycleBin,
+                items: vec![NodeId::ROOT],
+                allocated: in_scan,
+                files: 1,
+            }]),
+            measure_bin: Some(|_| {
+                Ok(BinContents {
+                    bytes: 5 << 30,
+                    items: 7,
+                })
+            }),
+            ..CleanupView::default()
+        };
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut view, &tree, vec![]);
+        let button = view.empty_button.expect("bouton proposé");
+        click(&ctx, &mut view, &tree, button.center());
+        for _ in 0..200 {
+            if view.confirm_text.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            frame(&ctx, &mut view, &tree, vec![]);
+        }
+        let question = view.confirm_text.clone().expect("confirmation affichée");
+        assert!(
+            question.contains(&format_size(5 << 30, opts_units)),
+            "{question}"
+        );
+        assert!(question.contains("7 éléments"), "{question}");
+        assert!(
+            !question.contains(&format_size(in_scan, opts_units)),
+            "pas la taille de l'analyse : {question}"
+        );
+
+        view.confirm_empty = None;
+        view.measure_bin = Some(|_| Err(io::ErrorKind::PermissionDenied.into()));
+        frame(&ctx, &mut view, &tree, vec![]);
+        let button = view.empty_button.expect("bouton proposé");
+        click(&ctx, &mut view, &tree, button.center());
+        for _ in 0..200 {
+            if view.measure_failed.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            frame(&ctx, &mut view, &tree, vec![]);
+        }
+        assert!(
+            view.measure_failed.is_some(),
+            "mesure impossible : pas de vidage"
+        );
+        assert!(view.confirm_text.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 }

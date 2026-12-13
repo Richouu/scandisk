@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::{FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind};
+use super::{BinContents, FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind};
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
 
@@ -449,8 +449,71 @@ pub fn free_up_space(_path: &Path) -> std::io::Result<(u64, u64)> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
+/// Ce que `gio trash --empty` viderait : la corbeille du dossier personnel
+/// (`$XDG_DATA_HOME/Trash`) et celles des autres volumes (`.Trash/UID`, `.Trash-UID`), pour
+/// le compte qui lance ScanDisk, quel que soit le dossier analysé. `_root` sert sous Windows.
+pub fn recycle_bin_contents(_root: &Path) -> std::io::Result<BinContents> {
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")))
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+    let mounts: Vec<PathBuf> = parse_mount_entries(&std::fs::read("/proc/self/mountinfo")?)
+        .into_iter()
+        .map(|entry| entry.mount_point)
+        .collect();
+    let uid = rustix::process::getuid().as_raw();
+    Ok(trash_contents(&trash_dirs(&data_home, &mounts, uid)))
+}
+
+/// Corbeilles d'un compte selon la norme freedesktop : `data_home/Trash`, puis sur chaque
+/// volume `.Trash/UID` (si `.Trash` est un vrai dossier) et `.Trash-UID`. Seules celles
+/// qui existent, sans lien symbolique.
+fn trash_dirs(data_home: &Path, mounts: &[PathBuf], uid: u32) -> Vec<PathBuf> {
+    let real_dir = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+    let mut dirs = vec![data_home.join("Trash")];
+    for mount in mounts {
+        if real_dir(&mount.join(".Trash")) {
+            dirs.push(mount.join(".Trash").join(uid.to_string()));
+        }
+        dirs.push(mount.join(format!(".Trash-{uid}")));
+    }
+    dirs.sort();
+    dirs.dedup();
+    dirs.retain(|dir| real_dir(dir) && real_dir(&dir.join("files")));
+    dirs
+}
+
+/// Éléments de `files/` de chaque corbeille, et taille allouée de leurs fichiers (liens
+/// non suivis, liens durs comptés une fois).
+fn trash_contents(dirs: &[PathBuf]) -> BinContents {
+    let mut seen = HashSet::new();
+    let mut contents = BinContents::default();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir.join("files")) else {
+            continue;
+        };
+        let mut stack: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        contents.items += stack.len() as u64;
+        while let Some(path) = stack.pop() {
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(&path) {
+                    stack.extend(entries.flatten().map(|entry| entry.path()));
+                }
+            } else if seen.insert((meta.dev(), meta.ino())) {
+                contents.bytes += meta.blocks() * ST_BLOCK_SIZE;
+            }
+        }
+    }
+    contents
+}
+
 /// Vide la corbeille de l'utilisateur (`gio trash --empty`, norme freedesktop, comme le
-/// gestionnaire de fichiers). `_root` sert sous Windows, où chaque lecteur a la sienne.
+/// gestionnaire de fichiers) : toutes celles que mesure [`recycle_bin_contents`].
+/// `_root` sert sous Windows, où chaque lecteur a la sienne.
 pub fn empty_recycle_bin(_root: &Path) -> std::io::Result<()> {
     let status = std::process::Command::new("gio")
         .args(["trash", "--empty"])
@@ -603,6 +666,43 @@ pub fn machine() -> Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trash_is_measured_for_the_whole_account() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("scandisk-trash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let disk = base.join("disque");
+        let other = base.join("autre");
+        let write = |path: PathBuf, size: usize| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, vec![1u8; size]).unwrap();
+        };
+        write(home.join("Trash/files/photos/a.jpg"), 10_000);
+        write(home.join("Trash/files/photos/b.jpg"), 20_000);
+        write(home.join("Trash/files/note.txt"), 100);
+        write(home.join("Trash/info/note.txt.trashinfo"), 50);
+        write(disk.join(".Trash-1000/files/film.mkv"), 30_000);
+        write(disk.join(".Trash-1001/files/autre-compte.bin"), 40_000);
+        write(other.join("cible.bin"), 50_000);
+        std::fs::create_dir_all(base.join("lien")).unwrap();
+        symlink(&other, base.join("lien/.Trash-1000")).unwrap();
+        let dirs = trash_dirs(&home, &[disk.clone(), base.join("lien")], 1000);
+        assert_eq!(dirs, [disk.join(".Trash-1000"), home.join("Trash")]);
+        let blocks = |path: PathBuf| std::fs::metadata(path).unwrap().blocks() * ST_BLOCK_SIZE;
+        assert_eq!(
+            trash_contents(&dirs),
+            BinContents {
+                bytes: blocks(home.join("Trash/files/photos/a.jpg"))
+                    + blocks(home.join("Trash/files/photos/b.jpg"))
+                    + blocks(home.join("Trash/files/note.txt"))
+                    + blocks(disk.join(".Trash-1000/files/film.mkv")),
+                items: 3,
+            }
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn a_command_that_does_not_answer_is_stopped() {

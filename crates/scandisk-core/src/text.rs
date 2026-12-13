@@ -630,7 +630,17 @@ pub const GUI_CLEAN_OPEN_PROTECTION: &str = "Ouvrir la Protection du système";
 pub const GUI_CLEAN_COL_WHAT: &str = "Ce qui peut partir";
 pub const GUI_CLEAN_COL_SIZE: &str = "Dossiers";
 pub const GUI_CLEAN_EMPTY: &str = "Vider la corbeille…";
-pub const GUI_CLEAN_EMPTY_CONFIRM: &str = "Vider définitivement la corbeille";
+pub const GUI_CLEAN_EMPTY_CONFIRM: &str = "Vider définitivement toute la corbeille de la session";
+#[cfg(not(windows))]
+pub const GUI_CLEAN_EMPTY_SCOPE: &str = "La corbeille est vidée en entier, sur tous les disques, y compris ce qui n'apparaît pas dans cette analyse.";
+#[cfg(windows)]
+pub const GUI_CLEAN_EMPTY_SCOPE: &str = "La corbeille de ce lecteur est vidée en entier, y compris ce qui n'apparaît pas dans cette analyse.";
+pub const GUI_CLEAN_EMPTY_IN_SCAN: &str = "Dans cette analyse :";
+pub const GUI_CLEAN_ITEM: &str = "élément";
+pub const GUI_CLEAN_ITEMS: &str = "éléments";
+pub const GUI_CLEAN_MEASURING: &str = "Mesure de la corbeille…";
+pub const GUI_CLEAN_ALREADY_EMPTY: &str = "La corbeille de la session est déjà vide.";
+pub const GUI_CLEAN_MEASURE_FAILED: &str = "La corbeille n'a pas pu être mesurée";
 pub const GUI_CLEAN_EMPTY_YES: &str = "Vider";
 pub const GUI_CLEAN_EMPTY_NO: &str = "Annuler";
 pub const GUI_CLEAN_EMPTYING: &str = "Vidage de la corbeille…";

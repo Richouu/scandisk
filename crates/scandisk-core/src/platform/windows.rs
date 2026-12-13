@@ -32,7 +32,9 @@ use windows_sys::Win32::System::Ioctl::{
     StorageDeviceProperty, StorageDeviceProtocolSpecificProperty,
 };
 
-use super::{FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind, round_up};
+use super::{
+    BinContents, FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind, round_up,
+};
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
 use crate::mft::{self, MftEntry, MftError, apply_fixups, parse_record};
@@ -60,7 +62,9 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, OpenProcessToken,
 };
 use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
-use windows_sys::Win32::UI::Shell::{SHERB_NOCONFIRMATION, SHEmptyRecycleBinW, ShellExecuteW};
+use windows_sys::Win32::UI::Shell::{
+    SHERB_NOCONFIRMATION, SHEmptyRecycleBinW, SHQUERYRBINFO, SHQueryRecycleBinW, ShellExecuteW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 // Attributs de fichier utiles (valeurs documentées par Microsoft, `winnt.h`).
@@ -786,17 +790,44 @@ pub fn smb_share_path(server: &str, share: &str) -> Option<PathBuf> {
     Some(PathBuf::from(format!(r"\\{server}\{share}")))
 }
 
+/// Racine du lecteur de `root` pour les fonctions de la corbeille (`C:\`), ou `None` :
+/// toutes les corbeilles.
+fn recycle_drive(root: &Path) -> Option<Vec<u16>> {
+    let text = root.to_string_lossy();
+    text.trim_start_matches(r"\\?\")
+        .get(..2)
+        .filter(|d| d.ends_with(':'))
+        .map(|d| wide_str(&format!("{d}\\")))
+}
+
+/// Contenu de la corbeille du lecteur de `root` pour cette session, tel que Windows
+/// l'annonce (`SHQueryRecycleBinW`) : ce que [`empty_recycle_bin`] videra, quel que soit
+/// le dossier analysé.
+pub fn recycle_bin_contents(root: &Path) -> std::io::Result<BinContents> {
+    let wide = recycle_drive(root);
+    let target = wide.as_ref().map_or(ptr::null(), |w| w.as_ptr());
+    let mut info = SHQUERYRBINFO {
+        cbSize: u32::try_from(std::mem::size_of::<SHQUERYRBINFO>()).unwrap_or(0),
+        i64Size: 0,
+        i64NumItems: 0,
+    };
+    // SAFETY: chaîne UTF-16 terminée par NUL vivante pendant l'appel (ou nulle) ; `info`
+    // est une sortie locale dont la taille est annoncée dans `cbSize`.
+    let result = unsafe { SHQueryRecycleBinW(target, &mut info) };
+    if result < 0 {
+        return Err(std::io::Error::from_raw_os_error(result));
+    }
+    Ok(BinContents {
+        bytes: u64::try_from(info.i64Size).unwrap_or(0),
+        items: u64::try_from(info.i64NumItems).unwrap_or(0),
+    })
+}
+
 /// Vide la corbeille du lecteur de `root` (`SHEmptyRecycleBinW`, sans la confirmation
 /// de Windows : ScanDisk a déjà demandé la sienne). Une corbeille déjà vide n'est pas
 /// une erreur.
 pub fn empty_recycle_bin(root: &Path) -> std::io::Result<()> {
-    let text = root.to_string_lossy();
-    let drive = text
-        .trim_start_matches(r"\\?\")
-        .get(..2)
-        .filter(|d| d.ends_with(':'))
-        .map(|d| format!("{d}\\"));
-    let wide = drive.as_deref().map(wide_str);
+    let wide = recycle_drive(root);
     let target = wide.as_ref().map_or(ptr::null(), |w| w.as_ptr());
     // SAFETY: chaîne UTF-16 terminée par NUL vivante pendant l'appel (ou nulle : toutes
     // les corbeilles) ; pas de fenêtre parente.
