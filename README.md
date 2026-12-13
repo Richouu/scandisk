@@ -45,12 +45,12 @@ Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 ### Windows 10 et 11 (64 bits)
 
 - **Installateur** `scandisk-0.4.0-windows-x64-setup.exe` (Inno Setup) : menu Démarrer et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
-- **Version portable** : extraire d'abord l'archive `scandisk-0.4.0-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis lancer `scandisk.exe` depuis ce dossier. L'exécutable seul `scandisk-0.4.0-portable.exe` se copie de la même façon. Rien n'est installé. Les préférences sont gardées à côté de l'exécutable (`scandisk-preferences.json`). Si le dossier n'est pas accessible en écriture, elles vont dans `%APPDATA%\ScanDisk`, sur l'ordinateur.
+- **Version portable** : extraire d'abord l'archive `scandisk-0.4.0-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis lancer `scandisk.exe` depuis ce dossier. L'exécutable seul `scandisk-0.4.0-portable.exe` se copie de la même façon. Rien n'est installé. Les préférences sont alors gardées à côté de l'exécutable (`scandisk-preferences.json`). Le détail est dans la section Configuration.
 - ScanDisk n'est pas signé numériquement : au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Cliquer sur « Informations complémentaires », puis « Exécuter quand même ».
 
 ### Linux, version portable
 
-Extraire `scandisk-0.4.0-linux-x64-portable.tar.gz` dans un dossier accessible en écriture, puis lancer `./scandisk` (interface) ou `./scandisk-cli` depuis ce dossier. Rien à installer. Les préférences sont gardées à côté du binaire (`scandisk-preferences.json`). Si le dossier n'est pas accessible en écriture, elles vont dans `~/.config/scandisk`. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
+Extraire `scandisk-0.4.0-linux-x64-portable.tar.gz` dans un dossier accessible en écriture, puis lancer `./scandisk` (interface) ou `./scandisk-cli` depuis ce dossier. Rien à installer. Les préférences sont alors gardées à côté du binaire (`scandisk-preferences.json`). Le détail est dans la section Configuration. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
 
 ### Vérifier le téléchargement (facultatif)
 
@@ -65,7 +65,7 @@ Téléchargez aussi `SHA256SUMS`.
 |---|---|
 | Linux | `$XDG_CONFIG_HOME/scandisk/preferences.json`, sinon `~/.config/scandisk/preferences.json` |
 | Windows, copie installée | `%APPDATA%\ScanDisk\preferences.json` |
-| Version portable (aucun marqueur d'installation, dossier inscriptible) | `scandisk-preferences.json` à côté de l'exécutable |
+| Version portable (aucun marqueur d'installation ; dossier inscriptible, ou `scandisk-preferences.json` déjà présent) | `scandisk-preferences.json` à côté de l'exécutable |
 
 Les versions précédentes signalaient le mode portable par un `portable.txt` et nommaient les préférences `preferences.json`. Si `scandisk-preferences.json` manque et que `portable.txt` est présent, ScanDisk relit ce `preferences.json` à côté de l'exécutable, sans le supprimer.
 
