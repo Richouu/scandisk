@@ -22,9 +22,9 @@ pub enum Verdict {
 impl Verdict {
     pub fn label(self) -> &'static str {
         match self {
-            Verdict::Good => text::HEALTH_GOOD,
-            Verdict::Watch => text::HEALTH_WATCH,
-            Verdict::Failing => text::HEALTH_FAILING,
+            Verdict::Good => text::HEALTH_GOOD.get(),
+            Verdict::Watch => text::HEALTH_WATCH.get(),
+            Verdict::Failing => text::HEALTH_FAILING.get(),
         }
     }
 }
@@ -49,16 +49,20 @@ impl DiskHealth {
     pub fn summary(&self) -> String {
         let mut parts = vec![self.verdict.label().to_owned()];
         if let Some(wear) = self.wear {
-            parts.push(format!("{} {wear} %", text::HEALTH_WEAR));
+            parts.push(format!("{} {wear} %", text::HEALTH_WEAR.get()));
         }
         if let Some(hours) = self.hours {
-            parts.push(format!("{} {}", format_count(hours), text::HEALTH_HOURS));
+            parts.push(format!(
+                "{} {}",
+                format_count(hours),
+                text::HEALTH_HOURS.get()
+            ));
         }
         if let Some(bad) = self.bad_sectors {
             let label = if bad > 1 {
-                text::HEALTH_BAD_SECTORS
+                text::HEALTH_BAD_SECTORS.get()
             } else {
-                text::HEALTH_BAD_SECTOR
+                text::HEALTH_BAD_SECTOR.get()
             };
             parts.push(format!("{} {label}", format_count(bad)));
         }
@@ -90,13 +94,13 @@ pub enum Unavailable {
 impl Unavailable {
     pub fn reason(self) -> &'static str {
         match self {
-            Unavailable::NeedsAdmin if cfg!(windows) => text::HEALTH_NEEDS_ADMIN_WINDOWS,
-            Unavailable::NeedsAdmin => text::HEALTH_NEEDS_ROOT,
-            Unavailable::ToolMissing => text::HEALTH_TOOL_MISSING,
-            Unavailable::Asleep => text::HEALTH_ASLEEP,
-            Unavailable::Unsupported => text::HEALTH_UNSUPPORTED,
-            Unavailable::NoAnswer => text::HEALTH_NO_ANSWER,
-            Unavailable::NotADisk => text::HEALTH_NOT_A_DISK,
+            Unavailable::NeedsAdmin if cfg!(windows) => text::HEALTH_NEEDS_ADMIN_WINDOWS.get(),
+            Unavailable::NeedsAdmin => text::HEALTH_NEEDS_ROOT.get(),
+            Unavailable::ToolMissing => text::HEALTH_TOOL_MISSING.get(),
+            Unavailable::Asleep => text::HEALTH_ASLEEP.get(),
+            Unavailable::Unsupported => text::HEALTH_UNSUPPORTED.get(),
+            Unavailable::NoAnswer => text::HEALTH_NO_ANSWER.get(),
+            Unavailable::NotADisk => text::HEALTH_NOT_A_DISK.get(),
         }
     }
 }

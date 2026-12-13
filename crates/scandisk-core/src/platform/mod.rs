@@ -89,8 +89,8 @@ pub enum FreeUpRefusal {
 impl std::fmt::Display for FreeUpRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            FreeUpRefusal::NotSynced => text::FREE_UP_NOT_SYNCED,
-            FreeUpRefusal::ThroughLink => text::FREE_UP_THROUGH_LINK,
+            FreeUpRefusal::NotSynced => text::FREE_UP_NOT_SYNCED.get(),
+            FreeUpRefusal::ThroughLink => text::FREE_UP_THROUGH_LINK.get(),
         })
     }
 }
@@ -247,13 +247,13 @@ pub fn resolve_arg(arg: &Path) -> io::Result<PathBuf> {
         return Ok(arg.to_path_buf());
     };
     let url = SmbUrl::parse(text)
-        .ok_or_else(|| io::Error::other(format!("{text} : {}", text::SMB_INCOMPLETE)))?;
+        .ok_or_else(|| io::Error::other(format!("{text} : {}", text::SMB_INCOMPLETE.get())))?;
     let share = smb_share_path(&url.server, &url.share).ok_or_else(|| {
         io::Error::other(format!(
             "smb://{}/{} : {}",
             url.server,
             url.share,
-            text::SMB_NOT_OPEN
+            text::SMB_NOT_OPEN.get()
         ))
     })?;
     Ok(url.rest.iter().fold(share, |path, part| path.join(part)))
@@ -396,10 +396,18 @@ mod tests {
         let plain = Path::new("/srv/moi/smb:");
         assert_eq!(super::resolve_arg(plain).ok(), Some(plain.to_path_buf()));
         let error = super::resolve_arg(Path::new("smb://nas")).expect_err("incomplète");
-        assert!(error.to_string().contains(crate::text::SMB_INCOMPLETE));
+        assert!(
+            error
+                .to_string()
+                .contains(crate::text::SMB_INCOMPLETE.get())
+        );
         let error = super::resolve_arg(Path::new("smb://nas/partage/../.."))
             .expect_err("sortie du partage");
-        assert!(error.to_string().contains(crate::text::SMB_INCOMPLETE));
+        assert!(
+            error
+                .to_string()
+                .contains(crate::text::SMB_INCOMPLETE.get())
+        );
     }
 
     #[cfg(windows)]

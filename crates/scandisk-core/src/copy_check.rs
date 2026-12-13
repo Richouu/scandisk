@@ -67,31 +67,31 @@ impl Mismatch {
 
     pub fn label(self) -> &'static str {
         match self {
-            Mismatch::Missing => text::CHECK_MISSING,
-            Mismatch::Link => text::CHECK_LINK,
-            Mismatch::Extra => text::CHECK_EXTRA,
-            Mismatch::Size => text::CHECK_SIZE,
-            Mismatch::Date => text::CHECK_DATE,
-            Mismatch::Content => text::CHECK_CONTENT,
-            Mismatch::Unreadable => text::CHECK_UNREADABLE,
-            Mismatch::TooDeep => text::CHECK_TOO_DEEP,
-            Mismatch::Case => text::CHECK_CASE,
-            Mismatch::Unicode => text::CHECK_UNICODE,
+            Mismatch::Missing => text::CHECK_MISSING.get(),
+            Mismatch::Link => text::CHECK_LINK.get(),
+            Mismatch::Extra => text::CHECK_EXTRA.get(),
+            Mismatch::Size => text::CHECK_SIZE.get(),
+            Mismatch::Date => text::CHECK_DATE.get(),
+            Mismatch::Content => text::CHECK_CONTENT.get(),
+            Mismatch::Unreadable => text::CHECK_UNREADABLE.get(),
+            Mismatch::TooDeep => text::CHECK_TOO_DEEP.get(),
+            Mismatch::Case => text::CHECK_CASE.get(),
+            Mismatch::Unicode => text::CHECK_UNICODE.get(),
         }
     }
 
     pub fn hint(self) -> &'static str {
         match self {
-            Mismatch::Missing => text::CHECK_MISSING_HINT,
-            Mismatch::Link => text::CHECK_LINK_HINT,
-            Mismatch::Extra => text::CHECK_EXTRA_HINT,
-            Mismatch::Size => text::CHECK_SIZE_HINT,
-            Mismatch::Date => text::CHECK_DATE_HINT,
-            Mismatch::Content => text::CHECK_CONTENT_HINT,
-            Mismatch::Unreadable => text::CHECK_UNREADABLE_HINT,
-            Mismatch::TooDeep => text::CHECK_TOO_DEEP_HINT,
-            Mismatch::Case => text::CHECK_CASE_HINT,
-            Mismatch::Unicode => text::CHECK_UNICODE_HINT,
+            Mismatch::Missing => text::CHECK_MISSING_HINT.get(),
+            Mismatch::Link => text::CHECK_LINK_HINT.get(),
+            Mismatch::Extra => text::CHECK_EXTRA_HINT.get(),
+            Mismatch::Size => text::CHECK_SIZE_HINT.get(),
+            Mismatch::Date => text::CHECK_DATE_HINT.get(),
+            Mismatch::Content => text::CHECK_CONTENT_HINT.get(),
+            Mismatch::Unreadable => text::CHECK_UNREADABLE_HINT.get(),
+            Mismatch::TooDeep => text::CHECK_TOO_DEEP_HINT.get(),
+            Mismatch::Case => text::CHECK_CASE_HINT.get(),
+            Mismatch::Unicode => text::CHECK_UNICODE_HINT.get(),
         }
     }
 }

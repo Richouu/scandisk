@@ -52,8 +52,8 @@ impl AgeView {
             empty_state(
                 ui,
                 Icon::Clock,
-                text::GUI_EMPTY_SCANNING,
-                Some(text::GUI_AGES_WAIT),
+                text::GUI_EMPTY_SCANNING.get(),
+                Some(text::GUI_AGES_WAIT.get()),
             );
             return;
         }
@@ -63,7 +63,7 @@ impl AgeView {
             .get_or_insert_with(|| age_stats(tree, NodeId::ROOT, now))
             .clone();
         if stats.iter().all(|(_, total)| total.files == 0) {
-            empty_state(ui, Icon::Clock, text::GUI_AGES_NONE, None);
+            empty_state(ui, Icon::Clock, text::GUI_AGES_NONE.get(), None);
             return;
         }
         if self.files.is_none() {
@@ -93,20 +93,20 @@ impl AgeView {
             ui.vertical(|ui| match self.files.clone() {
                 None => {
                     ui.add_space(12.0);
-                    ui.label(text::GUI_AGES_PICK);
+                    ui.label(text::GUI_AGES_PICK.get());
                 }
                 Some(files) => {
                     let label = self.selected.map(AgeBucket::label).unwrap_or_default();
                     ui.label(
                         egui::RichText::new(format!(
                             "{} : {label} ({})",
-                            text::GUI_TYPES_FILES_TITLE,
+                            text::GUI_TYPES_FILES_TITLE.get(),
                             format::count(files.len() as u64)
                         ))
                         .strong(),
                     );
                     if files.is_empty() {
-                        empty_state(ui, Icon::File, text::GUI_TYPES_EMPTY, None);
+                        empty_state(ui, Icon::File, text::GUI_TYPES_EMPTY.get(), None);
                     } else {
                         self.list
                             .show(ui, "ages-files", tree, &files, opts, menu, actions);
@@ -123,13 +123,13 @@ impl AgeView {
             ui,
             label_width,
             &[
-                text::GUI_COL_SIZE,
-                text::GUI_COL_ALLOCATED,
-                text::GUI_COL_SHARE,
-                text::GUI_COL_FILES,
+                text::GUI_COL_SIZE.get(),
+                text::GUI_COL_ALLOCATED.get(),
+                text::GUI_COL_SHARE.get(),
+                text::GUI_COL_FILES.get(),
             ],
             &COLUMNS,
-            text::GUI_COL_AGE,
+            text::GUI_COL_AGE.get(),
         );
         ui.spacing_mut().item_spacing.y = 0.0;
         for &(bucket, total) in stats.iter() {

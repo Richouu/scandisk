@@ -28,26 +28,30 @@ pub fn relative_date(secs: Option<i64>, now: i64) -> String {
     };
     let days = (today.date_naive() - when.date_naive()).num_days();
     match days {
-        0 => text::GUI_DATE_TODAY.to_owned(),
-        1 => text::GUI_DATE_YESTERDAY.to_owned(),
-        2..=6 => format!("{} {days} {}", text::GUI_DATE_AGO, text::GUI_DATE_DAYS),
+        0 => text::GUI_DATE_TODAY.get().to_owned(),
+        1 => text::GUI_DATE_YESTERDAY.get().to_owned(),
+        2..=6 => format!(
+            "{} {days} {}",
+            text::GUI_DATE_AGO.get(),
+            text::GUI_DATE_DAYS.get()
+        ),
         7..=34 => format!(
             "{} {} {}",
-            text::GUI_DATE_AGO,
+            text::GUI_DATE_AGO.get(),
             days / 7,
-            text::GUI_DATE_WEEKS
+            text::GUI_DATE_WEEKS.get()
         ),
         35..=364 => format!(
             "{} {} {}",
-            text::GUI_DATE_AGO,
+            text::GUI_DATE_AGO.get(),
             (days / 30).max(1),
-            text::GUI_DATE_MONTHS
+            text::GUI_DATE_MONTHS.get()
         ),
         _ if days < 0 => date(secs),
         _ => format!(
             "{} {} {}",
             when.day(),
-            text::GUI_MONTHS_SHORT[when.month0() as usize],
+            text::GUI_MONTHS_SHORT.get()[when.month0() as usize],
             when.year()
         ),
     }

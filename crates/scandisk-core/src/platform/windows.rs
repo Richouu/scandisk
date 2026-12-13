@@ -511,18 +511,18 @@ pub fn read_mft(
     let len = u32::try_from(buf.len()).map_err(unavailable)?;
     // SAFETY: `wide` est terminé par NUL ; `buf` est inscriptible sur `len` unités.
     if unsafe { GetVolumePathNameW(wide.as_ptr(), buf.as_mut_ptr(), len) } == 0 {
-        return Err(unavailable("racine du volume introuvable"));
+        return Err(unavailable(&crate::text::MFT_NO_VOLUME_ROOT));
     }
     let volume_root =
         String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)]);
     let volume_root = volume_root.trim_start_matches(r"\\?\").to_string();
     let letter = match volume_root.as_bytes() {
         [l, b':', b'\\'] if l.is_ascii_alphabetic() => char::from(*l),
-        _ => return Err(unavailable("volume sans lettre de lecteur")),
+        _ => return Err(unavailable(&crate::text::MFT_NO_DRIVE_LETTER)),
     };
     let (_, fs) = volume_info(&wide_str(&volume_root));
     if !fs.eq_ignore_ascii_case("NTFS") {
-        return Err(unavailable("système de fichiers autre que NTFS"));
+        return Err(unavailable(&crate::text::MFT_NOT_NTFS));
     }
     // Ouvrir le volume brut demande les droits administrateur.
     let volume = std::fs::File::open(format!(r"\\.\{letter}:")).map_err(unavailable)?;
@@ -535,23 +535,25 @@ pub fn read_mft(
         || record_size == 0
         || record_size % sector != 0 && sector % record_size != 0
     {
-        return Err(MftError::Corrupt("géométrie NTFS inattendue"));
+        return Err(MftError::Corrupt(crate::text::MFT_BAD_GEOMETRY.get()));
     }
     let read_size = record_size.max(sector);
-    let start =
-        u64::try_from(geo.mft_start_lcn).map_err(|_| MftError::Corrupt("début de MFT"))? * cluster;
+    let start = u64::try_from(geo.mft_start_lcn)
+        .map_err(|_| MftError::Corrupt(crate::text::MFT_BAD_START.get()))?
+        * cluster;
 
     // Enregistrement 0 ($MFT) : ses fragments disent où lire toute la MFT.
     let mut first = vec![0u8; read_size];
     volume.seek_read(&mut first, start).map_err(unavailable)?;
     let mut record0 = first[..record_size].to_vec();
     if !apply_fixups(&mut record0, sector) {
-        return Err(MftError::Corrupt("enregistrement $MFT illisible"));
+        return Err(MftError::Corrupt(crate::text::MFT_BAD_RECORD.get()));
     }
-    let runs = mft::data_runs(&record0).ok_or(MftError::Corrupt("fragments de la MFT"))?;
+    let runs =
+        mft::data_runs(&record0).ok_or(MftError::Corrupt(crate::text::MFT_BAD_RUNS.get()))?;
 
     let total = usize::try_from(geo.mft_valid_data_length)
-        .map_err(|_| MftError::Corrupt("taille de MFT"))?
+        .map_err(|_| MftError::Corrupt(crate::text::MFT_BAD_SIZE.get()))?
         / record_size;
     let mut entries: Vec<MftEntry> = vec![MftEntry::default(); total];
     let mut index = 0usize;
@@ -561,8 +563,9 @@ pub fn read_mft(
             index += (clusters * cluster) as usize / record_size;
             continue;
         };
-        let mut offset =
-            u64::try_from(lcn).map_err(|_| MftError::Corrupt("fragment de MFT"))? * cluster;
+        let mut offset = u64::try_from(lcn)
+            .map_err(|_| MftError::Corrupt(crate::text::MFT_BAD_RUN.get()))?
+            * cluster;
         let mut remaining = clusters * cluster;
         while remaining > 0 && index < total {
             if cancel.is_cancelled() {

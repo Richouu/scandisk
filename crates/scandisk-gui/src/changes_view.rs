@@ -133,7 +133,7 @@ impl ChangesView {
             ui.label(
                 egui::RichText::new(format!(
                     "{} {date} : {}",
-                    text::GUI_CHANGES_TITLE,
+                    text::GUI_CHANGES_TITLE.get(),
                     format_delta(diff.delta(), opts.units)
                 ))
                 .strong()
@@ -148,7 +148,7 @@ impl ChangesView {
                 .weak(),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::button(ui, Icon::Close, text::GUI_CHANGES_CLOSE).clicked() {
+                if icons::button(ui, Icon::Close, text::GUI_CHANGES_CLOSE.get()).clicked() {
                     keep = false;
                 }
             });
@@ -161,21 +161,25 @@ impl ChangesView {
                 ui.visuals().warn_fg_color,
                 format!(
                     "{} ({})",
-                    text::GUI_CHANGES_OTHER_ROOT,
+                    text::GUI_CHANGES_OTHER_ROOT.get(),
                     comparison.old_root.display()
                 ),
             );
         }
         for (label, machine) in [
-            (text::GUI_COL_BEFORE, &comparison.old_machine),
-            (text::GUI_COL_AFTER, &comparison.new_machine),
+            (text::GUI_COL_BEFORE.get(), &comparison.old_machine),
+            (text::GUI_COL_AFTER.get(), &comparison.new_machine),
         ] {
             ui.label(egui::RichText::new(format!("{label} — {}", machine.summary())).weak());
         }
-        ui.label(egui::RichText::new(text::GUI_CHANGES_HINT).small().weak());
+        ui.label(
+            egui::RichText::new(text::GUI_CHANGES_HINT.get())
+                .small()
+                .weak(),
+        );
         ui.add_space(4.0);
         if diff.children.is_empty() {
-            crate::view::empty_state(ui, Icon::Compare, text::GUI_CHANGES_NONE, None);
+            crate::view::empty_state(ui, Icon::Compare, text::GUI_CHANGES_NONE.get(), None);
             return true;
         }
         let name_width = (ui.available_width() - COLUMNS.iter().sum::<f32>()).max(200.0);
@@ -183,12 +187,12 @@ impl ChangesView {
             ui,
             name_width,
             &[
-                text::GUI_COL_BEFORE,
-                text::GUI_COL_AFTER,
-                text::GUI_COL_DELTA,
+                text::GUI_COL_BEFORE.get(),
+                text::GUI_COL_AFTER.get(),
+                text::GUI_COL_DELTA.get(),
             ],
             &COLUMNS,
-            text::GUI_COL_NAME,
+            text::GUI_COL_NAME.get(),
         );
         let rows = self.rows(diff);
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -241,8 +245,8 @@ impl ChangesView {
             name.push(std::path::MAIN_SEPARATOR);
         }
         match node.kind {
-            ChangeKind::Added => name.push_str(&format!("  [{}]", text::DIFF_ADDED)),
-            ChangeKind::Removed => name.push_str(&format!("  [{}]", text::DIFF_REMOVED)),
+            ChangeKind::Added => name.push_str(&format!("  [{}]", text::DIFF_ADDED.get())),
+            ChangeKind::Removed => name.push_str(&format!("  [{}]", text::DIFF_REMOVED.get())),
             ChangeKind::Changed => {}
         }
         let name_cell = Rect::from_min_size(rect.min, Vec2::new(name_width, rect.height()));

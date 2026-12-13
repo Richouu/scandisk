@@ -582,7 +582,7 @@ pub fn build_tree(
         let mut t = tree.lock().unwrap_or_else(PoisonError::into_inner);
         let first = t
             .push_children(id, nodes)
-            .ok_or(MftError::Corrupt("arbre trop grand"))?;
+            .ok_or(MftError::Corrupt(crate::text::MFT_TREE_TOO_LARGE.get()))?;
         t.add_to_ancestors(
             id,
             crate::model::Totals {

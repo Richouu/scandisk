@@ -43,16 +43,16 @@ const HEALTH_LINE: f32 = 14.0;
 const TEXT_LEFT: f32 = 34.0;
 
 /// Écrans d'une analyse, dans l'ordre de la barre latérale.
-const SCREENS: [(Tab, Icon, &str); 9] = [
-    (Tab::Tree, Icon::Tree, text::GUI_NAV_OVERVIEW),
-    (Tab::Types, Icon::Grid, text::GUI_NAV_TYPES),
-    (Tab::Ages, Icon::Clock, text::GUI_NAV_AGES),
-    (Tab::Search, Icon::Search, text::GUI_NAV_SEARCH),
-    (Tab::Duplicates, Icon::Duplicates, text::GUI_NAV_DUPLICATES),
-    (Tab::Migration, Icon::Move, text::GUI_NAV_MIGRATION),
-    (Tab::Cleanup, Icon::Trash, text::GUI_NAV_CLEANUP),
-    (Tab::Changes, Icon::Compare, text::GUI_NAV_CHANGES),
-    (Tab::Reports, Icon::Report, text::GUI_NAV_REPORTS),
+const SCREENS: [(Tab, Icon, &text::Tr); 9] = [
+    (Tab::Tree, Icon::Tree, &text::GUI_NAV_OVERVIEW),
+    (Tab::Types, Icon::Grid, &text::GUI_NAV_TYPES),
+    (Tab::Ages, Icon::Clock, &text::GUI_NAV_AGES),
+    (Tab::Search, Icon::Search, &text::GUI_NAV_SEARCH),
+    (Tab::Duplicates, Icon::Duplicates, &text::GUI_NAV_DUPLICATES),
+    (Tab::Migration, Icon::Move, &text::GUI_NAV_MIGRATION),
+    (Tab::Cleanup, Icon::Trash, &text::GUI_NAV_CLEANUP),
+    (Tab::Changes, Icon::Compare, &text::GUI_NAV_CHANGES),
+    (Tab::Reports, Icon::Report, &text::GUI_NAV_REPORTS),
 ];
 
 /// Titre d'un écran, repris par la barre d'outils.
@@ -60,7 +60,7 @@ pub(super) fn screen_title(tab: Tab) -> &'static str {
     SCREENS
         .iter()
         .find(|(t, ..)| *t == tab)
-        .map_or(text::GUI_NAV_OVERVIEW, |&(_, _, label)| label)
+        .map_or(text::GUI_NAV_OVERVIEW.get(), |&(_, _, label)| label)
 }
 
 /// Fond et couleur d'une ligne cliquable selon son état.
@@ -211,7 +211,7 @@ fn drive(
                 format!(
                     "{} {} {}",
                     format_size(used, units),
-                    text::GUI_SIDE_OF,
+                    text::GUI_SIDE_OF.get(),
                     format_size(space.total, units)
                 ),
                 FontId::proportional(style::SMALL_SIZE),
@@ -221,7 +221,7 @@ fn drive(
         if let Some(health) = health {
             let (label, color) = match health {
                 Ok(h) => (h.verdict.label(), health_color(h.verdict)),
-                Err(_) => (text::HEALTH_UNAVAILABLE, visuals.weak_text_color()),
+                Err(_) => (text::HEALTH_UNAVAILABLE.get(), visuals.weak_text_color()),
             };
             let y = top + 38.0;
             let dot = pos2(rect.left() + TEXT_LEFT + 3.5, y);
@@ -233,7 +233,7 @@ fn drive(
             painter.text(
                 pos2(rect.left() + TEXT_LEFT + 12.0, y),
                 Align2::LEFT_CENTER,
-                format!("{} : {label}", text::GUI_SIDE_HEALTH),
+                format!("{} : {label}", text::GUI_SIDE_HEALTH.get()),
                 FontId::proportional(style::SMALL_SIZE),
                 if health.is_ok() { ink } else { color },
             );
@@ -255,20 +255,20 @@ fn drive_tooltip(volume: &Volume, health: Option<&Health>) -> String {
     let mut tip = volume.mount_point.to_string_lossy().into_owned();
     match health {
         Some(Ok(h)) => {
-            tip.push_str(&format!("\n{} : {}", text::HEALTH_TITLE, h.summary()));
+            tip.push_str(&format!("\n{} : {}", text::HEALTH_TITLE.get(), h.summary()));
             if !h.model.is_empty() {
                 tip.push_str(&format!("\n{}", h.model));
             }
             match h.verdict {
                 Verdict::Good => {}
-                Verdict::Watch => tip.push_str(&format!("\n{}", text::HEALTH_WATCH_HINT)),
-                Verdict::Failing => tip.push_str(&format!("\n{}", text::HEALTH_FAILING_HINT)),
+                Verdict::Watch => tip.push_str(&format!("\n{}", text::HEALTH_WATCH_HINT.get())),
+                Verdict::Failing => tip.push_str(&format!("\n{}", text::HEALTH_FAILING_HINT.get())),
             }
         }
         Some(Err(unavailable)) => tip.push_str(&format!(
             "\n{} : {} ({})",
-            text::HEALTH_TITLE,
-            text::HEALTH_UNAVAILABLE,
+            text::HEALTH_TITLE.get(),
+            text::HEALTH_UNAVAILABLE.get(),
             unavailable.reason()
         )),
         None => {}
@@ -339,17 +339,31 @@ impl ScanDiskApp {
                 style::ACCENT,
             );
             ui.add_space(10.0);
-            if item(ui, false, !busy, Icon::FolderOpen, text::GUI_PICK_FOLDER).clicked() {
+            if item(
+                ui,
+                false,
+                !busy,
+                Icon::FolderOpen,
+                text::GUI_PICK_FOLDER.get(),
+            )
+            .clicked()
+            {
                 self.pick_folder();
             }
         } else {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
                 ui.painter().rect_filled(rect, 4.0, style::ACCENT);
-                ui.label(egui::RichText::new(text::GUI_APP_TITLE).strong().size(15.0));
+                ui.label(
+                    egui::RichText::new(text::GUI_APP_TITLE.get())
+                        .strong()
+                        .size(15.0),
+                );
             });
             ui.add_space(10.0);
-            if icons::button_enabled(ui, !busy, Icon::FolderOpen, text::GUI_PICK_FOLDER).clicked() {
+            if icons::button_enabled(ui, !busy, Icon::FolderOpen, text::GUI_PICK_FOLDER.get())
+                .clicked()
+            {
                 self.pick_folder();
             }
         }
@@ -390,12 +404,12 @@ impl ScanDiskApp {
     /// Lecteurs : un clic lance l'analyse du lecteur entier.
     fn drives(&mut self, ui: &mut egui::Ui, busy: bool) {
         if compact(ui) {
-            heading(ui, text::GUI_SIDE_DRIVES);
+            heading(ui, text::GUI_SIDE_DRIVES.get());
         } else {
             ui.horizontal(|ui| {
-                heading(ui, text::GUI_SIDE_DRIVES);
+                heading(ui, text::GUI_SIDE_DRIVES.get());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
-                    if icons::icon_button(ui, Icon::Refresh, text::GUI_SIDE_DRIVES_REFRESH)
+                    if icons::icon_button(ui, Icon::Refresh, text::GUI_SIDE_DRIVES_REFRESH.get())
                         .clicked()
                     {
                         self.refresh_volumes();
@@ -407,7 +421,7 @@ impl ScanDiskApp {
             ui.horizontal(|ui| {
                 ui.spinner();
                 if !compact(ui) {
-                    ui.label(egui::RichText::new(text::GUI_HOME_LOADING).weak());
+                    ui.label(egui::RichText::new(text::GUI_HOME_LOADING.get()).weak());
                 }
             });
             return;
@@ -434,7 +448,7 @@ impl ScanDiskApp {
 
     /// Analyses enregistrées récemment, puis ouvrir, enregistrer et comparer.
     fn saved(&mut self, ui: &mut egui::Ui, busy: bool) {
-        heading(ui, text::GUI_SIDE_SAVED);
+        heading(ui, text::GUI_SIDE_SAVED.get());
         let mut chosen = None;
         for path in &self.prefs.recent_scans {
             let name = path
@@ -452,22 +466,34 @@ impl ScanDiskApp {
             self.open_snapshot_file(path);
         }
         let has_session = self.session.is_some();
-        if item(ui, false, !busy, Icon::FolderOpen, text::GUI_SIDE_OPEN)
-            .on_hover_text(text::GUI_SIDE_OPEN_HINT)
-            .clicked()
+        if item(
+            ui,
+            false,
+            !busy,
+            Icon::FolderOpen,
+            text::GUI_SIDE_OPEN.get(),
+        )
+        .on_hover_text(text::GUI_SIDE_OPEN_HINT.get())
+        .clicked()
         {
             self.open_snapshot();
         }
         let can_save = has_session && !busy;
-        if item(ui, false, can_save, Icon::Save, text::GUI_SIDE_SAVE)
-            .on_hover_text(text::GUI_SIDE_SAVE_HINT)
+        if item(ui, false, can_save, Icon::Save, text::GUI_SIDE_SAVE.get())
+            .on_hover_text(text::GUI_SIDE_SAVE_HINT.get())
             .clicked()
         {
             self.export(ExportKind::Snapshot, None);
         }
-        if item(ui, false, can_save, Icon::Compare, text::GUI_SIDE_COMPARE)
-            .on_hover_text(text::GUI_SIDE_COMPARE_HINT)
-            .clicked()
+        if item(
+            ui,
+            false,
+            can_save,
+            Icon::Compare,
+            text::GUI_SIDE_COMPARE.get(),
+        )
+        .on_hover_text(text::GUI_SIDE_COMPARE_HINT.get())
+        .clicked()
         {
             self.compare_snapshot();
         }
@@ -502,14 +528,14 @@ mod tests {
             drive_tooltip(&volume, Some(&Ok(worn))),
             format!(
                 "C:\\\nSanté du disque : à surveiller · usure 93 %\nSamsung SSD 860 EVO\n{}",
-                text::HEALTH_WATCH_HINT
+                text::HEALTH_WATCH_HINT.get()
             )
         );
         assert_eq!(
             drive_tooltip(&volume, Some(&Err(Unavailable::ToolMissing))),
             format!(
                 "C:\\\nSanté du disque : non disponible ({})",
-                text::HEALTH_TOOL_MISSING
+                text::HEALTH_TOOL_MISSING.get()
             )
         );
     }

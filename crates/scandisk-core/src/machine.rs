@@ -61,7 +61,7 @@ impl Machine {
     pub fn computer_label(&self) -> &str {
         self.computer
             .as_deref()
-            .unwrap_or(text::MACHINE_UNKNOWN_COMPUTER)
+            .unwrap_or(text::MACHINE_UNKNOWN_COMPUTER.get())
     }
 
     /// « camille (Camille Martin) », suivi de « , analyse lancée en tant que root » si
@@ -70,10 +70,10 @@ impl Machine {
         let mut label = match (&self.user, &self.full_name) {
             (Some(user), Some(full)) => format!("{user} ({full})"),
             (Some(user), None) => user.clone(),
-            (None, _) => text::MACHINE_UNKNOWN_SESSION.to_string(),
+            (None, _) => text::MACHINE_UNKNOWN_SESSION.get().to_string(),
         };
         if let Some(run_as) = &self.run_as {
-            label.push_str(&format!(", {} {run_as}", text::MACHINE_RUN_AS));
+            label.push_str(&format!(", {} {run_as}", text::MACHINE_RUN_AS.get()));
         }
         label
     }
@@ -82,9 +82,9 @@ impl Machine {
     pub fn summary(&self) -> String {
         format!(
             "{} : {} · {} : {}",
-            text::MACHINE_COMPUTER,
+            text::MACHINE_COMPUTER.get(),
             self.computer_label(),
-            text::MACHINE_SESSION,
+            text::MACHINE_SESSION.get(),
             self.session_label()
         )
     }

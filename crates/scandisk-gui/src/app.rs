@@ -347,7 +347,7 @@ impl ScanDiskApp {
             // Une adresse smb:// devient le chemin du partage (déjà ouvert sous Linux).
             match platform::resolve_arg(&arg) {
                 Ok(path) => app.start_scan(&path),
-                Err(err) => app.error(format!("{} : {err}", text::GUI_SCAN_FAILED)),
+                Err(err) => app.error(format!("{} : {err}", text::GUI_SCAN_FAILED.get())),
             }
         }
         // L'onglet demandé vaut pour une analyse rouverte comme pour une nouvelle.
@@ -437,7 +437,7 @@ impl ScanDiskApp {
                 self.free_up_request = None;
                 self.message = None;
             }
-            Err(err) => self.error(format!("{} : {err}", text::GUI_SCAN_FAILED)),
+            Err(err) => self.error(format!("{} : {err}", text::GUI_SCAN_FAILED.get())),
         }
     }
 
@@ -457,13 +457,13 @@ impl ScanDiskApp {
                     progress: ProgressSnapshot::default(),
                 });
             }
-            Err(err) => self.error(format!("{} : {err}", text::GUI_SCAN_FAILED)),
+            Err(err) => self.error(format!("{} : {err}", text::GUI_SCAN_FAILED.get())),
         }
     }
 
     fn pick_folder(&mut self) {
         let picked = rfd::FileDialog::new()
-            .set_title(text::GUI_PICK_TITLE)
+            .set_title(text::GUI_PICK_TITLE.get())
             .pick_folder();
         if let Some(path) = picked {
             self.start_scan(&path);
@@ -482,7 +482,11 @@ impl ScanDiskApp {
                         } else {
                             self.remember_report(&path);
                         }
-                        self.info(format!("{} {}", text::GUI_EXPORT_DONE, path.display()));
+                        self.info(format!(
+                            "{} {}",
+                            text::GUI_EXPORT_DONE.get(),
+                            path.display()
+                        ));
                     }
                     Err(e) => self.error(e),
                 }
@@ -510,14 +514,14 @@ impl ScanDiskApp {
                             notes.push(format!(
                                 "{} {}",
                                 format::count(count.failed),
-                                text::GUI_FREE_UP_ITEMS_FAILED
+                                text::GUI_FREE_UP_ITEMS_FAILED.get()
                             ));
                         }
                         if count.skipped > 0 {
                             notes.push(format!(
                                 "{} {}",
                                 format::count(count.skipped),
-                                text::GUI_FREE_UP_ITEMS_SKIPPED
+                                text::GUI_FREE_UP_ITEMS_SKIPPED.get()
                             ));
                         }
                         let notes = if notes.is_empty() {
@@ -527,16 +531,16 @@ impl ScanDiskApp {
                         };
                         self.info(format!(
                             "{} {} : {} {}{notes}. {}",
-                            text::GUI_FREE_UP_DONE,
+                            text::GUI_FREE_UP_DONE.get(),
                             path.display(),
                             format::count(count.marked),
-                            text::GUI_FREE_UP_ITEMS,
-                            text::GUI_FREE_UP_RESCAN
+                            text::GUI_FREE_UP_ITEMS.get(),
+                            text::GUI_FREE_UP_RESCAN.get()
                         ));
                     }
                     Err(err) => self.error(format!(
                         "{} {} : {err}",
-                        text::GUI_FREE_UP_FAILED,
+                        text::GUI_FREE_UP_FAILED.get(),
                         path.display()
                     )),
                 }
@@ -576,7 +580,7 @@ impl ScanDiskApp {
                 session.summary = Some(summary);
                 session.scanned_at = now_secs();
                 if slow {
-                    self.info(text::GUI_SLOW_SCAN_HINT.to_string());
+                    self.info(text::GUI_SLOW_SCAN_HINT.get().to_string());
                 }
             }
             Some(_) if summary.cancelled => {}
@@ -587,9 +591,13 @@ impl ScanDiskApp {
                 let grafted = tree.graft(id, sub);
                 drop(tree);
                 if grafted {
-                    self.info(format!("{} {}", text::GUI_RESCAN_DONE, path.display()));
+                    self.info(format!(
+                        "{} {}",
+                        text::GUI_RESCAN_DONE.get(),
+                        path.display()
+                    ));
                 } else {
-                    self.error(text::GUI_RESCAN_FAILED.to_string());
+                    self.error(text::GUI_RESCAN_FAILED.get().to_string());
                 }
             }
         }
@@ -726,17 +734,17 @@ impl ScanDiskApp {
             };
             let result = write_export(kind, &tree, &path, options, duplicates.as_ref())
                 .map(|()| path.clone())
-                .map_err(|e| format!("{} {} : {e}", text::GUI_EXPORT_FAILED, path.display()));
+                .map_err(|e| format!("{} {} : {e}", text::GUI_EXPORT_FAILED.get(), path.display()));
             let _ = tx.send(result);
         });
         self.export_rx = Some(rx);
-        self.info(text::GUI_EXPORT_RUNNING.to_string());
+        self.info(text::GUI_EXPORT_RUNNING.get().to_string());
     }
 
     /// Choisit un fichier `.scandisk`.
     fn pick_snapshot() -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .add_filter(text::GUI_FILTER_SCAN, &[snapshot::EXTENSION])
+            .add_filter(text::GUI_FILTER_SCAN.get(), &[snapshot::EXTENSION])
             .pick_file()
     }
 
@@ -788,7 +796,7 @@ impl ScanDiskApp {
                 self.remember_scan(&path, false);
                 self.error(format!(
                     "{} {} : {e}",
-                    text::GUI_OPEN_FAILED,
+                    text::GUI_OPEN_FAILED.get(),
                     path.display()
                 ));
             }
@@ -834,7 +842,7 @@ impl ScanDiskApp {
             Err(e) => {
                 self.error(format!(
                     "{} {} : {e}",
-                    text::GUI_OPEN_FAILED,
+                    text::GUI_OPEN_FAILED.get(),
                     path.display()
                 ));
                 return;
@@ -893,7 +901,7 @@ impl ScanDiskApp {
                     .migration
                     .start_check(&tree, self.options.clone(), ctx);
             }
-            Err(err) => self.error(format!("{} : {err}", text::GUI_CHECK_FAILED)),
+            Err(err) => self.error(format!("{} : {err}", text::GUI_CHECK_FAILED.get())),
         }
     }
 
@@ -919,7 +927,7 @@ impl ScanDiskApp {
             ViewAction::CopyPath(id) => {
                 let path = session.lock().path(id).to_string_lossy().into_owned();
                 ctx.copy_text(path.clone());
-                self.info(format!("{} {path}", text::GUI_COPIED));
+                self.info(format!("{} {path}", text::GUI_COPIED.get()));
             }
             ViewAction::Rescan(id) => self.start_rescan(id),
             ViewAction::Trash(id) => {
@@ -934,7 +942,7 @@ impl ScanDiskApp {
                             let path = session.lock().path(id);
                             self.error(format!(
                                 "{} {} : {reason}",
-                                text::GUI_TRASH_FAILED,
+                                text::GUI_TRASH_FAILED.get(),
                                 path.display()
                             ));
                         }
@@ -965,7 +973,7 @@ impl ScanDiskApp {
                         Ok(()) => self.free_up_request = Some(id),
                         Err(refusal) => self.error(format!(
                             "{} {} : {refusal}",
-                            text::GUI_FREE_UP_FAILED,
+                            text::GUI_FREE_UP_FAILED.get(),
                             path.display()
                         )),
                     }
@@ -999,7 +1007,7 @@ impl ScanDiskApp {
         };
         let checked = match &seen {
             Some(seen) => actions::confirm_target(&session.lock(), id, seen, &self.options),
-            None => Err(text::GUI_TRASH_CHANGED),
+            None => Err(text::GUI_TRASH_CHANGED.get()),
         };
         let path = match checked {
             Ok(path) => path,
@@ -1007,7 +1015,7 @@ impl ScanDiskApp {
                 let path = session.lock().path(id);
                 self.error(format!(
                     "{} {} : {reason}",
-                    text::GUI_TRASH_FAILED,
+                    text::GUI_TRASH_FAILED.get(),
                     path.display()
                 ));
                 return;
@@ -1025,11 +1033,11 @@ impl ScanDiskApp {
                 session.cleanup.cancel_empty();
                 session.search.list.forget(id);
                 session.duplicates.forget(id);
-                self.info(format!("{} {}", text::GUI_TRASH_DONE, path.display()));
+                self.info(format!("{} {}", text::GUI_TRASH_DONE.get(), path.display()));
             }
             Err(err) => self.error(format!(
                 "{} {} : {err}",
-                text::GUI_TRASH_FAILED,
+                text::GUI_TRASH_FAILED.get(),
                 path.display()
             )),
         }
@@ -1037,9 +1045,9 @@ impl ScanDiskApp {
 
     fn update_title(&mut self, ctx: &egui::Context) {
         let app = if self.portable {
-            format!("{} {}", text::GUI_APP_TITLE, text::GUI_PORTABLE)
+            format!("{} {}", text::GUI_APP_TITLE.get(), text::GUI_PORTABLE.get())
         } else {
-            text::GUI_APP_TITLE.to_string()
+            text::GUI_APP_TITLE.get().to_string()
         };
         let title = match &self.session {
             Some(s) => format!("{app} — {}", s.lock().root_path().display()),
@@ -1074,7 +1082,7 @@ impl ScanDiskApp {
         ui.horizontal(|ui| {
             ui.colored_label(color, &message.text);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = icons::icon_button(ui, Icon::Close, text::GUI_DISMISS).clicked();
+                close = icons::icon_button(ui, Icon::Close, text::GUI_DISMISS.get()).clicked();
             });
         });
         if close {
@@ -1089,22 +1097,22 @@ impl ScanDiskApp {
                 ui.spinner();
                 let p = &job.progress;
                 let what = match job.rescan {
-                    None => text::GUI_STATUS_SCANNING.to_string(),
+                    None => text::GUI_STATUS_SCANNING.get().to_string(),
                     Some(id) => format!(
                         "{} {}",
-                        text::GUI_STATUS_RESCANNING,
+                        text::GUI_STATUS_RESCANNING.get(),
                         session.lock().path(id).display()
                     ),
                 };
                 ui.label(format!(
                     "{what} · {} {} · {} · {} {} · {} {}",
                     format::count(p.files + p.dirs),
-                    text::GUI_STATUS_ITEMS,
+                    text::GUI_STATUS_ITEMS.get(),
                     format_size(p.bytes, self.display.units),
                     format::count(p.items_per_sec() as u64),
-                    text::GUI_STATUS_PER_SEC,
+                    text::GUI_STATUS_PER_SEC.get(),
                     format::count(p.errors),
-                    text::GUI_STATUS_ERRORS,
+                    text::GUI_STATUS_ERRORS.get(),
                 ));
                 ui.add(
                     egui::Label::new(egui::RichText::new(p.current_path.to_string_lossy()).weak())
@@ -1118,7 +1126,7 @@ impl ScanDiskApp {
                 ui.label(
                     egui::RichText::new(format!(
                         "{} {} · {name}",
-                        text::GUI_LOADED_FROM,
+                        text::GUI_LOADED_FROM.get(),
                         format::date(Some(session.scanned_at))
                     ))
                     .weak(),
@@ -1126,12 +1134,12 @@ impl ScanDiskApp {
             } else if let Some(summary) = &session.summary {
                 // Les chiffres clés sont dans la ligne de résumé : ici, la durée seule.
                 let head = if summary.cancelled {
-                    text::GUI_STATUS_CANCELLED
+                    text::GUI_STATUS_CANCELLED.get()
                 } else {
-                    text::GUI_STATUS_DONE
+                    text::GUI_STATUS_DONE.get()
                 };
                 let method = if summary.progress.fast_ntfs {
-                    format!(" ({})", text::CLI_FAST_NTFS)
+                    format!(" ({})", text::CLI_FAST_NTFS.get())
                 } else {
                     String::new()
                 };
@@ -1164,22 +1172,22 @@ impl ScanDiskApp {
         let mut decision = None;
         egui::Modal::new(egui::Id::unique("trash-confirm")).show(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.heading(text::GUI_TRASH_TITLE);
+            ui.heading(text::GUI_TRASH_TITLE.get());
             ui.add_space(6.0);
             ui.label(egui::RichText::new(path.to_string_lossy()).strong());
             ui.label(format_size(size, self.display.units));
             ui.add_space(6.0);
             ui.label(if is_dir {
-                text::GUI_TRASH_DIR_NOTE
+                text::GUI_TRASH_DIR_NOTE.get()
             } else {
-                text::GUI_TRASH_FILE_NOTE
+                text::GUI_TRASH_FILE_NOTE.get()
             });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if icons::button(ui, Icon::Trash, text::GUI_TRASH_CONFIRM).clicked() {
+                if icons::button(ui, Icon::Trash, text::GUI_TRASH_CONFIRM.get()).clicked() {
                     decision = Some(true);
                 }
-                if ui.button(text::GUI_TRASH_CANCEL).clicked()
+                if ui.button(text::GUI_TRASH_CANCEL.get()).clicked()
                     || ui.input(|i| i.key_pressed(egui::Key::Escape))
                 {
                     decision = Some(false);
@@ -1211,18 +1219,18 @@ impl ScanDiskApp {
         let mut decision = None;
         egui::Modal::new(egui::Id::unique("free-up-confirm")).show(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.heading(text::GUI_FREE_UP_TITLE);
+            ui.heading(text::GUI_FREE_UP_TITLE.get());
             ui.add_space(6.0);
             ui.label(egui::RichText::new(path.to_string_lossy()).strong());
             ui.label(format_size(size, self.display.units));
             ui.add_space(6.0);
-            ui.label(text::GUI_FREE_UP_NOTE);
+            ui.label(text::GUI_FREE_UP_NOTE.get());
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if icons::button(ui, Icon::Network, text::GUI_FREE_UP_CONFIRM).clicked() {
+                if icons::button(ui, Icon::Network, text::GUI_FREE_UP_CONFIRM.get()).clicked() {
                     decision = Some(true);
                 }
-                if ui.button(text::GUI_CANCEL).clicked()
+                if ui.button(text::GUI_CANCEL.get()).clicked()
                     || ui.input(|i| i.key_pressed(egui::Key::Escape))
                 {
                     decision = Some(false);
@@ -1571,20 +1579,20 @@ impl ExportKind {
     /// Libellé du filtre de la boîte d'enregistrement et extension.
     fn filter(self) -> (&'static str, &'static str) {
         match self {
-            ExportKind::Pdf => (text::GUI_FILTER_PDF, "pdf"),
-            ExportKind::Html => (text::GUI_FILTER_HTML, "html"),
-            ExportKind::Csv => (text::GUI_FILTER_CSV, "csv"),
-            ExportKind::Json => (text::GUI_FILTER_JSON, "json"),
-            ExportKind::Snapshot => (text::GUI_FILTER_SCAN, snapshot::EXTENSION),
+            ExportKind::Pdf => (text::GUI_FILTER_PDF.get(), "pdf"),
+            ExportKind::Html => (text::GUI_FILTER_HTML.get(), "html"),
+            ExportKind::Csv => (text::GUI_FILTER_CSV.get(), "csv"),
+            ExportKind::Json => (text::GUI_FILTER_JSON.get(), "json"),
+            ExportKind::Snapshot => (text::GUI_FILTER_SCAN.get(), snapshot::EXTENSION),
         }
     }
 
     /// Début du nom de fichier proposé.
     fn prefix(self) -> &'static str {
         match self {
-            ExportKind::Pdf | ExportKind::Html => "rapport-scandisk",
+            ExportKind::Pdf | ExportKind::Html => text::GUI_FILE_PREFIX_REPORT.get(),
             ExportKind::Csv | ExportKind::Json => "scandisk",
-            ExportKind::Snapshot => "analyse",
+            ExportKind::Snapshot => text::GUI_FILE_PREFIX_SNAPSHOT.get(),
         }
     }
 }
@@ -1774,7 +1782,7 @@ fn zoom_controls(ui: &mut egui::Ui) {
     let zoom = ctx.zoom_factor();
     if ui
         .add_enabled_ui(zoom < style::ZOOM_MAX, |ui| {
-            icons::icon_button(ui, Icon::ZoomIn, text::GUI_ZOOM_IN)
+            icons::icon_button(ui, Icon::ZoomIn, text::GUI_ZOOM_IN.get())
         })
         .inner
         .clicked()
@@ -1783,14 +1791,14 @@ fn zoom_controls(ui: &mut egui::Ui) {
     }
     if ui
         .add(egui::Button::new(format!("{:.0} %", zoom * 100.0)).frame(false))
-        .on_hover_text(text::GUI_ZOOM_RESET)
+        .on_hover_text(text::GUI_ZOOM_RESET.get())
         .clicked()
     {
         style::set_zoom(&ctx, 1.0);
     }
     if ui
         .add_enabled_ui(zoom > style::ZOOM_MIN, |ui| {
-            icons::icon_button(ui, Icon::ZoomOut, text::GUI_ZOOM_OUT)
+            icons::icon_button(ui, Icon::ZoomOut, text::GUI_ZOOM_OUT.get())
         })
         .inner
         .clicked()
@@ -1915,12 +1923,12 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
         )
         .on_hover_text(format!(
             "{} {}",
-            text::GUI_SUM_ALLOCATED_HINT,
+            text::GUI_SUM_ALLOCATED_HINT.get(),
             format_size(allocated, units)
         ));
         if busy {
             ui.spinner();
-            ui.label(egui::RichText::new(text::GUI_SUM_SCANNING).weak());
+            ui.label(egui::RichText::new(text::GUI_SUM_SCANNING.get()).weak());
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if errors > 0 {
@@ -1928,9 +1936,9 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
                     "{} {}",
                     format::count(errors),
                     if errors == 1 {
-                        text::GUI_SUM_ERROR_ONE
+                        text::GUI_SUM_ERROR_ONE.get()
                     } else {
-                        text::GUI_SUM_ERROR_MANY
+                        text::GUI_SUM_ERROR_MANY.get()
                     }
                 );
                 let width = crate::view::badge_width(ui.painter(), &label);
@@ -1945,7 +1953,7 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
                 );
                 if let Some(paths) = session.error_paths.as_ref().filter(|p| !p.is_empty()) {
                     response.on_hover_ui(|ui| {
-                        ui.label(egui::RichText::new(text::GUI_ERRORS_TOOLTIP).strong());
+                        ui.label(egui::RichText::new(text::GUI_ERRORS_TOOLTIP.get()).strong());
                         for path in paths.iter().take(ERRORS_LISTED) {
                             ui.label(path.to_string_lossy());
                         }
@@ -1953,7 +1961,7 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
                             ui.label(format!(
                                 "… {} {}",
                                 paths.len() - ERRORS_LISTED,
-                                text::GUI_ERRORS_MORE
+                                text::GUI_ERRORS_MORE.get()
                             ));
                         }
                     });
@@ -1963,12 +1971,12 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
             ui.label(format!(
                 "{} {}",
                 format::count(dirs),
-                text::GUI_SUM_DIRS_LOWER
+                text::GUI_SUM_DIRS_LOWER.get()
             ));
             ui.label(format!(
                 "{} {}",
                 format::count(files),
-                text::GUI_SUM_FILES_LOWER
+                text::GUI_SUM_FILES_LOWER.get()
             ));
         });
     });
@@ -2017,16 +2025,16 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
         }
     }
     let unscanned_label = if disk.is_some_and(|d| d.whole) {
-        text::GUI_SUM_UNSCANNED
+        text::GUI_SUM_UNSCANNED.get()
     } else {
-        text::GUI_SUM_REST_OF_DISK
+        text::GUI_SUM_REST_OF_DISK.get()
     };
     if let Some((segment, size)) = hovered {
         let name = match segment {
             Segment::Item(i) => items[i].1.as_str(),
-            Segment::Rest => text::GUI_CHART_OTHERS,
+            Segment::Rest => text::GUI_CHART_OTHERS.get(),
             Segment::Unscanned => unscanned_label,
-            Segment::Free => text::GUI_SUM_FREE_LEGEND,
+            Segment::Free => text::GUI_SUM_FREE_LEGEND.get(),
         };
         response.on_hover_text(format!(
             "{name} : {} ({})",
@@ -2040,7 +2048,7 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
         .iter()
         .filter_map(|&(segment, size)| match segment {
             Segment::Unscanned => Some((segment, size, unscanned_label)),
-            Segment::Free => Some((segment, size, text::GUI_SUM_FREE_LEGEND)),
+            Segment::Free => Some((segment, size, text::GUI_SUM_FREE_LEGEND.get())),
             _ => None,
         })
         .collect();
@@ -2066,18 +2074,18 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
                 let state = if disk.network {
                     format!(
                         "{} {} : {} {}",
-                        text::GUI_SUM_SHARE,
+                        text::GUI_SUM_SHARE.get(),
                         disk.mount.display(),
                         format_size(disk.space.free, units),
-                        text::GUI_SUM_FREE_ON_SERVER,
+                        text::GUI_SUM_FREE_ON_SERVER.get(),
                     )
                 } else {
                     format!(
                         "{} {} : {} {} {}",
-                        text::GUI_SUM_DISK,
+                        text::GUI_SUM_DISK.get(),
                         disk.mount.display(),
                         format_size(disk.used(), units),
-                        text::GUI_SUM_USED_OF,
+                        text::GUI_SUM_USED_OF.get(),
                         format_size(disk.space.total, units),
                     )
                 };
@@ -2836,8 +2844,8 @@ mod tests {
         let message = h.app.message.as_ref().expect("message");
         assert!(message.error, "{}", message.text);
         assert!(
-            message.text.starts_with(text::GUI_FREE_UP_FAILED)
-                && message.text.ends_with(text::FREE_UP_NOT_SYNCED),
+            message.text.starts_with(text::GUI_FREE_UP_FAILED.get())
+                && message.text.ends_with(text::FREE_UP_NOT_SYNCED.get()),
             "{}",
             message.text
         );
@@ -2870,7 +2878,7 @@ mod tests {
         let message = h.app.message.as_ref().expect("message");
         assert!(message.error, "dossier non synchronisé : {}", message.text);
         assert!(
-            message.text.starts_with(text::GUI_FREE_UP_FAILED),
+            message.text.starts_with(text::GUI_FREE_UP_FAILED.get()),
             "{}",
             message.text
         );
@@ -3438,10 +3446,13 @@ mod tests {
         // Sans corbeille utilisable (environnement restreint), l'erreur doit être signalée.
         if trashed {
             assert_eq!(h.total(None), 12010);
-            assert!(message.starts_with(text::GUI_TRASH_DONE), "{message}");
+            assert!(message.starts_with(text::GUI_TRASH_DONE.get()), "{message}");
             purge_from_trash(&dir);
         } else {
-            assert!(message.starts_with(text::GUI_TRASH_FAILED), "{message}");
+            assert!(
+                message.starts_with(text::GUI_TRASH_FAILED.get()),
+                "{message}"
+            );
             assert_eq!(h.total(None), 12110);
         }
         fs::remove_dir_all(&dir).expect("nettoyage");

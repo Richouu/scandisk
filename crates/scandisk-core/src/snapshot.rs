@@ -50,20 +50,20 @@ pub struct SnapshotMeta {
 /// Échec du chargement d'une analyse.
 #[derive(Debug, thiserror::Error)]
 pub enum SnapshotError {
-    #[error("{} : {source}", text::SNAP_ERR_IO)]
+    #[error("{} : {source}", text::SNAP_ERR_IO.get())]
     Io {
         #[from]
         source: io::Error,
     },
-    #[error("{}", text::SNAP_ERR_NOT_SCANDISK)]
+    #[error("{}", text::SNAP_ERR_NOT_SCANDISK.get())]
     NotASnapshot,
-    #[error("{} ({found})", text::SNAP_ERR_VERSION)]
+    #[error("{} ({found})", text::SNAP_ERR_VERSION.get())]
     Version { found: u16 },
-    #[error("{} : {reason}", text::SNAP_ERR_CORRUPT)]
+    #[error("{} : {reason}", text::SNAP_ERR_CORRUPT.get())]
     Corrupt { reason: &'static str },
-    #[error("{}", text::SNAP_ERR_LIMIT)]
+    #[error("{}", text::SNAP_ERR_LIMIT.get())]
     Limit,
-    #[error("{}", text::SNAP_ERR_MEMORY)]
+    #[error("{}", text::SNAP_ERR_MEMORY.get())]
     Allocation(#[from] std::collections::TryReserveError),
 }
 
@@ -156,13 +156,13 @@ fn read_varint(r: &mut impl Read) -> Result<u64, SnapshotError> {
         }
     }
     Err(SnapshotError::Corrupt {
-        reason: text::SNAP_ERR_VARINT,
+        reason: text::SNAP_ERR_VARINT.get(),
     })
 }
 
 fn read_u32(r: &mut impl Read) -> Result<u32, SnapshotError> {
     u32::try_from(read_varint(r)?).map_err(|_| SnapshotError::Corrupt {
-        reason: text::SNAP_ERR_COUNTER,
+        reason: text::SNAP_ERR_COUNTER.get(),
     })
 }
 
@@ -195,7 +195,7 @@ fn read_bytes(
     let len = read_varint(r)?;
     if len > MAX_NAME {
         return Err(SnapshotError::Corrupt {
-            reason: text::SNAP_ERR_NAME,
+            reason: text::SNAP_ERR_NAME.get(),
         });
     }
     let len = len as usize;
@@ -288,7 +288,7 @@ fn load_with_limits(
     r.read_exact(&mut end)?;
     if &end != b"END" {
         return Err(SnapshotError::Corrupt {
-            reason: text::SNAP_ERR_END,
+            reason: text::SNAP_ERR_END.get(),
         });
     }
     Ok((tree, meta))

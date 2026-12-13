@@ -139,19 +139,19 @@ pub struct TrashTarget {
 /// doit avoir le type, la taille et la date de l'analyse. Sinon, la raison du refus.
 pub fn trash_target(tree: &Tree, id: NodeId) -> Result<TrashTarget, &'static str> {
     if id == NodeId::ROOT || tree.under_link(id) {
-        return Err(text::GUI_TRASH_UNDER_LINK);
+        return Err(text::GUI_TRASH_UNDER_LINK.get());
     }
     let root = tree.root_path();
     let root_now = std::fs::metadata(root)
         .ok()
         .and_then(|meta| platform::dir_id(root, &meta));
     if tree.root_id().is_none() || root_now != tree.root_id() {
-        return Err(text::GUI_TRASH_CHANGED);
+        return Err(text::GUI_TRASH_CHANGED.get());
     }
     let path = tree.path(id);
     let relative = path
         .strip_prefix(tree.root_path())
-        .map_err(|_| text::GUI_TRASH_CHANGED)?;
+        .map_err(|_| text::GUI_TRASH_CHANGED.get())?;
     let mut dir = tree.root_path().to_path_buf();
     let mut parents: Vec<_> = relative.components().collect();
     parents.pop();
@@ -160,11 +160,11 @@ pub fn trash_target(tree: &Tree, id: NodeId) -> Result<TrashTarget, &'static str
         let real_dir = std::fs::symlink_metadata(&dir)
             .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink());
         if !real_dir {
-            return Err(text::GUI_TRASH_CHANGED);
+            return Err(text::GUI_TRASH_CHANGED.get());
         }
     }
     let node = tree.get(id);
-    let meta = std::fs::symlink_metadata(&path).map_err(|_| text::GUI_TRASH_CHANGED)?;
+    let meta = std::fs::symlink_metadata(&path).map_err(|_| text::GUI_TRASH_CHANGED.get())?;
     let link = node.flags.contains(NodeFlags::LINK);
     let file = !link && !node.is_dir();
     let unchanged = meta.file_type().is_symlink() == link
@@ -175,9 +175,9 @@ pub fn trash_target(tree: &Tree, id: NodeId) -> Result<TrashTarget, &'static str
                 .modified_secs()
                 .is_none_or(|secs| platform::modified_secs(&meta) == Some(secs)));
     if !unchanged {
-        return Err(text::GUI_TRASH_CHANGED);
+        return Err(text::GUI_TRASH_CHANGED.get());
     }
-    let entry = platform::entry_id(&path).ok_or(text::GUI_TRASH_CHANGED)?;
+    let entry = platform::entry_id(&path).ok_or(text::GUI_TRASH_CHANGED.get())?;
     Ok(TrashTarget { path, id: entry })
 }
 
@@ -204,11 +204,11 @@ pub fn open_target(
             &CancelToken::default(),
             &Progress::default(),
         )
-        .map_err(|_| text::GUI_TRASH_CHANGED)?
+        .map_err(|_| text::GUI_TRASH_CHANGED.get())?
         .tree;
         let now = fresh.get(NodeId::ROOT);
         if (now.logical, now.files, now.dirs) != (node.logical, node.files, node.dirs) {
-            return Err(text::GUI_TRASH_CHANGED);
+            return Err(text::GUI_TRASH_CHANGED.get());
         }
     }
     Ok(target)
@@ -227,7 +227,7 @@ pub fn confirm_target(
     if now == *seen {
         Ok(now.path)
     } else {
-        Err(text::GUI_TRASH_CHANGED)
+        Err(text::GUI_TRASH_CHANGED.get())
     }
 }
 
@@ -275,7 +275,7 @@ mod tests {
         );
         assert_eq!(
             trash_target(&tree, NodeId::ROOT),
-            Err(text::GUI_TRASH_UNDER_LINK)
+            Err(text::GUI_TRASH_UNDER_LINK.get())
         );
 
         // Le dossier est remplacé par un lien vers un autre dossier, avec un fichier de
@@ -287,12 +287,12 @@ mod tests {
         .expect("déplacement");
         fs::remove_dir(base.join("analyse/dossier")).expect("suppression");
         std::os::unix::fs::symlink("../ailleurs", base.join("analyse/dossier")).expect("lien");
-        assert_eq!(trash_target(&tree, f), Err(text::GUI_TRASH_CHANGED));
+        assert_eq!(trash_target(&tree, f), Err(text::GUI_TRASH_CHANGED.get()));
 
         fs::write(base.join("analyse/g.txt"), b"abcdef").expect("écriture");
-        assert_eq!(trash_target(&tree, g), Err(text::GUI_TRASH_CHANGED));
+        assert_eq!(trash_target(&tree, g), Err(text::GUI_TRASH_CHANGED.get()));
         fs::remove_file(base.join("analyse/g.txt")).expect("suppression");
-        assert_eq!(trash_target(&tree, g), Err(text::GUI_TRASH_CHANGED));
+        assert_eq!(trash_target(&tree, g), Err(text::GUI_TRASH_CHANGED.get()));
         assert!(base.join("ailleurs/f.txt").exists());
         let _ = fs::remove_dir_all(&base);
     }
@@ -345,8 +345,8 @@ mod tests {
         let photos_now = trash_target(&tree, photos);
         let p_now = trash_target(&tree, p);
         let _ = fs::remove_dir_all(&base);
-        assert_eq!(photos_now, Err(text::GUI_TRASH_CHANGED));
-        assert_eq!(p_now, Err(text::GUI_TRASH_CHANGED));
+        assert_eq!(photos_now, Err(text::GUI_TRASH_CHANGED.get()));
+        assert_eq!(p_now, Err(text::GUI_TRASH_CHANGED.get()));
     }
 
     /// Avant l'ouverture de la confirmation, le dossier est remplacé par un autre dossier
@@ -379,7 +379,7 @@ mod tests {
         fs::rename(base.join("autre"), base.join("analyse/photos")).expect("remplacement");
         let opened = open_target(&tree, photos, &options);
         let _ = fs::remove_dir_all(&base);
-        assert_eq!(opened, Err(text::GUI_TRASH_CHANGED));
+        assert_eq!(opened, Err(text::GUI_TRASH_CHANGED.get()));
     }
 
     /// Entre l'ouverture de la confirmation et le clic, un fichier arrive dans le dossier
@@ -407,7 +407,7 @@ mod tests {
         fs::write(base.join("photos/nouveau.jpg"), b"012").expect("écriture");
         let clicked = confirm_target(&tree, photos, &seen, &options);
         let _ = fs::remove_dir_all(&base);
-        assert_eq!(clicked, Err(text::GUI_TRASH_CHANGED));
+        assert_eq!(clicked, Err(text::GUI_TRASH_CHANGED.get()));
     }
 
     /// Entre l'ouverture de la confirmation et le clic, le fichier est remplacé par un
@@ -438,7 +438,7 @@ mod tests {
         same_looking_copy(&base.join("g.txt"), &base.join("g.txt")).expect("copie");
         let now = confirm_target(&tree, g, &seen, &ScanOptions::default());
         let _ = fs::remove_dir_all(&base);
-        assert_eq!(now, Err(text::GUI_TRASH_CHANGED));
+        assert_eq!(now, Err(text::GUI_TRASH_CHANGED.get()));
     }
 
     #[test]

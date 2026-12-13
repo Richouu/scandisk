@@ -22,8 +22,8 @@ impl UnitSystem {
 
     fn units(self) -> &'static [&'static str] {
         match self {
-            UnitSystem::Binary => text::UNITS_BINARY,
-            UnitSystem::Decimal => text::UNITS_DECIMAL,
+            UnitSystem::Binary => text::UNITS_BINARY.get(),
+            UnitSystem::Decimal => text::UNITS_DECIMAL.get(),
         }
     }
 }

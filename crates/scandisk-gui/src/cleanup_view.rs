@@ -116,19 +116,22 @@ impl CleanupView {
             empty_state(
                 ui,
                 Icon::Trash,
-                text::GUI_EMPTY_SCANNING,
-                Some(text::GUI_CLEAN_WAIT),
+                text::GUI_EMPTY_SCANNING.get(),
+                Some(text::GUI_CLEAN_WAIT.get()),
             );
             return;
         }
         // En tête de l'écran : après le vidage, la corbeille réanalysée quitte la liste
         // (ou l'écran n'a plus rien), et le message doit rester visible.
         self.emptied_rect = self.emptied.as_ref().map(|result| match result {
-            Ok(()) => ui.label(text::GUI_CLEAN_EMPTIED).rect,
+            Ok(()) => ui.label(text::GUI_CLEAN_EMPTIED.get()).rect,
             Err(error) => {
                 ui.label(
-                    egui::RichText::new(format!("{} : {error}", text::GUI_CLEAN_EMPTY_FAILED))
-                        .color(ui.visuals().error_fg_color),
+                    egui::RichText::new(format!(
+                        "{} : {error}",
+                        text::GUI_CLEAN_EMPTY_FAILED.get()
+                    ))
+                    .color(ui.visuals().error_fg_color),
                 )
                 .rect
             }
@@ -138,8 +141,8 @@ impl CleanupView {
             empty_state(
                 ui,
                 Icon::Check,
-                text::GUI_CLEAN_NONE,
-                Some(text::GUI_CLEAN_NONE_DETAIL),
+                text::GUI_CLEAN_NONE.get(),
+                Some(text::GUI_CLEAN_NONE_DETAIL.get()),
             );
             return;
         }
@@ -154,18 +157,18 @@ impl CleanupView {
                 egui::RichText::new(format!(
                     "{} {}",
                     format_size(cleanup::total(&found), opts.units),
-                    text::GUI_CLEAN_TOTAL
+                    text::GUI_CLEAN_TOTAL.get()
                 ))
                 .strong()
                 .size(16.0),
             );
             if cfg!(windows)
-                && icons::button(ui, Icon::Drive, text::GUI_CLEAN_OPEN_CLEANMGR).clicked()
+                && icons::button(ui, Icon::Drive, text::GUI_CLEAN_OPEN_CLEANMGR.get()).clicked()
             {
                 actions::open_disk_cleanup(tree.root_path());
             }
         });
-        ui.label(egui::RichText::new(text::GUI_CLEAN_INTRO).weak());
+        ui.label(egui::RichText::new(text::GUI_CLEAN_INTRO.get()).weak());
         if let Some(caveat) = cleanup::caveat(&found) {
             ui.label(egui::RichText::new(caveat).color(ui.visuals().warn_fg_color));
         }
@@ -201,9 +204,9 @@ impl CleanupView {
         header(
             ui,
             label_width,
-            &[text::GUI_CLEAN_COL_SIZE],
+            &[text::GUI_CLEAN_COL_SIZE.get()],
             &COLUMNS,
-            text::GUI_CLEAN_COL_WHAT,
+            text::GUI_CLEAN_COL_WHAT.get(),
         );
         ui.spacing_mut().item_spacing.y = 0.0;
         for entry in found {
@@ -247,7 +250,7 @@ impl CleanupView {
                 entry.category.label(),
                 format_size(entry.allocated, opts.units),
                 format::count(entry.files),
-                text::GUI_ESTIMATE_FILES
+                text::GUI_ESTIMATE_FILES.get()
             ))
             .strong(),
         );
@@ -255,18 +258,19 @@ impl CleanupView {
         ui.add_space(4.0);
         match entry.category.remedy() {
             Remedy::DiskCleanup if cfg!(windows) => {
-                if icons::button(ui, Icon::Drive, text::GUI_CLEAN_OPEN_CLEANMGR).clicked() {
+                if icons::button(ui, Icon::Drive, text::GUI_CLEAN_OPEN_CLEANMGR.get()).clicked() {
                     actions::open_disk_cleanup(tree.root_path());
                 }
             }
             Remedy::SystemProtection if cfg!(windows) => {
-                if icons::button(ui, Icon::Shield, text::GUI_CLEAN_OPEN_PROTECTION).clicked() {
+                if icons::button(ui, Icon::Shield, text::GUI_CLEAN_OPEN_PROTECTION.get()).clicked()
+                {
                     actions::open_system_protection();
                 }
             }
             Remedy::EmptyRecycleBin if menu.live() => self.recycle_bin(ui, tree, entry, opts),
             Remedy::EmptyRecycleBin => {
-                ui.label(egui::RichText::new(text::GUI_CLEAN_EMPTY_LIVE_ONLY).weak());
+                ui.label(egui::RichText::new(text::GUI_CLEAN_EMPTY_LIVE_ONLY.get()).weak());
             }
             _ => {}
         }
@@ -307,9 +311,9 @@ impl CleanupView {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(if self.emptying.is_some() {
-                    text::GUI_CLEAN_EMPTYING
+                    text::GUI_CLEAN_EMPTYING.get()
                 } else {
-                    text::GUI_CLEAN_MEASURING
+                    text::GUI_CLEAN_MEASURING.get()
                 });
             });
             return;
@@ -317,11 +321,14 @@ impl CleanupView {
         let Some(contents) = self.confirm_empty else {
             if let Some(error) = &self.measure_failed {
                 ui.label(
-                    egui::RichText::new(format!("{} : {error}", text::GUI_CLEAN_MEASURE_FAILED))
-                        .color(ui.visuals().error_fg_color),
+                    egui::RichText::new(format!(
+                        "{} : {error}",
+                        text::GUI_CLEAN_MEASURE_FAILED.get()
+                    ))
+                    .color(ui.visuals().error_fg_color),
                 );
             }
-            let button = icons::button(ui, Icon::Trash, text::GUI_CLEAN_EMPTY);
+            let button = icons::button(ui, Icon::Trash, text::GUI_CLEAN_EMPTY.get());
             self.empty_button = Some(button.rect);
             if button.clicked() {
                 self.emptied = None;
@@ -331,48 +338,49 @@ impl CleanupView {
             return;
         };
         if contents.items == 0 {
-            ui.label(text::GUI_CLEAN_ALREADY_EMPTY);
-            if ui.button(text::GUI_CLEAN_EMPTY_NO).clicked() {
+            ui.label(text::GUI_CLEAN_ALREADY_EMPTY.get());
+            if ui.button(text::GUI_CLEAN_EMPTY_NO.get()).clicked() {
                 self.cancel_empty();
             }
             return;
         }
         if self.bin_changed {
             ui.label(
-                egui::RichText::new(text::GUI_CLEAN_BIN_CHANGED).color(ui.visuals().warn_fg_color),
+                egui::RichText::new(text::GUI_CLEAN_BIN_CHANGED.get())
+                    .color(ui.visuals().warn_fg_color),
             );
         }
         let question = format!(
             "{} : {} ({} {}) ?",
-            text::GUI_CLEAN_EMPTY_CONFIRM,
+            text::GUI_CLEAN_EMPTY_CONFIRM.get(),
             format_size(contents.bytes, opts.units),
             format::count(contents.items),
             if contents.items == 1 {
-                text::GUI_CLEAN_ITEM
+                text::GUI_CLEAN_ITEM.get()
             } else {
-                text::GUI_CLEAN_ITEMS
+                text::GUI_CLEAN_ITEMS.get()
             }
         );
         ui.label(egui::RichText::new(&question).strong());
         ui.label(
             egui::RichText::new(format!(
                 "{} {} {}.",
-                text::GUI_CLEAN_EMPTY_SCOPE,
-                text::GUI_CLEAN_EMPTY_IN_SCAN,
+                text::GUI_CLEAN_EMPTY_SCOPE.get(),
+                text::GUI_CLEAN_EMPTY_IN_SCAN.get(),
                 format_size(entry.allocated, opts.units)
             ))
             .weak(),
         );
         self.confirm_text = Some(question);
         ui.horizontal(|ui| {
-            let yes = icons::button(ui, Icon::Trash, text::GUI_CLEAN_EMPTY_YES);
+            let yes = icons::button(ui, Icon::Trash, text::GUI_CLEAN_EMPTY_YES.get());
             self.yes_button = Some(yes.rect);
             if yes.clicked() {
                 self.bin_changed = false;
                 self.confirm_empty = None;
                 self.start_emptying(ui.ctx(), tree, contents);
             }
-            if ui.button(text::GUI_CLEAN_EMPTY_NO).clicked() {
+            if ui.button(text::GUI_CLEAN_EMPTY_NO.get()).clicked() {
                 self.cancel_empty();
             }
         });

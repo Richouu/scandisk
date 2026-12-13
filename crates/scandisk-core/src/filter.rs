@@ -213,12 +213,12 @@ impl AgeBucket {
 
     pub fn label(self) -> &'static str {
         match self {
-            AgeBucket::LessThanMonth => text::AGE_LESS_MONTH,
-            AgeBucket::OneToSixMonths => text::AGE_1_6_MONTHS,
-            AgeBucket::SixToTwelveMonths => text::AGE_6_12_MONTHS,
-            AgeBucket::OneToThreeYears => text::AGE_1_3_YEARS,
-            AgeBucket::MoreThanThreeYears => text::AGE_MORE_3_YEARS,
-            AgeBucket::Unknown => text::AGE_UNKNOWN,
+            AgeBucket::LessThanMonth => text::AGE_LESS_MONTH.get(),
+            AgeBucket::OneToSixMonths => text::AGE_1_6_MONTHS.get(),
+            AgeBucket::SixToTwelveMonths => text::AGE_6_12_MONTHS.get(),
+            AgeBucket::OneToThreeYears => text::AGE_1_3_YEARS.get(),
+            AgeBucket::MoreThanThreeYears => text::AGE_MORE_3_YEARS.get(),
+            AgeBucket::Unknown => text::AGE_UNKNOWN.get(),
         }
     }
 }

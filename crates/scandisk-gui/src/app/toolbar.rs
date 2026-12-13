@@ -20,7 +20,7 @@ impl ScanDiskApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.settings_menu(ui);
                 let can_report = self.session.is_some() && !busy;
-                if icons::button_enabled(ui, can_report, Icon::Report, text::GUI_TB_REPORT)
+                if icons::button_enabled(ui, can_report, Icon::Report, text::GUI_TB_REPORT.get())
                     .clicked()
                 {
                     if let Some(session) = self.session.as_mut() {
@@ -28,7 +28,7 @@ impl ScanDiskApp {
                     }
                 }
                 if busy {
-                    if icons::button(ui, Icon::Stop, text::GUI_RB_STOP).clicked() {
+                    if icons::button(ui, Icon::Stop, text::GUI_RB_STOP.get()).clicked() {
                         if let Some(job) = self.session.as_ref().and_then(|s| s.job.as_ref()) {
                             job.handle.cancel();
                         }
@@ -39,8 +39,13 @@ impl ScanDiskApp {
                         .as_ref()
                         .filter(|s| s.loaded_from.is_none())
                         .map(|s| s.lock().root_path().to_path_buf());
-                    if icons::button_enabled(ui, root.is_some(), Icon::Refresh, text::GUI_RB_RESCAN)
-                        .clicked()
+                    if icons::button_enabled(
+                        ui,
+                        root.is_some(),
+                        Icon::Refresh,
+                        text::GUI_RB_RESCAN.get(),
+                    )
+                    .clicked()
                     {
                         if let Some(root) = root {
                             self.start_scan(&root);
@@ -56,8 +61,8 @@ impl ScanDiskApp {
                     .is_some_and(|d| d.network);
                 if cfg!(windows) && !self.elevated && !network {
                     let response =
-                        icons::button_enabled(ui, !busy, Icon::Shield, text::GUI_RB_ELEVATE)
-                            .on_hover_text(text::GUI_RB_ELEVATE_HINT);
+                        icons::button_enabled(ui, !busy, Icon::Shield, text::GUI_RB_ELEVATE.get())
+                            .on_hover_text(text::GUI_RB_ELEVATE_HINT.get());
                     if response.clicked() {
                         self.relaunch_elevated(ui.ctx());
                     }
@@ -68,7 +73,7 @@ impl ScanDiskApp {
                         ui,
                         session.show_treemap,
                         Icon::SizeMap,
-                        text::GUI_TB_SIZE_MAP_HINT,
+                        text::GUI_TB_SIZE_MAP_HINT.get(),
                     )
                     .clicked()
                     {
@@ -78,7 +83,7 @@ impl ScanDiskApp {
                         ui,
                         session.show_chart,
                         Icon::Ring,
-                        text::GUI_TB_RING_HINT,
+                        text::GUI_TB_RING_HINT.get(),
                     )
                     .clicked()
                     {
@@ -89,7 +94,7 @@ impl ScanDiskApp {
                     let title = self
                         .session
                         .as_ref()
-                        .map_or(text::GUI_NAV_HOME, |s| sidebar::screen_title(s.tab));
+                        .map_or(text::GUI_NAV_HOME.get(), |s| sidebar::screen_title(s.tab));
                     ui.label(egui::RichText::new(title).strong().size(15.0));
                     if let Some(session) = &self.session {
                         ui.add(
@@ -112,35 +117,35 @@ impl ScanDiskApp {
             .unwrap_or_default();
         match scandisk_core::platform::relaunch_elevated(&args) {
             Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Err(_) => self.info(text::GUI_ELEVATE_CANCELLED.to_string()),
+            Err(_) => self.info(text::GUI_ELEVATE_CANCELLED.get().to_string()),
         }
     }
 
     /// Menu « Réglages » : thème, tailles, zoom, options d'analyse, nouveautés.
     fn settings_menu(&mut self, ui: &mut egui::Ui) {
-        let response = icons::button(ui, Icon::Settings, text::GUI_TB_SETTINGS);
+        let response = icons::button(ui, Icon::Settings, text::GUI_TB_SETTINGS.get());
         egui::Popup::menu(&response)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .width(SETTINGS_WIDTH)
             .show(|ui| {
                 ui.set_width(SETTINGS_WIDTH);
-                section(ui, text::GUI_GROUP_THEME);
+                section(ui, text::GUI_GROUP_THEME.get());
                 ui.horizontal(|ui| {
                     for (pref, icon, label) in [
                         (
                             egui::ThemePreference::System,
                             Icon::Monitor,
-                            text::GUI_RB_THEME_SYSTEM,
+                            text::GUI_RB_THEME_SYSTEM.get(),
                         ),
                         (
                             egui::ThemePreference::Light,
                             Icon::Sun,
-                            text::GUI_RB_THEME_LIGHT,
+                            text::GUI_RB_THEME_LIGHT.get(),
                         ),
                         (
                             egui::ThemePreference::Dark,
                             Icon::Moon,
-                            text::GUI_RB_THEME_DARK,
+                            text::GUI_RB_THEME_DARK.get(),
                         ),
                     ] {
                         if icons::selectable(ui, self.theme == pref, icon, label).clicked()
@@ -151,12 +156,16 @@ impl ScanDiskApp {
                         }
                     }
                 });
-                section(ui, text::GUI_GROUP_SIZES);
+                section(ui, text::GUI_GROUP_SIZES.get());
                 let mut changed = false;
                 ui.horizontal(|ui| {
                     for (basis, icon, label) in [
-                        (SizeKind::Logical, Icon::Ruler, text::GUI_RB_LOGICAL),
-                        (SizeKind::Allocated, Icon::Blocks, text::GUI_RB_ALLOCATED),
+                        (SizeKind::Logical, Icon::Ruler, text::GUI_RB_LOGICAL.get()),
+                        (
+                            SizeKind::Allocated,
+                            Icon::Blocks,
+                            text::GUI_RB_ALLOCATED.get(),
+                        ),
                     ] {
                         if icons::selectable(ui, self.display.basis == basis, icon, label).clicked()
                         {
@@ -167,8 +176,12 @@ impl ScanDiskApp {
                 });
                 ui.horizontal(|ui| {
                     for (units, icon, label) in [
-                        (UnitSystem::Binary, Icon::Binary, text::GUI_RB_BINARY),
-                        (UnitSystem::Decimal, Icon::Decimal, text::GUI_RB_DECIMAL),
+                        (UnitSystem::Binary, Icon::Binary, text::GUI_RB_BINARY.get()),
+                        (
+                            UnitSystem::Decimal,
+                            Icon::Decimal,
+                            text::GUI_RB_DECIMAL.get(),
+                        ),
                     ] {
                         if icons::selectable(ui, self.display.units == units, icon, label).clicked()
                         {
@@ -180,25 +193,32 @@ impl ScanDiskApp {
                 if changed {
                     self.display_changed();
                 }
-                section(ui, text::GUI_TB_ZOOM);
+                section(ui, text::GUI_TB_ZOOM.get());
                 ui.horizontal(|ui| {
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         zoom_controls,
                     );
                 });
-                section(ui, text::GUI_GROUP_SCAN_OPTIONS);
-                ui.checkbox(&mut self.options.follow_links, text::GUI_OPT_FOLLOW);
-                ui.checkbox(&mut self.options.cross_mounts, text::GUI_OPT_CROSS);
+                section(ui, text::GUI_GROUP_SCAN_OPTIONS.get());
+                ui.checkbox(&mut self.options.follow_links, text::GUI_OPT_FOLLOW.get());
+                ui.checkbox(&mut self.options.cross_mounts, text::GUI_OPT_CROSS.get());
                 if cfg!(windows) {
-                    ui.checkbox(&mut self.options.fast_ntfs, text::GUI_OPT_FAST_NTFS);
+                    ui.checkbox(&mut self.options.fast_ntfs, text::GUI_OPT_FAST_NTFS.get());
                 }
-                ui.label(egui::RichText::new(text::GUI_OPT_SCAN_NOTE).weak().small());
-                section(ui, text::GUI_GROUP_MIGRATION);
+                ui.label(
+                    egui::RichText::new(text::GUI_OPT_SCAN_NOTE.get())
+                        .weak()
+                        .small(),
+                );
+                section(ui, text::GUI_GROUP_MIGRATION.get());
                 let before = [self.prefs.copy_usb, self.prefs.copy_network];
                 for (label, rate) in [
-                    (text::GUI_ESTIMATE_USB, &mut self.prefs.copy_usb),
-                    (text::GUI_ESTIMATE_NETWORK, &mut self.prefs.copy_network),
+                    (text::GUI_ESTIMATE_USB.get(), &mut self.prefs.copy_usb),
+                    (
+                        text::GUI_ESTIMATE_NETWORK.get(),
+                        &mut self.prefs.copy_network,
+                    ),
                 ] {
                     ui.horizontal(|ui| {
                         ui.label(label);
@@ -207,7 +227,7 @@ impl ScanDiskApp {
                                 egui::DragValue::new(&mut rate.ms_per_file)
                                     .range(CopyRate::MS_PER_FILE)
                                     .speed(0.5)
-                                    .suffix(" ms/fichier"),
+                                    .suffix(text::GUI_MS_PER_FILE_SUFFIX.get()),
                             );
                             ui.add(
                                 egui::DragValue::new(&mut rate.mb_per_s)
@@ -224,14 +244,14 @@ impl ScanDiskApp {
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if icons::button(ui, Icon::Info, text::GUI_RB_NEWS).clicked() {
+                    if icons::button(ui, Icon::Info, text::GUI_RB_NEWS.get()).clicked() {
                         self.news = Some(crate::help::all());
                         ui.close();
                     }
                     ui.label(
                         egui::RichText::new(format!(
                             "{} {}",
-                            text::GUI_VERSION,
+                            text::GUI_VERSION.get(),
                             crate::help::VERSION
                         ))
                         .weak(),

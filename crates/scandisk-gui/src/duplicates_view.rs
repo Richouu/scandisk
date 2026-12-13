@@ -157,8 +157,8 @@ impl DuplicatesView {
             crate::view::empty_state(
                 ui,
                 Icon::Clock,
-                text::GUI_EMPTY_SCANNING,
-                Some(text::GUI_DUP_WAIT),
+                text::GUI_EMPTY_SCANNING.get(),
+                Some(text::GUI_DUP_WAIT.get()),
             );
             return;
         }
@@ -167,8 +167,17 @@ impl DuplicatesView {
         // Avant la première recherche : ce qu'elle fait. Ensuite, ces explications et
         // le détail des lectures passent dans l'infobulle du résumé.
         if self.report.is_none() && self.job.is_none() {
-            let detail = format!("{}\n\n{}", text::GUI_DUP_INTRO, text::GUI_DUP_NOTE);
-            crate::view::empty_state(ui, Icon::Duplicates, text::GUI_DUP_READY, Some(&detail));
+            let detail = format!(
+                "{}\n\n{}",
+                text::GUI_DUP_INTRO.get(),
+                text::GUI_DUP_NOTE.get()
+            );
+            crate::view::empty_state(
+                ui,
+                Icon::Duplicates,
+                text::GUI_DUP_READY.get(),
+                Some(&detail),
+            );
             return;
         }
         if let Some(job) = &self.job {
@@ -206,19 +215,19 @@ impl DuplicatesView {
                 let (_, groups, wasted, _) = self.rows(tree, report);
                 let mut detail = format!(
                     "{}\n{}\n\n{} {}, {} {} · {}",
-                    text::GUI_DUP_INTRO,
-                    text::GUI_DUP_NOTE,
+                    text::GUI_DUP_INTRO.get(),
+                    text::GUI_DUP_NOTE.get(),
                     format::count(report.read_partial),
-                    text::GUI_DUP_READ,
+                    text::GUI_DUP_READ.get(),
                     format::count(report.read_full),
-                    text::GUI_DUP_READ_FULL,
+                    text::GUI_DUP_READ_FULL.get(),
                     format::duration(std::time::Duration::from_secs_f64(self.elapsed))
                 );
                 if report.errors > 0 {
                     detail.push_str(&format!(
                         " · {} {}",
                         format::count(report.errors),
-                        text::GUI_DUP_SKIPPED
+                        text::GUI_DUP_SKIPPED.get()
                     ));
                 }
                 (groups, wasted, detail)
@@ -229,9 +238,9 @@ impl DuplicatesView {
                     egui::RichText::new(format!(
                         "{} {} · {} {}",
                         format::count(groups as u64),
-                        text::GUI_DUP_GROUPS,
+                        text::GUI_DUP_GROUPS.get(),
                         format_size(wasted, opts.units),
-                        text::GUI_DUP_RECOVERABLE
+                        text::GUI_DUP_RECOVERABLE.get()
                     ))
                     .strong(),
                 );
@@ -246,7 +255,7 @@ impl DuplicatesView {
                 response.on_hover_text(detail);
                 ui.add_space(16.0);
             }
-            ui.label(text::GUI_DUP_MIN);
+            ui.label(text::GUI_DUP_MIN.get());
             let invalid = parse_size(&self.min_size).is_none();
             let mut edit = egui::TextEdit::singleline(&mut self.min_size).desired_width(90.0);
             if invalid {
@@ -254,17 +263,17 @@ impl DuplicatesView {
             }
             let response = ui.add(edit);
             if invalid {
-                response.on_hover_text(text::GUI_SEARCH_SIZE_INVALID);
+                response.on_hover_text(text::GUI_SEARCH_SIZE_INVALID.get());
             }
             if self.job.is_some() {
-                if icons::button(ui, Icon::Stop, text::GUI_DUP_STOP).clicked() {
+                if icons::button(ui, Icon::Stop, text::GUI_DUP_STOP.get()).clicked() {
                     self.stop();
                 }
             } else {
                 let label = if self.report.is_some() {
-                    text::GUI_DUP_RESTART
+                    text::GUI_DUP_RESTART.get()
                 } else {
-                    text::GUI_DUP_START
+                    text::GUI_DUP_START.get()
                 };
                 if icons::button_enabled(ui, !invalid, Icon::Search, label).clicked() {
                     let ctx = ui.ctx().clone();
@@ -319,14 +328,14 @@ impl DuplicatesView {
     ) {
         let (rows, groups, _, keep) = self.rows(tree, report);
         if report.cancelled {
-            ui.colored_label(ui.visuals().warn_fg_color, text::GUI_DUP_CANCELLED);
+            ui.colored_label(ui.visuals().warn_fg_color, text::GUI_DUP_CANCELLED.get());
         }
         if groups == 0 {
             crate::view::empty_state(
                 ui,
                 Icon::Check,
-                text::GUI_DUP_NONE,
-                Some(text::GUI_DUP_NONE_DETAIL),
+                text::GUI_DUP_NONE.get(),
+                Some(text::GUI_DUP_NONE_DETAIL.get()),
             );
             return;
         }
@@ -389,7 +398,7 @@ impl DuplicatesView {
                 let wasted = group.size * (present as u64 - 1);
                 let summary = format!(
                     "{present} {} {}",
-                    text::GUI_DUP_COPIES,
+                    text::GUI_DUP_COPIES.get(),
                     format_size(group.size, opts.units)
                 );
                 let name_clip =
@@ -472,11 +481,11 @@ impl DuplicatesView {
                     painter.text(
                         right,
                         Align2::RIGHT_CENTER,
-                        text::GUI_DUP_KEEP,
+                        text::GUI_DUP_KEEP.get(),
                         font,
                         visuals.weak_text_color(),
                     );
-                    keep_label.on_hover_text(text::GUI_DUP_KEEP_HINT);
+                    keep_label.on_hover_text(text::GUI_DUP_KEEP_HINT.get());
                 } else if menu.can_trash(tree, id) {
                     let trash = ui.interact(
                         action,
@@ -487,7 +496,7 @@ impl DuplicatesView {
                         painter.rect_filled(action, 4.0, visuals.widgets.hovered.weak_bg_fill);
                     }
                     let galley = painter.layout_no_wrap(
-                        text::GUI_DUP_TRASH.to_string(),
+                        text::GUI_DUP_TRASH.get().to_string(),
                         font,
                         visuals.text_color(),
                     );
@@ -505,7 +514,10 @@ impl DuplicatesView {
                         visuals.text_color(),
                     );
                     painter.galley(text_pos, galley, visuals.text_color());
-                    if trash.on_hover_text(text::GUI_DUP_TRASH_HINT).clicked() {
+                    if trash
+                        .on_hover_text(text::GUI_DUP_TRASH_HINT.get())
+                        .clicked()
+                    {
                         actions.push(ViewAction::Trash(id));
                     }
                 }

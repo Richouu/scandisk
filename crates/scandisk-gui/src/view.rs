@@ -41,15 +41,15 @@ pub enum Column {
     Modified,
 }
 
-const COLUMNS: [(Column, &str, f32); 8] = [
-    (Column::Name, text::GUI_COL_NAME, 0.0),
-    (Column::Size, text::GUI_COL_SIZE, 92.0),
-    (Column::Allocated, text::GUI_COL_ALLOCATED, 92.0),
-    (Column::Online, text::GUI_COL_ONLINE, 92.0),
-    (Column::Percent, text::GUI_COL_PERCENT, 130.0),
-    (Column::Files, text::GUI_COL_FILES, 82.0),
-    (Column::Dirs, text::GUI_COL_DIRS, 76.0),
-    (Column::Modified, text::GUI_COL_MODIFIED, 112.0),
+const COLUMNS: [(Column, &text::Tr, f32); 8] = [
+    (Column::Name, &text::GUI_COL_NAME, 0.0),
+    (Column::Size, &text::GUI_COL_SIZE, 92.0),
+    (Column::Allocated, &text::GUI_COL_ALLOCATED, 92.0),
+    (Column::Online, &text::GUI_COL_ONLINE, 92.0),
+    (Column::Percent, &text::GUI_COL_PERCENT, 130.0),
+    (Column::Files, &text::GUI_COL_FILES, 82.0),
+    (Column::Dirs, &text::GUI_COL_DIRS, 76.0),
+    (Column::Modified, &text::GUI_COL_MODIFIED, 112.0),
 ];
 /// Colonnes secondaires, ajoutées dans cet ordre tant que le nom garde `NAME_COMFORT` :
 /// rien n'est coupé sur un écran de 1366 px, et tout est visible sur un grand écran.
@@ -118,11 +118,11 @@ pub enum ReportFormat {
 }
 
 impl ReportFormat {
-    pub const ALL: [(ReportFormat, &'static str); 4] = [
-        (ReportFormat::Pdf, text::GUI_EXPORT_FORMAT_PDF),
-        (ReportFormat::Html, text::GUI_EXPORT_FORMAT_HTML),
-        (ReportFormat::Csv, text::GUI_EXPORT_FORMAT_CSV),
-        (ReportFormat::Json, text::GUI_EXPORT_FORMAT_JSON),
+    pub const ALL: [(ReportFormat, &'static text::Tr); 4] = [
+        (ReportFormat::Pdf, &text::GUI_EXPORT_FORMAT_PDF),
+        (ReportFormat::Html, &text::GUI_EXPORT_FORMAT_HTML),
+        (ReportFormat::Csv, &text::GUI_EXPORT_FORMAT_CSV),
+        (ReportFormat::Json, &text::GUI_EXPORT_FORMAT_JSON),
     ];
 }
 
@@ -675,36 +675,38 @@ pub(crate) fn context_menu(
     actions: &mut Vec<ViewAction>,
 ) {
     let path = &tree.path(id);
-    if !in_tree && icons::button(ui, Icon::Tree, text::GUI_MENU_SHOW_IN_TREE).clicked() {
+    if !in_tree && icons::button(ui, Icon::Tree, text::GUI_MENU_SHOW_IN_TREE.get()).clicked() {
         actions.push(ViewAction::ShowInTree(id));
         ui.close();
     }
     if in_tree
         && is_dir
-        && icons::button_enabled(ui, !menu.busy(), Icon::Grid, text::GUI_MENU_TYPES_OF).clicked()
+        && icons::button_enabled(ui, !menu.busy(), Icon::Grid, text::GUI_MENU_TYPES_OF.get())
+            .clicked()
     {
         actions.push(ViewAction::TypesOf(id));
         ui.close();
     }
-    if icons::button(ui, Icon::Reveal, text::GUI_MENU_REVEAL).clicked() {
+    if icons::button(ui, Icon::Reveal, text::GUI_MENU_REVEAL.get()).clicked() {
         actions.push(ViewAction::Reveal(id));
         ui.close();
     }
-    if icons::button(ui, Icon::Copy, text::GUI_MENU_COPY).clicked() {
+    if icons::button(ui, Icon::Copy, text::GUI_MENU_COPY.get()).clicked() {
         actions.push(ViewAction::CopyPath(id));
         ui.close();
     }
     if is_dir
-        && icons::button_enabled(ui, !menu.busy(), Icon::Refresh, text::GUI_MENU_RESCAN).clicked()
+        && icons::button_enabled(ui, !menu.busy(), Icon::Refresh, text::GUI_MENU_RESCAN.get())
+            .clicked()
     {
         actions.push(ViewAction::Rescan(id));
         ui.close();
     }
     if is_dir {
         ui.add_enabled_ui(!menu.busy(), |ui| {
-            ui.menu_button(text::GUI_MENU_EXPORT_TREE, |ui| {
+            ui.menu_button(text::GUI_MENU_EXPORT_TREE.get(), |ui| {
                 for (format, label) in ReportFormat::ALL {
-                    if ui.button(label).clicked() {
+                    if ui.button(label.get()).clicked() {
                         actions.push(ViewAction::Export(id, format));
                         ui.close();
                     }
@@ -726,7 +728,7 @@ pub(crate) fn context_menu(
     }
     ui.separator();
     let can_trash = menu.can_trash(tree, id);
-    if icons::button_enabled(ui, can_trash, Icon::Trash, text::GUI_MENU_TRASH).clicked() {
+    if icons::button_enabled(ui, can_trash, Icon::Trash, text::GUI_MENU_TRASH.get()).clicked() {
         actions.push(ViewAction::Trash(id));
         ui.close();
     }
@@ -843,7 +845,7 @@ fn row_tooltip(tree: &Tree, id: NodeId) -> String {
     let mut tooltip = format!(
         "{}\n{} {}",
         tree.path(id).to_string_lossy(),
-        text::GUI_MODIFIED_ON,
+        text::GUI_MODIFIED_ON.get(),
         format::date(node.modified_secs())
     );
     if let Some(explanation) = system_items::explain(node.name(), node.is_dir()) {
@@ -864,7 +866,7 @@ pub(crate) fn badges(node: &scandisk_core::Node, id: NodeId) -> Vec<(&'static st
             .to_str()
             .is_some_and(|name| name.eq_ignore_ascii_case("Windows.old"))
     {
-        badges.push((text::GUI_BADGE_OLD_WINDOWS, Tone::Warning));
+        badges.push((text::GUI_BADGE_OLD_WINDOWS.get(), Tone::Warning));
     }
     // Mêmes indicateurs, dans le même ordre, que `flag_labels`.
     badges.extend(
@@ -1153,7 +1155,10 @@ mod tests {
         };
         let pagefile = row_tooltip(&tree, id("pagefile.sys"));
         assert!(pagefile.starts_with(&*dir.join("pagefile.sys").to_string_lossy()));
-        assert!(pagefile.ends_with(text::EXPLAIN_PAGEFILE), "{pagefile}");
+        assert!(
+            pagefile.ends_with(text::EXPLAIN_PAGEFILE.get()),
+            "{pagefile}"
+        );
         let documents = row_tooltip(&tree, id("Documents"));
         assert_eq!(documents.lines().count(), 2, "{documents}");
         fs::remove_dir_all(&dir).unwrap();
@@ -1181,7 +1186,7 @@ mod tests {
         let old = id("Windows.old");
         assert_eq!(
             badges(tree.get(old), old),
-            [(text::GUI_BADGE_OLD_WINDOWS, Tone::Warning)]
+            [(text::GUI_BADGE_OLD_WINDOWS.get(), Tone::Warning)]
         );
         let current = id("Windows");
         assert!(badges(tree.get(current), current).is_empty());
@@ -1191,8 +1196,8 @@ mod tests {
         assert_eq!(
             badges(&node, current),
             [
-                (text::FLAG_ERROR, Tone::Danger),
-                (text::FLAG_CLOUD, Tone::Info)
+                (text::FLAG_ERROR.get(), Tone::Danger),
+                (text::FLAG_CLOUD.get(), Tone::Info)
             ]
         );
         fs::remove_dir_all(&dir).unwrap();

@@ -44,16 +44,20 @@ impl Listing {
     /// Phrase d'explication sous le titre de l'arborescence.
     pub fn note(self) -> String {
         let what = if self.files {
-            text::REPORT_TREE_WHAT_FILES
+            text::REPORT_TREE_WHAT_FILES.get()
         } else {
-            text::REPORT_TREE_WHAT_DIRS
+            text::REPORT_TREE_WHAT_DIRS.get()
         };
         let levels = match self.levels {
-            None => text::REPORT_TREE_ALL_LEVELS.to_string(),
-            Some(1) => text::REPORT_TREE_ONE_LEVEL.to_string(),
-            Some(n) => format!("{} {n} {}", text::REPORT_TREE_ON, text::REPORT_TREE_LEVELS),
+            None => text::REPORT_TREE_ALL_LEVELS.get().to_string(),
+            Some(1) => text::REPORT_TREE_ONE_LEVEL.get().to_string(),
+            Some(n) => format!(
+                "{} {n} {}",
+                text::REPORT_TREE_ON.get(),
+                text::REPORT_TREE_LEVELS.get()
+            ),
         };
-        format!("{what} {levels}, {}", text::REPORT_TREE_SORTED)
+        format!("{what} {levels}, {}", text::REPORT_TREE_SORTED.get())
     }
 }
 
@@ -142,7 +146,7 @@ pub(crate) fn local_date(secs: i64) -> String {
     chrono::DateTime::from_timestamp(secs, 0)
         .map(|utc| {
             utc.with_timezone(&chrono::Local)
-                .format("%d/%m/%Y à %H:%M")
+                .format(text::REPORT_DATE_FORMAT.get())
                 .to_string()
         })
         .unwrap_or_default()
@@ -215,7 +219,8 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
 
     writeln!(
         w,
-        "<!doctype html>\n<html lang=\"fr\">\n<head>\n<meta charset=\"utf-8\">"
+        "<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">",
+        crate::lang::current().code()
     )?;
     writeln!(
         w,
@@ -229,33 +234,33 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     writeln!(
         w,
         "<title>{}{title_computer} — {path}</title>",
-        text::REPORT_TITLE
+        text::REPORT_TITLE.get()
     )?;
     writeln!(w, "<style>{STYLE}</style>\n</head>\n<body>\n<main>")?;
 
     // En-tête et résumé.
-    writeln!(w, "<header><h1>{}</h1>", text::REPORT_TITLE)?;
+    writeln!(w, "<header><h1>{}</h1>", text::REPORT_TITLE.get())?;
     writeln!(w, "<div class=\"path\">{path}</div>")?;
     writeln!(
         w,
         "<div class=\"weak\">{} {}</div>",
-        text::REPORT_SCANNED_ON,
+        text::REPORT_SCANNED_ON.get(),
         escape(&local_date(input.scanned_at))
     )?;
     if let Some(client) = input.client {
         writeln!(
             w,
             "<div class=\"machine\">{} : <b>{}</b></div>",
-            text::REPORT_CLIENT,
+            text::REPORT_CLIENT.get(),
             escape(client)
         )?;
     }
     writeln!(
         w,
         "<div class=\"machine\">{} : <b>{}</b> · {} : <b>{}</b></div></header>",
-        text::MACHINE_COMPUTER,
+        text::MACHINE_COMPUTER.get(),
         escape(input.machine.computer_label()),
-        text::MACHINE_SESSION,
+        text::MACHINE_SESSION.get(),
         escape(&input.machine.session_label())
     )?;
     writeln!(w, "<div class=\"cards\">")?;
@@ -266,31 +271,36 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
             "<div class=\"{class}\"><b>{value}</b><span>{label}</span></div>"
         )
     };
-    card(&mut w, size(root.logical), text::GUI_SUM_SIZE, false)?;
-    card(&mut w, size(root.allocated), text::GUI_SUM_ALLOCATED, false)?;
+    card(&mut w, size(root.logical), text::GUI_SUM_SIZE.get(), false)?;
+    card(
+        &mut w,
+        size(root.allocated),
+        text::GUI_SUM_ALLOCATED.get(),
+        false,
+    )?;
     card(
         &mut w,
         format_count(u64::from(root.files)),
-        text::GUI_SUM_FILES,
+        text::GUI_SUM_FILES.get(),
         false,
     )?;
     card(
         &mut w,
         format_count(u64::from(root.dirs)),
-        text::GUI_SUM_DIRS,
+        text::GUI_SUM_DIRS.get(),
         false,
     )?;
     card(
         &mut w,
         input.errors.to_string(),
-        text::GUI_SUM_ERRORS,
+        text::GUI_SUM_ERRORS.get(),
         input.errors > 0,
     )?;
     if let Some(dups) = input.duplicates {
         card(
             &mut w,
             size(dups.wasted()),
-            text::REPORT_DUP_RECOVERABLE,
+            text::REPORT_DUP_RECOVERABLE.get(),
             false,
         )?;
     }
@@ -300,7 +310,7 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     let found = cleanup::find(tree);
     let wasted = input.duplicates.map_or(0, DuplicateReport::wasted);
     if !found.is_empty() || wasted > 0 {
-        writeln!(w, "<h2>{}</h2>", text::REPORT_RECO)?;
+        writeln!(w, "<h2>{}</h2>", text::REPORT_RECO.get())?;
         if !found.is_empty() {
             writeln!(
                 w,
@@ -311,9 +321,9 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
         writeln!(
             w,
             "<table><tr><th>{}</th><th class=\"num\">{}</th><th>{}</th></tr>",
-            text::REPORT_RECO_WHAT,
-            text::GUI_COL_SIZE,
-            text::REPORT_RECO_HOW
+            text::REPORT_RECO_WHAT.get(),
+            text::GUI_COL_SIZE.get(),
+            text::REPORT_RECO_HOW.get()
         )?;
         for entry in &found {
             writeln!(
@@ -328,9 +338,9 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
             writeln!(
                 w,
                 "<tr><td>{}</td><td class=\"num\">{}</td><td>{}</td></tr>",
-                text::REPORT_DUPLICATES,
+                text::REPORT_DUPLICATES.get(),
                 size(wasted),
-                text::REPORT_RECO_DUPLICATES
+                text::REPORT_RECO_DUPLICATES.get()
             )?;
         }
         writeln!(w, "</table>")?;
@@ -346,7 +356,7 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
         } else {
             "#2ab7a9"
         };
-        writeln!(w, "<h2>{}</h2>", text::REPORT_VOLUME)?;
+        writeln!(w, "<h2>{}</h2>", text::REPORT_VOLUME.get())?;
         writeln!(
             w,
             "<div class=\"volume\"><i style=\"width:{:.1}%;background:{color}\"></i></div>",
@@ -356,10 +366,10 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
             w,
             "<div>{} {} {} ({} {})</div>",
             size(used),
-            text::REPORT_USED_OF,
+            text::REPORT_USED_OF.get(),
             size(space.total),
             size(space.free),
-            text::REPORT_FREE
+            text::REPORT_FREE.get()
         )?;
     }
 
@@ -368,14 +378,14 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     if input.listing.full {
         write_full_tree(&mut w, input)?;
     } else {
-        writeln!(w, "<h2>{}</h2>", text::REPORT_FOLDERS)?;
+        writeln!(w, "<h2>{}</h2>", text::REPORT_FOLDERS.get())?;
         writeln!(
             w,
             "<table><tr><th>{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th></th><th class=\"num\">%</th><th class=\"num\">{}</th></tr>",
-            text::GUI_COL_NAME,
-            text::GUI_COL_SIZE,
-            text::GUI_COL_ALLOCATED,
-            text::GUI_COL_FILES
+            text::GUI_COL_NAME.get(),
+            text::GUI_COL_SIZE.get(),
+            text::GUI_COL_ALLOCATED.get(),
+            text::GUI_COL_FILES.get()
         )?;
         for (id, depth) in listing_rows(tree, input.kind, input.listing) {
             write_folder_row(&mut w, input, id, whole, depth > 1)?;
@@ -386,14 +396,14 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     // Types de fichiers.
     let stats = type_stats(tree, NodeId::ROOT, input.kind);
     let total = stats.total.size(input.kind);
-    writeln!(w, "<h2>{}</h2>", text::REPORT_TYPES)?;
+    writeln!(w, "<h2>{}</h2>", text::REPORT_TYPES.get())?;
     writeln!(
         w,
         "<table><tr><th>{}</th><th class=\"num\">{}</th><th></th><th class=\"num\">%</th><th class=\"num\">{}</th><th>{}</th></tr>",
-        text::GUI_COL_TYPE,
-        text::GUI_COL_SIZE,
-        text::GUI_COL_FILES,
-        text::REPORT_MAIN_EXTENSIONS
+        text::GUI_COL_TYPE.get(),
+        text::GUI_COL_SIZE.get(),
+        text::GUI_COL_FILES.get(),
+        text::REPORT_MAIN_EXTENSIONS.get()
     )?;
     for cat in &stats.categories {
         let [r, g, b] = cat.category.rgb();
@@ -406,7 +416,7 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
                 escape(
                     &e.extension
                         .as_deref()
-                        .map_or_else(|| text::NO_EXTENSION.to_string(), |x| format!(".{x}")),
+                        .map_or_else(|| text::NO_EXTENSION.get().to_string(), |x| format!(".{x}")),
                 )
             })
             .collect();
@@ -426,13 +436,13 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     // Âge des fichiers.
     let ages = age_stats(tree, NodeId::ROOT, now_secs());
     let age_total: u64 = ages.iter().map(|(_, t)| t.size(input.kind)).sum();
-    writeln!(w, "<h2>{}</h2>", text::REPORT_AGES)?;
+    writeln!(w, "<h2>{}</h2>", text::REPORT_AGES.get())?;
     writeln!(
         w,
         "<table><tr><th>{}</th><th class=\"num\">{}</th><th></th><th class=\"num\">%</th><th class=\"num\">{}</th></tr>",
-        text::GUI_COL_AGE,
-        text::GUI_COL_SIZE,
-        text::GUI_COL_FILES
+        text::GUI_COL_AGE.get(),
+        text::GUI_COL_SIZE.get(),
+        text::GUI_COL_FILES.get()
     )?;
     for (bucket, t) in &ages {
         let color = age_rgb(*bucket);
@@ -449,13 +459,13 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     writeln!(w, "</table>")?;
 
     // Plus gros fichiers.
-    writeln!(w, "<h2>{}</h2>", text::REPORT_LARGEST)?;
+    writeln!(w, "<h2>{}</h2>", text::REPORT_LARGEST.get())?;
     writeln!(
         w,
         "<table><tr><th class=\"num\">{}</th><th class=\"num\">{}</th><th>{}</th></tr>",
-        text::GUI_COL_SIZE,
-        text::GUI_COL_MODIFIED,
-        text::GUI_COL_PATH
+        text::GUI_COL_SIZE.get(),
+        text::GUI_COL_MODIFIED.get(),
+        text::GUI_COL_PATH.get()
     )?;
     for id in largest_files(tree, TOP_FILES, input.kind) {
         let node = tree.get(id);
@@ -472,21 +482,21 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
 
     // Doublons.
     if let Some(dups) = input.duplicates {
-        writeln!(w, "<h2>{}</h2>", text::REPORT_DUPLICATES)?;
+        writeln!(w, "<h2>{}</h2>", text::REPORT_DUPLICATES.get())?;
         writeln!(
             w,
             "<p>{} {} · {} {}</p>",
             format_count(dups.groups.len() as u64),
-            text::GUI_DUP_GROUPS,
+            text::GUI_DUP_GROUPS.get(),
             size(dups.wasted()),
-            text::GUI_DUP_RECOVERABLE
+            text::GUI_DUP_RECOVERABLE.get()
         )?;
         if !dups.groups.is_empty() {
             writeln!(
                 w,
                 "<table><tr><th class=\"num\">{}</th><th>{}</th></tr>",
-                text::REPORT_DUP_RECOVERABLE,
-                text::REPORT_DUP_COPIES
+                text::REPORT_DUP_RECOVERABLE.get(),
+                text::REPORT_DUP_COPIES.get()
             )?;
             for group in dups.groups.iter().take(TOP_DUPLICATES) {
                 let present: Vec<NodeId> = group
@@ -503,7 +513,7 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
                     "<tr><td class=\"num\">{}</td><td>{} {} {}<ul class=\"paths\">",
                     size(group.size * (present.len() as u64 - 1)),
                     present.len(),
-                    text::GUI_DUP_COPIES,
+                    text::GUI_DUP_COPIES.get(),
                     size(group.size)
                 )?;
                 for id in present {
@@ -518,11 +528,11 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     // Éléments inaccessibles.
     if input.errors > 0 {
         let errors = error_nodes(tree);
-        writeln!(w, "<h2>{}</h2>", text::REPORT_ERRORS)?;
+        writeln!(w, "<h2>{}</h2>", text::REPORT_ERRORS.get())?;
         writeln!(
             w,
             "<p class=\"weak\">{}</p><ul class=\"paths\">",
-            text::REPORT_ERRORS_NOTE
+            text::REPORT_ERRORS_NOTE.get()
         )?;
         for id in errors.iter().take(MAX_ERRORS) {
             writeln!(w, "<li>{}</li>", escape(&tree.path(*id).to_string_lossy()))?;
@@ -532,7 +542,7 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
                 w,
                 "<li>… {} {}</li>",
                 errors.len() - MAX_ERRORS,
-                text::GUI_ERRORS_MORE
+                text::GUI_ERRORS_MORE.get()
             )?;
         }
         writeln!(w, "</ul>")?;
@@ -541,9 +551,9 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     writeln!(
         w,
         "<footer>{} {} — {} {}</footer>",
-        text::REPORT_FOOTER,
+        text::REPORT_FOOTER.get(),
         env!("CARGO_PKG_VERSION"),
-        text::REPORT_GENERATED_ON,
+        text::REPORT_GENERATED_ON.get(),
         escape(&local_date(now_secs()))
     )?;
     writeln!(w, "</main>\n</body>\n</html>")?;
@@ -555,15 +565,15 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
 fn write_full_tree(w: &mut impl Write, input: &ReportInput<'_>) -> io::Result<()> {
     let tree = input.tree;
     let note = escape(&input.listing.note());
-    writeln!(w, "<h2>{}</h2>", text::REPORT_TREE)?;
+    writeln!(w, "<h2>{}</h2>", text::REPORT_TREE.get())?;
     writeln!(w, "<p class=\"weak\">{note}</p>")?;
     writeln!(
         w,
         "<table class=\"tree\"><tr><th>{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th></th><th class=\"num\">%</th><th class=\"num\">{}</th></tr>",
-        text::GUI_COL_NAME,
-        text::GUI_COL_SIZE,
-        text::GUI_COL_ALLOCATED,
-        text::GUI_COL_FILES
+        text::GUI_COL_NAME.get(),
+        text::GUI_COL_SIZE.get(),
+        text::GUI_COL_ALLOCATED.get(),
+        text::GUI_COL_FILES.get()
     )?;
     for (id, depth) in listing_rows(tree, input.kind, input.listing) {
         let node = tree.get(id);
@@ -649,20 +659,20 @@ mod tests {
         let mut html = Vec::new();
         write_html(&input, &mut html).expect("HTML");
         let html = String::from_utf8(html).expect("UTF-8");
-        let reco = html.find(text::REPORT_RECO).expect("section");
+        let reco = html.find(text::REPORT_RECO.get()).expect("section");
         assert!(
-            reco < html.find(text::REPORT_FOLDERS).expect("dossiers"),
+            reco < html.find(text::REPORT_FOLDERS.get()).expect("dossiers"),
             "en tête"
         );
         assert!(html.contains(&escape(&format!(
             "{} 33,0 Ko, {} : {} 22,0 Ko, {} 11,0 Ko. {}",
-            text::REPORT_RECO_CAN_FREE,
-            text::REPORT_RECO_TO_CHECK,
-            text::CLEAN_WINDOWS_OLD,
-            text::CLEAN_TEMP,
-            text::CLEAN_NO_GOING_BACK
+            text::REPORT_RECO_CAN_FREE.get(),
+            text::REPORT_RECO_TO_CHECK.get(),
+            text::CLEAN_WINDOWS_OLD.get(),
+            text::CLEAN_TEMP.get(),
+            text::CLEAN_NO_GOING_BACK.get()
         ))));
-        assert!(html.contains(&escape(text::CLEAN_WINDOWS_OLD_ACTION)));
+        assert!(html.contains(&escape(text::CLEAN_WINDOWS_OLD_ACTION.get())));
         let mut pdf = Vec::new();
         crate::pdf_report::write_pdf(&input, &mut pdf).expect("PDF");
         assert!(!pdf.is_empty());
@@ -678,7 +688,10 @@ mod tests {
         )
         .expect("HTML");
         let html = String::from_utf8(html).expect("UTF-8");
-        assert!(!html.contains(text::REPORT_RECO), "rien à recommander");
+        assert!(
+            !html.contains(text::REPORT_RECO.get()),
+            "rien à recommander"
+        );
     }
 
     #[test]

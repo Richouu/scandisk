@@ -30,11 +30,11 @@ const PREVIEW_FOLDERS: usize = 6;
 const PREVIEW_TYPES: usize = 3;
 
 /// Formats proposés, dans l'ordre du sélecteur.
-const FORMATS: [(ExportKind, &str); 4] = [
-    (ExportKind::Pdf, text::GUI_RB_PDF),
-    (ExportKind::Html, text::GUI_RB_HTML),
-    (ExportKind::Csv, text::GUI_RB_CSV),
-    (ExportKind::Json, text::GUI_RB_JSON),
+const FORMATS: [(ExportKind, &text::Tr); 4] = [
+    (ExportKind::Pdf, &text::GUI_RB_PDF),
+    (ExportKind::Html, &text::GUI_RB_HTML),
+    (ExportKind::Csv, &text::GUI_RB_CSV),
+    (ExportKind::Json, &text::GUI_RB_JSON),
 ];
 
 /// Choix de l'étendue de l'arborescence exportée : (arborescence, niveaux).
@@ -49,10 +49,10 @@ const LEVEL_CHOICES: [(bool, Option<usize>); 6] = [
 
 fn levels_label(full: bool, levels: Option<usize>) -> String {
     match (full, levels) {
-        (false, _) => text::GUI_EXPORT_LEVELS_TOP.to_string(),
-        (true, None) => text::GUI_EXPORT_LEVELS_ALL.to_string(),
-        (true, Some(1)) => text::GUI_EXPORT_LEVEL_ONE.to_string(),
-        (true, Some(n)) => format!("{n} {}", text::GUI_EXPORT_LEVELS_N),
+        (false, _) => text::GUI_EXPORT_LEVELS_TOP.get().to_string(),
+        (true, None) => text::GUI_EXPORT_LEVELS_ALL.get().to_string(),
+        (true, Some(1)) => text::GUI_EXPORT_LEVEL_ONE.get().to_string(),
+        (true, Some(n)) => format!("{n} {}", text::GUI_EXPORT_LEVELS_N.get()),
     }
 }
 
@@ -194,16 +194,16 @@ impl ScanDiskApp {
             ui.spacing_mut().item_spacing.x = GAP;
             ui.vertical(|ui| {
                 ui.set_width(half);
-                field_label(ui, text::GUI_REPORT_CLIENT);
+                field_label(ui, text::GUI_REPORT_CLIENT.get());
                 ui.add(
                     egui::TextEdit::singleline(&mut self.report_client)
-                        .hint_text(text::GUI_REPORT_CLIENT_HINT)
+                        .hint_text(text::GUI_REPORT_CLIENT_HINT.get())
                         .desired_width(half),
                 );
             });
             ui.vertical(|ui| {
                 ui.set_width(half);
-                field_label(ui, text::GUI_REPORT_COMPUTER);
+                field_label(ui, text::GUI_REPORT_COMPUTER.get());
                 let shown = machine
                     .as_ref()
                     .map(|m| format!("{} · {}", m.computer_label(), m.session_label()))
@@ -220,12 +220,16 @@ impl ScanDiskApp {
                 if let Some(machine) = &machine {
                     field.on_hover_text(machine.summary());
                 }
-                ui.label(RichText::new(text::GUI_REPORT_COMPUTER_NOTE).small().weak());
+                ui.label(
+                    RichText::new(text::GUI_REPORT_COMPUTER_NOTE.get())
+                        .small()
+                        .weak(),
+                );
             });
         });
 
         ui.add_space(GAP);
-        field_label(ui, text::GUI_REPORT_FORMAT);
+        field_label(ui, text::GUI_REPORT_FORMAT.get());
         egui::Frame::new()
             .fill(ui.visuals().faint_bg_color)
             .corner_radius(6)
@@ -234,7 +238,7 @@ impl ScanDiskApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for (kind, label) in FORMATS {
-                        ui.selectable_value(&mut self.report_format, kind, label);
+                        ui.selectable_value(&mut self.report_format, kind, label.get());
                     }
                 });
             });
@@ -244,15 +248,15 @@ impl ScanDiskApp {
             ui.spacing_mut().item_spacing.x = GAP;
             ui.vertical(|ui| {
                 ui.set_width(half);
-                field_label(ui, text::GUI_GROUP_SCOPE);
+                field_label(ui, text::GUI_GROUP_SCOPE.get());
                 let selection = match &folder_name {
-                    Some(name) => format!("{} : {name}", text::GUI_EXPORT_SCOPE_SELECTION),
-                    None => text::GUI_EXPORT_SCOPE_SELECTION.to_string(),
+                    Some(name) => format!("{} : {name}", text::GUI_EXPORT_SCOPE_SELECTION.get()),
+                    None => text::GUI_EXPORT_SCOPE_SELECTION.get().to_string(),
                 };
                 let current = if self.export_selection {
                     selection.clone()
                 } else {
-                    text::GUI_EXPORT_SCOPE_ALL.to_string()
+                    text::GUI_EXPORT_SCOPE_ALL.get().to_string()
                 };
                 egui::ComboBox::from_id_salt("report_scope")
                     .width(half)
@@ -262,15 +266,15 @@ impl ScanDiskApp {
                         ui.selectable_value(
                             &mut self.export_selection,
                             false,
-                            text::GUI_EXPORT_SCOPE_ALL,
+                            text::GUI_EXPORT_SCOPE_ALL.get(),
                         );
                         ui.selectable_value(&mut self.export_selection, true, selection)
-                            .on_hover_text(text::GUI_EXPORT_SCOPE_HINT);
+                            .on_hover_text(text::GUI_EXPORT_SCOPE_HINT.get());
                     });
             });
             ui.vertical(|ui| {
                 ui.set_width(half);
-                field_label(ui, text::GUI_EXPORT_LEVELS);
+                field_label(ui, text::GUI_EXPORT_LEVELS.get());
                 let listing = &mut self.export_listing;
                 let current = levels_label(listing.full, listing.levels);
                 egui::ComboBox::from_id_salt("export_levels")
@@ -290,12 +294,12 @@ impl ScanDiskApp {
                         }
                     })
                     .response
-                    .on_hover_text(text::GUI_EXPORT_LEVELS_HINT);
+                    .on_hover_text(text::GUI_EXPORT_LEVELS_HINT.get());
                 ui.add_enabled(
                     self.export_listing.full,
                     egui::Checkbox::new(
                         &mut self.export_listing.files,
-                        text::GUI_EXPORT_WITH_FILES,
+                        text::GUI_EXPORT_WITH_FILES.get(),
                     ),
                 );
             });
@@ -304,9 +308,9 @@ impl ScanDiskApp {
         ui.add_space(GAP);
         let data = matches!(self.report_format, ExportKind::Csv | ExportKind::Json);
         let label = if data {
-            text::GUI_REPORT_EXPORT_DATA
+            text::GUI_REPORT_EXPORT_DATA.get()
         } else {
-            text::GUI_REPORT_GENERATE
+            text::GUI_REPORT_GENERATE.get()
         };
         let button =
             egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(style::ACCENT);
@@ -316,9 +320,13 @@ impl ScanDiskApp {
             if let Some(dir) = self.prefs.recent_reports.first().and_then(|p| p.parent()) {
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!("{} {}", text::GUI_REPORT_SAVED_IN, dir.display()))
-                            .small()
-                            .weak(),
+                        RichText::new(format!(
+                            "{} {}",
+                            text::GUI_REPORT_SAVED_IN.get(),
+                            dir.display()
+                        ))
+                        .small()
+                        .weak(),
                     )
                     .truncate(),
                 );
@@ -334,7 +342,7 @@ impl ScanDiskApp {
     /// le gestionnaire de fichiers.
     fn recent_reports(&mut self, ui: &mut egui::Ui) {
         ui.add_space(2.0 * GAP);
-        ui.label(RichText::new(text::GUI_REPORT_RECENT).strong());
+        ui.label(RichText::new(text::GUI_REPORT_RECENT.get()).strong());
         ui.add_space(4.0);
         let reports: Vec<(PathBuf, Option<i64>)> = self
             .prefs
@@ -349,7 +357,7 @@ impl ScanDiskApp {
             })
             .collect();
         if reports.is_empty() {
-            ui.label(RichText::new(text::GUI_REPORT_RECENT_EMPTY).weak());
+            ui.label(RichText::new(text::GUI_REPORT_RECENT_EMPTY.get()).weak());
             return;
         }
         let width = ui.available_width();
@@ -359,9 +367,9 @@ impl ScanDiskApp {
         let folder_w = (width - name_w - date_w - reveal_w - 3.0 * 8.0).max(40.0);
         ui.horizontal(|ui| {
             for (title, w) in [
-                (text::GUI_REPORT_COL_NAME, name_w),
-                (text::GUI_REPORT_COL_FOLDER, folder_w),
-                (text::GUI_REPORT_COL_DATE, date_w),
+                (text::GUI_REPORT_COL_NAME.get(), name_w),
+                (text::GUI_REPORT_COL_FOLDER.get(), folder_w),
+                (text::GUI_REPORT_COL_DATE.get(), date_w),
             ] {
                 cell(ui, w, left(), |ui| {
                     ui.label(RichText::new(title).small().weak());
@@ -396,7 +404,7 @@ impl ScanDiskApp {
                         .on_hover_text(format!(
                             "{}\n{}",
                             path.display(),
-                            text::GUI_REPORT_OPEN_HINT
+                            text::GUI_REPORT_OPEN_HINT.get()
                         ));
                     if link.clicked() {
                         actions::open(&path);
@@ -412,7 +420,7 @@ impl ScanDiskApp {
                 cell(ui, date_w, left(), |ui| {
                     ui.label(RichText::new(format::relative_date(modified, now)).weak());
                 });
-                if icons::icon_button(ui, Icon::Reveal, text::GUI_MENU_REVEAL).clicked() {
+                if icons::icon_button(ui, Icon::Reveal, text::GUI_MENU_REVEAL.get()).clicked() {
                     actions::reveal(&path);
                 }
             });
@@ -436,11 +444,11 @@ impl ScanDiskApp {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let Some(session) = self.session.as_mut() else {
-                    ui.label(RichText::new(text::GUI_REPORT_PREVIEW_EMPTY).weak());
+                    ui.label(RichText::new(text::GUI_REPORT_PREVIEW_EMPTY.get()).weak());
                     return;
                 };
                 if busy {
-                    ui.label(RichText::new(text::GUI_REPORT_PREVIEW_WAIT).weak());
+                    ui.label(RichText::new(text::GUI_REPORT_PREVIEW_WAIT.get()).weak());
                     return;
                 }
                 if session
@@ -477,7 +485,7 @@ impl ScanDiskApp {
                 });
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new(text::REPORT_TITLE)
+                    RichText::new(text::REPORT_TITLE.get())
                         .size(style::KEY_SIZE - 3.0)
                         .strong(),
                 );
@@ -487,7 +495,7 @@ impl ScanDiskApp {
                     machine.computer_label(),
                     machine.session_label(),
                     size(preview.total),
-                    text::GUI_REPORT_ANALYSED
+                    text::GUI_REPORT_ANALYSED.get()
                 );
                 ui.add(egui::Label::new(small(&line)).truncate())
                     .on_hover_text(machine.summary());
@@ -539,19 +547,19 @@ impl ScanDiskApp {
                 if matches!(format, ExportKind::Csv | ExportKind::Json) {
                     ui.add_space(GAP);
                     let note = if format == ExportKind::Csv {
-                        text::GUI_REPORT_PREVIEW_CSV
+                        text::GUI_REPORT_PREVIEW_CSV.get()
                     } else {
-                        text::GUI_REPORT_PREVIEW_JSON
+                        text::GUI_REPORT_PREVIEW_JSON.get()
                     };
                     ui.label(RichText::new(note).weak());
                 }
-                section(ui, text::GUI_REPORT_PREVIEW_FOLDERS);
+                section(ui, text::GUI_REPORT_PREVIEW_FOLDERS.get());
                 for (name, part) in &preview.folders {
                     row(ui, name, *part, style::ACCENT);
                 }
                 if matches!(format, ExportKind::Pdf | ExportKind::Html) {
                     if !preview.types.is_empty() {
-                        section(ui, text::GUI_REPORT_PREVIEW_TYPES);
+                        section(ui, text::GUI_REPORT_PREVIEW_TYPES.get());
                         for (category, part) in &preview.types {
                             row(
                                 ui,
@@ -562,25 +570,25 @@ impl ScanDiskApp {
                         }
                     }
                     if whole {
-                        section(ui, text::GUI_REPORT_PREVIEW_DUPLICATES);
+                        section(ui, text::GUI_REPORT_PREVIEW_DUPLICATES.get());
                         let summary = match duplicates {
                             Some((groups, wasted)) => format!(
                                 "{} {} · {} {}",
                                 format::count(groups as u64),
-                                text::GUI_DUP_GROUPS,
+                                text::GUI_DUP_GROUPS.get(),
                                 size(wasted),
-                                text::GUI_DUP_RECOVERABLE
+                                text::GUI_DUP_RECOVERABLE.get()
                             ),
-                            _ => text::GUI_REPORT_PREVIEW_NO_DUPLICATES.to_string(),
+                            _ => text::GUI_REPORT_PREVIEW_NO_DUPLICATES.get().to_string(),
                         };
                         ui.label(summary);
                     }
                     if errors > 0 {
-                        section(ui, text::REPORT_ERRORS);
+                        section(ui, text::REPORT_ERRORS.get());
                         ui.label(format!(
                             "{} · {}",
                             format::count(errors),
-                            text::GUI_REPORT_PREVIEW_ERRORS
+                            text::GUI_REPORT_PREVIEW_ERRORS.get()
                         ));
                     }
                 }
@@ -589,7 +597,7 @@ impl ScanDiskApp {
                 ui.horizontal(|ui| {
                     ui.label(small(&format!(
                         "{} {}",
-                        text::REPORT_FOOTER,
+                        text::REPORT_FOOTER.get(),
                         env!("CARGO_PKG_VERSION")
                     )));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

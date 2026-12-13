@@ -50,15 +50,15 @@ impl FileList {
         let mut widths = vec![name_width];
         widths.extend(FILE_COLUMNS);
         let size_label = match opts.basis {
-            SizeKind::Logical => text::GUI_COL_SIZE,
-            SizeKind::Allocated => text::GUI_COL_ALLOCATED,
+            SizeKind::Logical => text::GUI_COL_SIZE.get(),
+            SizeKind::Allocated => text::GUI_COL_ALLOCATED.get(),
         };
         header(
             ui,
             name_width,
-            &[size_label, text::GUI_COL_MODIFIED],
+            &[size_label, text::GUI_COL_MODIFIED.get()],
             &FILE_COLUMNS,
-            text::GUI_COL_NAME,
+            text::GUI_COL_NAME.get(),
         );
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::vertical()

@@ -140,7 +140,7 @@ pub fn write_pdf(input: &ReportInput<'_>, w: impl Write) -> io::Result<()> {
     let title: String = [input.client, input.machine.computer.as_deref()]
         .into_iter()
         .flatten()
-        .fold(text::REPORT_TITLE.to_string(), |title, part| {
+        .fold(text::REPORT_TITLE.get().to_string(), |title, part| {
             format!("{title} — {part}")
         });
     let title = format!("{title} — {path}");
@@ -166,20 +166,27 @@ fn summary(layout: &mut Layout, input: &ReportInput<'_>, path: &str) {
     let root = input.tree.root();
     let doc = &mut layout.doc;
     layout.y += 18.0;
-    doc.text(LEFT, layout.y, 18.0, Font::Bold, INK, text::REPORT_TITLE);
+    doc.text(
+        LEFT,
+        layout.y,
+        18.0,
+        Font::Bold,
+        INK,
+        text::REPORT_TITLE.get(),
+    );
     layout.y += 18.0;
     let shown = fit(path, RIGHT - LEFT, 11.0, Font::Bold);
     doc.text(LEFT, layout.y, 11.0, Font::Bold, INK, &shown);
     layout.y += 13.0;
     let date = format!(
         "{} {}",
-        text::REPORT_SCANNED_ON,
+        text::REPORT_SCANNED_ON.get(),
         local_date(input.scanned_at)
     );
     doc.text(LEFT, layout.y, 8.5, Font::Regular, WEAK, &date);
     layout.y += 12.0;
     if let Some(client) = input.client {
-        let client = format!("{} : {client}", text::REPORT_CLIENT);
+        let client = format!("{} : {client}", text::REPORT_CLIENT.get());
         let client = fit(&client, RIGHT - LEFT, 9.0, Font::Bold);
         doc.text(LEFT, layout.y, 9.0, Font::Bold, INK, &client);
         layout.y += 12.0;
@@ -191,34 +198,34 @@ fn summary(layout: &mut Layout, input: &ReportInput<'_>, path: &str) {
     let mut cards = vec![
         (
             format_size(root.logical, input.units),
-            text::GUI_SUM_SIZE,
+            text::GUI_SUM_SIZE.get(),
             false,
         ),
         (
             format_size(root.allocated, input.units),
-            text::GUI_SUM_ALLOCATED,
+            text::GUI_SUM_ALLOCATED.get(),
             false,
         ),
         (
             format_count(u64::from(root.files)),
-            text::GUI_SUM_FILES,
+            text::GUI_SUM_FILES.get(),
             false,
         ),
         (
             format_count(u64::from(root.dirs)),
-            text::GUI_SUM_DIRS,
+            text::GUI_SUM_DIRS.get(),
             false,
         ),
         (
             format_count(input.errors),
-            text::GUI_SUM_ERRORS,
+            text::GUI_SUM_ERRORS.get(),
             input.errors > 0,
         ),
     ];
     if let Some(dups) = input.duplicates {
         cards.push((
             format_size(dups.wasted(), input.units),
-            text::REPORT_DUP_RECOVERABLE,
+            text::REPORT_DUP_RECOVERABLE.get(),
             false,
         ));
     }
@@ -246,19 +253,24 @@ fn summary(layout: &mut Layout, input: &ReportInput<'_>, path: &str) {
             ACCENT
         };
         layout.y += 18.0;
-        layout
-            .doc
-            .text(LEFT, layout.y, 10.0, Font::Bold, INK, text::REPORT_VOLUME);
+        layout.doc.text(
+            LEFT,
+            layout.y,
+            10.0,
+            Font::Bold,
+            INK,
+            text::REPORT_VOLUME.get(),
+        );
         layout.y += 12.0;
         layout.bar((LEFT, RIGHT), layout.y, used, space.total, color);
         layout.y += 11.0;
         let line = format!(
             "{} {} {} ({} {})",
             format_size(used, input.units),
-            text::REPORT_USED_OF,
+            text::REPORT_USED_OF.get(),
             format_size(space.total, input.units),
             format_size(space.free, input.units),
-            text::REPORT_FREE
+            text::REPORT_FREE.get()
         );
         layout
             .doc
@@ -270,17 +282,17 @@ fn summary(layout: &mut Layout, input: &ReportInput<'_>, path: &str) {
 fn tree_section(layout: &mut Layout, input: &ReportInput<'_>) {
     let tree = input.tree;
     if input.listing.full {
-        layout.heading(text::REPORT_TREE);
+        layout.heading(text::REPORT_TREE.get());
         layout.note(&input.listing.note());
     } else {
-        layout.heading(text::REPORT_FOLDERS);
+        layout.heading(text::REPORT_FOLDERS.get());
     }
     let columns = [
-        (text::GUI_COL_NAME, LEFT, false),
-        (text::GUI_COL_SIZE, TREE_SIZE, true),
-        (text::GUI_COL_ALLOCATED, TREE_ALLOC, true),
+        (text::GUI_COL_NAME.get(), LEFT, false),
+        (text::GUI_COL_SIZE.get(), TREE_SIZE, true),
+        (text::GUI_COL_ALLOCATED.get(), TREE_ALLOC, true),
         ("%", TREE_PCT, true),
-        (text::GUI_COL_FILES, TREE_FILES, true),
+        (text::GUI_COL_FILES.get(), TREE_FILES, true),
     ];
     layout.table_header(&columns);
     for (index, (id, depth)) in listing_rows(tree, input.kind, input.listing)
@@ -347,13 +359,13 @@ fn types_section(layout: &mut Layout, input: &ReportInput<'_>) {
     if stats.categories.is_empty() {
         return;
     }
-    layout.heading(text::REPORT_TYPES);
+    layout.heading(text::REPORT_TYPES.get());
     let columns = [
-        (text::GUI_COL_TYPE, LEFT + 12.0, false),
-        (text::GUI_COL_SIZE, 230.0, true),
+        (text::GUI_COL_TYPE.get(), LEFT + 12.0, false),
+        (text::GUI_COL_SIZE.get(), 230.0, true),
         ("%", 340.0, true),
-        (text::GUI_COL_FILES, 390.0, true),
-        (text::REPORT_MAIN_EXTENSIONS, 400.0, false),
+        (text::GUI_COL_FILES.get(), 390.0, true),
+        (text::REPORT_MAIN_EXTENSIONS.get(), 400.0, false),
     ];
     layout.table_header(&columns);
     for (index, cat) in stats.categories.iter().enumerate() {
@@ -368,7 +380,7 @@ fn types_section(layout: &mut Layout, input: &ReportInput<'_>) {
             .map(|e| {
                 e.extension
                     .as_deref()
-                    .map_or_else(|| text::NO_EXTENSION.to_string(), |x| format!(".{x}"))
+                    .map_or_else(|| text::NO_EXTENSION.get().to_string(), |x| format!(".{x}"))
             })
             .collect();
         let y = layout.y;
@@ -418,12 +430,12 @@ fn ages_section(layout: &mut Layout, input: &ReportInput<'_>) {
     if total == 0 {
         return;
     }
-    layout.heading(text::REPORT_AGES);
+    layout.heading(text::REPORT_AGES.get());
     let columns = [
-        (text::GUI_COL_AGE, LEFT + 12.0, false),
-        (text::GUI_COL_SIZE, 230.0, true),
+        (text::GUI_COL_AGE.get(), LEFT + 12.0, false),
+        (text::GUI_COL_SIZE.get(), 230.0, true),
         ("%", 340.0, true),
-        (text::GUI_COL_FILES, 390.0, true),
+        (text::GUI_COL_FILES.get(), 390.0, true),
     ];
     layout.table_header(&columns);
     for (index, (bucket, t)) in ages.iter().enumerate() {
@@ -478,7 +490,7 @@ fn recommendations_section(layout: &mut Layout, input: &ReportInput<'_>) {
     if found.is_empty() && wasted == 0 {
         return;
     }
-    layout.heading(text::REPORT_RECO);
+    layout.heading(text::REPORT_RECO.get());
     if !found.is_empty() {
         let headline = cleanup::headline(&found, input.units);
         for line in wrap(&headline, RIGHT - LEFT, 9.0, Font::Bold) {
@@ -487,18 +499,18 @@ fn recommendations_section(layout: &mut Layout, input: &ReportInput<'_>) {
         }
     }
     let columns = [
-        (text::REPORT_RECO_WHAT, LEFT, false),
-        (text::GUI_COL_SIZE, 245.0, true),
-        (text::REPORT_RECO_HOW, 255.0, false),
+        (text::REPORT_RECO_WHAT.get(), LEFT, false),
+        (text::GUI_COL_SIZE.get(), 245.0, true),
+        (text::REPORT_RECO_HOW.get(), 255.0, false),
     ];
     layout.table_header(&columns);
     let rows = found
         .iter()
         .map(|f| (f.category.label(), f.allocated, f.category.action()))
         .chain((wasted > 0).then_some((
-            text::REPORT_DUPLICATES,
+            text::REPORT_DUPLICATES.get(),
             wasted,
-            text::REPORT_RECO_DUPLICATES,
+            text::REPORT_RECO_DUPLICATES.get(),
         )));
     for (index, (label, bytes, how)) in rows.enumerate() {
         layout.next_row(&columns);
@@ -537,11 +549,11 @@ fn largest_section(layout: &mut Layout, input: &ReportInput<'_>) {
     if files.is_empty() {
         return;
     }
-    layout.heading(text::REPORT_LARGEST);
+    layout.heading(text::REPORT_LARGEST.get());
     let columns = [
-        (text::GUI_COL_SIZE, 95.0, true),
-        (text::GUI_COL_MODIFIED, 105.0, false),
-        (text::GUI_COL_PATH, 190.0, false),
+        (text::GUI_COL_SIZE.get(), 95.0, true),
+        (text::GUI_COL_MODIFIED.get(), 105.0, false),
+        (text::GUI_COL_PATH.get(), 190.0, false),
     ];
     layout.table_header(&columns);
     for (index, id) in files.into_iter().enumerate() {
@@ -577,14 +589,14 @@ fn duplicates_section(layout: &mut Layout, input: &ReportInput<'_>) {
         return;
     };
     let tree = input.tree;
-    layout.heading(text::REPORT_DUPLICATES);
+    layout.heading(text::REPORT_DUPLICATES.get());
     layout.y += 11.0;
     let line = format!(
         "{} {} · {} {}",
         format_count(dups.groups.len() as u64),
-        text::GUI_DUP_GROUPS,
+        text::GUI_DUP_GROUPS.get(),
         format_size(dups.wasted(), input.units),
-        text::GUI_DUP_RECOVERABLE
+        text::GUI_DUP_RECOVERABLE.get()
     );
     layout
         .doc
@@ -604,10 +616,10 @@ fn duplicates_section(layout: &mut Layout, input: &ReportInput<'_>) {
         let title = format!(
             "{} {} {} — {} {}",
             present.len(),
-            text::GUI_DUP_COPIES,
+            text::GUI_DUP_COPIES.get(),
             format_size(group.size, input.units),
             format_size(group.size * (present.len() as u64 - 1), input.units),
-            text::GUI_DUP_RECOVERABLE
+            text::GUI_DUP_RECOVERABLE.get()
         );
         layout
             .doc
@@ -631,8 +643,8 @@ fn errors_section(layout: &mut Layout, input: &ReportInput<'_>) {
     if errors.is_empty() {
         return;
     }
-    layout.heading(text::REPORT_ERRORS);
-    layout.note(text::REPORT_ERRORS_NOTE);
+    layout.heading(text::REPORT_ERRORS.get());
+    layout.note(text::REPORT_ERRORS_NOTE.get());
     for id in errors.iter().take(MAX_ERRORS) {
         layout.next_row(&[]);
         let path = input.tree.path(*id).to_string_lossy().into_owned();
@@ -643,7 +655,11 @@ fn errors_section(layout: &mut Layout, input: &ReportInput<'_>) {
     }
     if errors.len() > MAX_ERRORS {
         layout.next_row(&[]);
-        let more = format!("… {} {}", errors.len() - MAX_ERRORS, text::GUI_ERRORS_MORE);
+        let more = format!(
+            "… {} {}",
+            errors.len() - MAX_ERRORS,
+            text::GUI_ERRORS_MORE.get()
+        );
         layout
             .doc
             .text(LEFT, layout.y, SMALL, Font::Regular, WEAK, &more);
@@ -655,16 +671,16 @@ fn footers(doc: &mut Document, computer: Option<&str>, path: &str) {
     let total = doc.page_count();
     let left = format!(
         "{} {} — {} {}",
-        text::REPORT_FOOTER,
+        text::REPORT_FOOTER.get(),
         env!("CARGO_PKG_VERSION"),
-        text::REPORT_GENERATED_ON,
+        text::REPORT_GENERATED_ON.get(),
         local_date(now_secs())
     );
     let y = PAGE_HEIGHT - 28.0;
     for page in 0..total {
         doc.select_page(page);
         doc.hline(LEFT, RIGHT, y - 10.0, 0.4, LINE);
-        let label = format!("{} {} / {}", text::REPORT_PAGE, page + 1, total);
+        let label = format!("{} {} / {}", text::REPORT_PAGE.get(), page + 1, total);
         let label_width = text_width(&label, 7.0, Font::Regular);
         let room = RIGHT - LEFT - label_width - 20.0;
         let origin = computer.map(|c| format!(" · {c}")).unwrap_or_default();

@@ -110,7 +110,7 @@ fn begin_with(
         return None;
     };
     Some(News {
-        intro: Some(format!("{} {seen} :", text::GUI_NEWS_SINCE)),
+        intro: Some(format!("{} {seen} :", text::GUI_NEWS_SINCE.get())),
         releases,
         announcement: true,
     })
@@ -129,7 +129,7 @@ pub fn all() -> News {
 pub fn show(ctx: &egui::Context, news: &News) -> bool {
     let mut open = true;
     let mut close = false;
-    egui::Window::new(format!("{} {VERSION}", text::GUI_NEWS_TITLE))
+    egui::Window::new(format!("{} {VERSION}", text::GUI_NEWS_TITLE.get()))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
@@ -157,7 +157,7 @@ pub fn show(ctx: &egui::Context, news: &News) -> bool {
                 });
             ui.add_space(6.0);
             ui.vertical_centered(|ui| {
-                close = ui.button(text::GUI_NEWS_CLOSE).clicked();
+                close = ui.button(text::GUI_NEWS_CLOSE.get()).clicked();
             });
         });
     close || !open

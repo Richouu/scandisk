@@ -36,75 +36,75 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 const PROGRESS_PATH_MAX: usize = 60;
 
 #[derive(Parser, Debug)]
-#[command(name = "scandisk-cli", version, about = text::CLI_ABOUT)]
+#[command(name = "scandisk-cli", version, about = text::CLI_ABOUT.get())]
 struct Args {
-    #[arg(help = text::CLI_ARG_PATH)]
+    #[arg(help = text::CLI_ARG_PATH.get())]
     path: PathBuf,
-    #[arg(long, value_name = "N", help = text::CLI_ARG_DEPTH)]
+    #[arg(long, value_name = "N", help = text::CLI_ARG_DEPTH.get())]
     depth: Option<usize>,
-    #[arg(long, value_name = "N", default_value_t = 10, help = text::CLI_ARG_TOP)]
+    #[arg(long, value_name = "N", default_value_t = 10, help = text::CLI_ARG_TOP.get())]
     top: usize,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_JSON)]
+    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_JSON.get())]
     json: Option<PathBuf>,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_CSV)]
+    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_CSV.get())]
     csv: Option<PathBuf>,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_HTML)]
+    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_HTML.get())]
     html: Option<PathBuf>,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_PDF)]
+    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_PDF.get())]
     pdf: Option<PathBuf>,
-    #[arg(long, help = text::CLI_ARG_FULL_TREE)]
+    #[arg(long, help = text::CLI_ARG_FULL_TREE.get())]
     full_tree: bool,
-    #[arg(long, help = text::CLI_ARG_WITH_FILES, requires = "full_tree")]
+    #[arg(long, help = text::CLI_ARG_WITH_FILES.get(), requires = "full_tree")]
     with_files: bool,
-    #[arg(long, value_name = "N", help = text::CLI_ARG_TREE_DEPTH, requires = "full_tree")]
+    #[arg(long, value_name = "N", help = text::CLI_ARG_TREE_DEPTH.get(), requires = "full_tree")]
     tree_depth: Option<usize>,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_SAVE)]
+    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_SAVE.get())]
     save: Option<PathBuf>,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_COMPARE)]
+    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_COMPARE.get())]
     compare: Option<PathBuf>,
-    #[arg(long, value_name = "COPIE", help = text::CLI_ARG_VERIFY_COPY)]
+    #[arg(long, value_name = "COPIE", help = text::CLI_ARG_VERIFY_COPY.get())]
     verify_copy: Option<PathBuf>,
-    #[arg(long, requires = "verify_copy", help = text::CLI_ARG_VERIFY_CONTENT)]
+    #[arg(long, requires = "verify_copy", help = text::CLI_ARG_VERIFY_CONTENT.get())]
     verify_content: bool,
-    #[arg(long, short = 'x', help = text::CLI_ARG_ONE_FS, conflicts_with = "cross_mounts")]
+    #[arg(long, short = 'x', help = text::CLI_ARG_ONE_FS.get(), conflicts_with = "cross_mounts")]
     one_file_system: bool,
-    #[arg(long, help = text::CLI_ARG_CROSS)]
+    #[arg(long, help = text::CLI_ARG_CROSS.get())]
     cross_mounts: bool,
-    #[arg(long, short = 'L', help = text::CLI_ARG_FOLLOW)]
+    #[arg(long, short = 'L', help = text::CLI_ARG_FOLLOW.get())]
     follow_links: bool,
-    #[arg(long, help = text::CLI_ARG_DECIMAL)]
+    #[arg(long, help = text::CLI_ARG_DECIMAL.get())]
     decimal: bool,
-    #[arg(long, help = text::CLI_ARG_ALLOCATED)]
+    #[arg(long, help = text::CLI_ARG_ALLOCATED.get())]
     allocated: bool,
-    #[arg(long, value_name = "N", default_value_t = 0, help = text::CLI_ARG_THREADS)]
+    #[arg(long, value_name = "N", default_value_t = 0, help = text::CLI_ARG_THREADS.get())]
     threads: usize,
-    #[arg(long, help = text::CLI_ARG_ERRORS)]
+    #[arg(long, help = text::CLI_ARG_ERRORS.get())]
     show_errors: bool,
-    #[arg(long, help = text::CLI_ARG_TYPES)]
+    #[arg(long, help = text::CLI_ARG_TYPES.get())]
     types: bool,
-    #[arg(long, help = text::CLI_ARG_AGES)]
+    #[arg(long, help = text::CLI_ARG_AGES.get())]
     ages: bool,
-    #[arg(long, help = text::CLI_ARG_DUPLICATES)]
+    #[arg(long, help = text::CLI_ARG_DUPLICATES.get())]
     duplicates: bool,
-    #[arg(long, help = text::CLI_ARG_COPY_ISSUES)]
+    #[arg(long, help = text::CLI_ARG_COPY_ISSUES.get())]
     copy_issues: bool,
-    #[arg(long, help = text::CLI_ARG_COPY_TIME)]
+    #[arg(long, help = text::CLI_ARG_COPY_TIME.get())]
     copy_time: bool,
-    #[arg(long, help = text::CLI_ARG_CLEANUP)]
+    #[arg(long, help = text::CLI_ARG_CLEANUP.get())]
     cleanup: bool,
-    #[arg(long, help = text::CLI_ARG_HEALTH)]
+    #[arg(long, help = text::CLI_ARG_HEALTH.get())]
     health: bool,
-    #[arg(long, value_name = "MOTIF", help = text::CLI_ARG_PATTERN)]
+    #[arg(long, value_name = "MOTIF", help = text::CLI_ARG_PATTERN.get())]
     pattern: Option<String>,
-    #[arg(long, value_name = "TAILLE", value_parser = parse_size_arg, help = text::CLI_ARG_MIN_SIZE)]
+    #[arg(long, value_name = "TAILLE", value_parser = parse_size_arg, help = text::CLI_ARG_MIN_SIZE.get())]
     min_size: Option<u64>,
-    #[arg(long, value_name = "JOURS", help = text::CLI_ARG_OLDER, conflicts_with = "newer_than")]
+    #[arg(long, value_name = "JOURS", help = text::CLI_ARG_OLDER.get(), conflicts_with = "newer_than")]
     older_than: Option<u32>,
-    #[arg(long, value_name = "JOURS", help = text::CLI_ARG_NEWER)]
+    #[arg(long, value_name = "JOURS", help = text::CLI_ARG_NEWER.get())]
     newer_than: Option<u32>,
-    #[arg(long, help = text::CLI_ARG_NO_MFT)]
+    #[arg(long, help = text::CLI_ARG_NO_MFT.get())]
     no_mft: bool,
-    #[arg(long, short, help = text::CLI_ARG_QUIET)]
+    #[arg(long, short, help = text::CLI_ARG_QUIET.get())]
     quiet: bool,
 }
 
@@ -124,7 +124,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("{} {}", text::CLI_ERROR, error_message(&error));
+            eprintln!("{} {}", text::CLI_ERROR.get(), error_message(&error));
             ExitCode::FAILURE
         }
     }
@@ -156,11 +156,11 @@ fn error_message(error: &anyhow::Error) -> String {
 
 fn io_error_text(kind: io::ErrorKind) -> Option<&'static str> {
     match kind {
-        io::ErrorKind::NotFound => Some(text::CLI_IO_NOT_FOUND),
-        io::ErrorKind::PermissionDenied => Some(text::CLI_IO_DENIED),
-        io::ErrorKind::AlreadyExists => Some(text::CLI_IO_EXISTS),
-        io::ErrorKind::ReadOnlyFilesystem => Some(text::CLI_IO_READ_ONLY),
-        io::ErrorKind::StorageFull => Some(text::CLI_IO_FULL),
+        io::ErrorKind::NotFound => Some(text::CLI_IO_NOT_FOUND.get()),
+        io::ErrorKind::PermissionDenied => Some(text::CLI_IO_DENIED.get()),
+        io::ErrorKind::AlreadyExists => Some(text::CLI_IO_EXISTS.get()),
+        io::ErrorKind::ReadOnlyFilesystem => Some(text::CLI_IO_READ_ONLY.get()),
+        io::ErrorKind::StorageFull => Some(text::CLI_IO_FULL.get()),
         _ => None,
     }
 }
@@ -289,7 +289,7 @@ fn is_stdout(path: Option<&Path>) -> bool {
 
 /// Écrit un export dans un fichier ou sur la sortie standard (« - »).
 fn export_to(path: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
-    let failed = || format!("{} {}", text::CLI_EXPORT_FAILED, path.display());
+    let failed = || format!("{} {}", text::CLI_EXPORT_FAILED.get(), path.display());
     if path.as_os_str() == "-" {
         let mut out = io::stdout().lock();
         write(&mut out).with_context(failed)?;
@@ -299,7 +299,7 @@ fn export_to(path: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> R
     let mut out = BufWriter::new(File::create(path).with_context(failed)?);
     write(&mut out).with_context(failed)?;
     out.flush().with_context(failed)?;
-    eprintln!("{} {}", text::CLI_EXPORT_DONE, path.display());
+    eprintln!("{} {}", text::CLI_EXPORT_DONE.get(), path.display());
     Ok(())
 }
 
@@ -318,10 +318,10 @@ fn print_progress(p: &ProgressSnapshot, view: &View) {
     eprint!(
         "\r\x1b[2K{} {} · {} · {:.0} {} · {}",
         p.files + p.dirs,
-        text::CLI_PROGRESS_ITEMS,
+        text::CLI_PROGRESS_ITEMS.get(),
         view.size(p.bytes),
         p.items_per_sec(),
-        text::CLI_ITEMS_PER_SEC,
+        text::CLI_ITEMS_PER_SEC.get(),
         shown
     );
     let _ = io::stderr().flush();
@@ -342,37 +342,37 @@ fn print_report(
     let root = tree.root();
     let secs = progress.elapsed.as_secs_f64();
     if cancelled {
-        writeln!(out, "{}", text::CLI_CANCELLED)?;
+        writeln!(out, "{}", text::CLI_CANCELLED.get())?;
     }
     writeln!(
         out,
         "{:<16}{}",
-        text::CLI_SUMMARY_ROOT,
+        text::CLI_SUMMARY_ROOT.get(),
         tree.root_path().display()
     )?;
     writeln!(
         out,
         "{:<16}{}",
-        text::MACHINE_COMPUTER,
+        text::MACHINE_COMPUTER.get(),
         machine.computer_label()
     )?;
     writeln!(
         out,
         "{:<16}{}",
-        text::MACHINE_SESSION,
+        text::MACHINE_SESSION.get(),
         machine.session_label()
     )?;
     writeln!(
         out,
         "{:<16}{} ({} o)",
-        text::CLI_SUMMARY_SIZE,
+        text::CLI_SUMMARY_SIZE.get(),
         view.size(root.logical),
         root.logical
     )?;
     writeln!(
         out,
         "{:<16}{} ({} o)",
-        text::CLI_SUMMARY_ALLOCATED,
+        text::CLI_SUMMARY_ALLOCATED.get(),
         view.size(root.allocated),
         root.allocated
     )?;
@@ -380,45 +380,54 @@ fn print_report(
         writeln!(
             out,
             "{:<16}{} ({} o) {}",
-            text::CLI_SUMMARY_ONLINE,
+            text::CLI_SUMMARY_ONLINE.get(),
             view.size(online),
             online,
-            text::CLI_ONLINE_HINT
+            text::CLI_ONLINE_HINT.get()
         )?;
     }
     writeln!(
         out,
         "{:<16}{} {}, {} {}",
-        text::CLI_SUMMARY_CONTENT,
+        text::CLI_SUMMARY_CONTENT.get(),
         root.files,
-        text::CLI_FILES,
+        text::CLI_FILES.get(),
         root.dirs,
-        text::CLI_DIRS
+        text::CLI_DIRS.get()
     )?;
     if args.health {
         let health = match platform::disk_health(tree.root_path()) {
             Ok(health) if health.model.is_empty() => health.summary(),
             Ok(health) => format!("{} ({})", health.summary(), health.model),
-            Err(unavailable) => format!("{} : {}", text::HEALTH_UNAVAILABLE, unavailable.reason()),
+            Err(unavailable) => format!(
+                "{} : {}",
+                text::HEALTH_UNAVAILABLE.get(),
+                unavailable.reason()
+            ),
         };
-        writeln!(out, "{:<16}{health}", text::HEALTH_TITLE)?;
+        writeln!(out, "{:<16}{health}", text::HEALTH_TITLE.get())?;
     }
     let method = if progress.fast_ntfs {
-        format!(", {}", text::CLI_FAST_NTFS)
+        format!(", {}", text::CLI_FAST_NTFS.get())
     } else {
         String::new()
     };
     writeln!(
         out,
         "{:<16}{} s ({:.0} {}{method})",
-        text::CLI_SUMMARY_DURATION,
+        text::CLI_SUMMARY_DURATION.get(),
         format!("{secs:.2}").replace('.', ","),
         progress.items_per_sec(),
-        text::CLI_ITEMS_PER_SEC
+        text::CLI_ITEMS_PER_SEC.get()
     )?;
-    write!(out, "{:<16}{}", text::CLI_SUMMARY_ERRORS, progress.errors)?;
+    write!(
+        out,
+        "{:<16}{}",
+        text::CLI_SUMMARY_ERRORS.get(),
+        progress.errors
+    )?;
     if progress.errors > 0 && !args.show_errors {
-        write!(out, " {}", text::CLI_ERRORS_HINT)?;
+        write!(out, " {}", text::CLI_ERRORS_HINT.get())?;
     }
     writeln!(out)?;
 
@@ -448,7 +457,7 @@ fn print_report(
         duplicates = Some(print_duplicates(&mut out, tree, args, view)?);
     }
     if args.show_errors && progress.errors > 0 {
-        writeln!(out, "\n{}", text::CLI_ERRORS_TITLE)?;
+        writeln!(out, "\n{}", text::CLI_ERRORS_TITLE.get())?;
         for id in error_nodes(tree) {
             writeln!(out, "  {}", tree.path(id).display())?;
         }
@@ -480,7 +489,7 @@ fn print_copy_check(
         &cancel,
         &scandisk_core::Progress::new(),
     )
-    .with_context(|| format!("{} {}", text::CLI_VERIFY_FAILED, copy_root.display()))?;
+    .with_context(|| format!("{} {}", text::CLI_VERIFY_FAILED.get(), copy_root.display()))?;
     let (mut check, same) = copy_check::check(tree, &outcome.tree);
     if content {
         let done = std::sync::atomic::AtomicU64::new(0);
@@ -494,22 +503,27 @@ fn print_copy_check(
         );
     }
     let mut out = BufWriter::new(io::stdout().lock());
-    writeln!(out, "\n{} {}", text::CLI_VERIFY_TITLE, copy_root.display())?;
+    writeln!(
+        out,
+        "\n{} {}",
+        text::CLI_VERIFY_TITLE.get(),
+        copy_root.display()
+    )?;
     let verdict = if check.is_complete() {
-        text::GUI_CHECK_COMPLETE
+        text::GUI_CHECK_COMPLETE.get()
     } else {
-        text::GUI_CHECK_INCOMPLETE
+        text::GUI_CHECK_INCOMPLETE.get()
     };
     let method = if check.content_checked {
-        text::GUI_CHECK_BY_CONTENT
+        text::GUI_CHECK_BY_CONTENT.get()
     } else {
-        text::GUI_CHECK_BY_SIZE_DATE
+        text::GUI_CHECK_BY_SIZE_DATE.get()
     };
     writeln!(
         out,
         "  {verdict} · {} {} · {method}",
         scandisk_core::units::format_count(check.compared),
-        text::GUI_CHECK_COMPARED
+        text::GUI_CHECK_COMPARED.get()
     )?;
     for kind in Mismatch::ALL {
         let items = check.items(kind);
@@ -540,7 +554,7 @@ fn print_copy_check(
                 out,
                 "    … {} {}",
                 items.len() - COPY_ISSUES_SHOWN,
-                text::CLI_COPY_MORE
+                text::CLI_COPY_MORE.get()
             )?;
         }
     }
@@ -550,9 +564,9 @@ fn print_copy_check(
 
 fn print_comparison(tree: &Tree, machine: &Machine, old_path: &Path, view: &View) -> Result<()> {
     let file = File::open(old_path)
-        .with_context(|| format!("{} {}", text::CLI_COMPARE_FAILED, old_path.display()))?;
+        .with_context(|| format!("{} {}", text::CLI_COMPARE_FAILED.get(), old_path.display()))?;
     let (old, meta) = snapshot::load(io::BufReader::new(file))
-        .with_context(|| format!("{} {}", text::CLI_COMPARE_FAILED, old_path.display()))?;
+        .with_context(|| format!("{} {}", text::CLI_COMPARE_FAILED.get(), old_path.display()))?;
     let diff = compare(&old, tree, view.sort, CompareOptions::default());
     let mut out = BufWriter::new(io::stdout().lock());
     let date = chrono::DateTime::from_timestamp(meta.scanned_at, 0)
@@ -565,14 +579,14 @@ fn print_comparison(tree: &Tree, machine: &Machine, old_path: &Path, view: &View
     writeln!(
         out,
         "\n{} {date} : {} ({} → {})",
-        text::CLI_COMPARE_TITLE,
+        text::CLI_COMPARE_TITLE.get(),
         format_delta(diff.delta(), view.units),
         view.size(diff.old),
         view.size(diff.new)
     )?;
     for (label, origin) in [
-        (text::GUI_COL_BEFORE, &meta.machine),
-        (text::GUI_COL_AFTER, machine),
+        (text::GUI_COL_BEFORE.get(), &meta.machine),
+        (text::GUI_COL_AFTER.get(), machine),
     ] {
         writeln!(out, "  {label:<12}{}", origin.summary())?;
     }
@@ -585,8 +599,8 @@ fn print_comparison(tree: &Tree, machine: &Machine, old_path: &Path, view: &View
         .collect();
     while let Some((node, depth)) = stack.pop() {
         let status = match node.kind {
-            ChangeKind::Added => format!("  [{}]", text::DIFF_ADDED),
-            ChangeKind::Removed => format!("  [{}]", text::DIFF_REMOVED),
+            ChangeKind::Added => format!("  [{}]", text::DIFF_ADDED.get()),
+            ChangeKind::Removed => format!("  [{}]", text::DIFF_REMOVED.get()),
             ChangeKind::Changed => String::new(),
         };
         let mut name = node.name.to_string_lossy().into_owned();
@@ -622,17 +636,17 @@ fn print_tree(out: &mut impl Write, tree: &Tree, max_depth: usize, view: &View) 
     let online_header = if online.is_empty() {
         String::new()
     } else {
-        format!("{:>11} ", text::CLI_HEADER_ONLINE)
+        format!("{:>11} ", text::CLI_HEADER_ONLINE.get())
     };
     writeln!(
         out,
         "{:>11} {:>11} {online_header}{:>8} {:>10} {:>9}  {}",
-        text::CLI_HEADER_SIZE,
-        text::CLI_HEADER_ALLOCATED,
-        text::CLI_HEADER_PERCENT,
-        text::CLI_HEADER_FILES,
-        text::CLI_HEADER_DIRS,
-        text::CLI_HEADER_NAME
+        text::CLI_HEADER_SIZE.get(),
+        text::CLI_HEADER_ALLOCATED.get(),
+        text::CLI_HEADER_PERCENT.get(),
+        text::CLI_HEADER_FILES.get(),
+        text::CLI_HEADER_DIRS.get(),
+        text::CLI_HEADER_NAME.get()
     )?;
     let mut stack = vec![(NodeId::ROOT, 0usize)];
     while let Some((id, depth)) = stack.pop() {
@@ -696,7 +710,7 @@ const TYPES_EXTENSIONS_SHOWN: usize = 4;
 fn print_types(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> {
     let stats = type_stats(tree, NodeId::ROOT, view.sort);
     let whole = stats.total.size(view.sort);
-    writeln!(out, "\n{}", text::CLI_TYPES_TITLE)?;
+    writeln!(out, "\n{}", text::CLI_TYPES_TITLE.get())?;
     for cat in &stats.categories {
         writeln!(
             out,
@@ -711,7 +725,7 @@ fn print_types(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()>
             let name = ext
                 .extension
                 .as_deref()
-                .map_or_else(|| text::NO_EXTENSION.to_string(), |e| format!(".{e}"));
+                .map_or_else(|| text::NO_EXTENSION.get().to_string(), |e| format!(".{e}"));
             writeln!(
                 out,
                 "{:>11} {:>11} {:>8} {:>10}      {}",
@@ -765,19 +779,19 @@ fn print_duplicates(
     writeln!(
         out,
         "\n{} : {} {}, {} {} ({} {}, {} {} ; {} s)",
-        text::CLI_DUP_TITLE,
+        text::CLI_DUP_TITLE.get(),
         report.groups.len(),
-        text::CLI_DUP_GROUPS,
+        text::CLI_DUP_GROUPS.get(),
         view.size(report.wasted()),
-        text::CLI_DUP_RECOVERABLE,
+        text::CLI_DUP_RECOVERABLE.get(),
         report.read_partial,
-        text::CLI_DUP_READ,
+        text::CLI_DUP_READ.get(),
         report.read_full,
-        text::CLI_DUP_READ_FULL,
+        text::CLI_DUP_READ_FULL.get(),
         format!("{:.1}", start.elapsed().as_secs_f64()).replace('.', ",")
     )?;
     if report.errors > 0 {
-        writeln!(out, "  {} {}", report.errors, text::CLI_DUP_SKIPPED)?;
+        writeln!(out, "  {} {}", report.errors, text::CLI_DUP_SKIPPED.get())?;
     }
     let shown = args.top.max(1);
     for group in report.groups.iter().take(shown) {
@@ -786,7 +800,7 @@ fn print_duplicates(
             "\n{:>11}  {} {} {}",
             view.size(group.wasted()),
             group.files.len(),
-            text::CLI_DUP_COPIES,
+            text::CLI_DUP_COPIES.get(),
             view.size(group.size)
         )?;
         for &id in &group.files {
@@ -798,7 +812,7 @@ fn print_duplicates(
             out,
             "\n… {} {}",
             report.groups.len() - shown,
-            text::CLI_DUP_MORE
+            text::CLI_DUP_MORE.get()
         )?;
     }
     Ok(report)
@@ -806,7 +820,7 @@ fn print_duplicates(
 
 /// Lecture d'une taille en argument (« 100M », « 2 Go »…).
 fn parse_size_arg(input: &str) -> Result<u64, String> {
-    parse_size(input).ok_or_else(|| text::CLI_ERR_SIZE.to_string())
+    parse_size(input).ok_or_else(|| text::CLI_ERR_SIZE.get().to_string())
 }
 
 /// Filtre des fichiers listés par `--top`, d'après les arguments.
@@ -827,7 +841,7 @@ fn file_filter(args: &Args) -> FileFilter {
 fn print_ages(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> {
     let ages = age_stats(tree, NodeId::ROOT, now_secs());
     let whole: u64 = ages.iter().map(|(_, t)| t.size(view.sort)).sum();
-    writeln!(out, "\n{}", text::CLI_AGES_TITLE)?;
+    writeln!(out, "\n{}", text::CLI_AGES_TITLE.get())?;
     for (bucket, total) in ages {
         writeln!(
             out,
@@ -847,17 +861,17 @@ const COPY_ISSUES_SHOWN: usize = 20;
 
 fn print_copy_issues(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> {
     let issues = copy_issues::find(tree, NodeId::ROOT);
-    write!(out, "\n{}", text::CLI_COPY_TITLE)?;
+    write!(out, "\n{}", text::CLI_COPY_TITLE.get())?;
     if issues.is_empty() {
-        writeln!(out, " : {}", text::CLI_COPY_NONE)?;
+        writeln!(out, " : {}", text::CLI_COPY_NONE.get())?;
         return Ok(());
     }
     writeln!(out)?;
     for (label, items, by_length) in [
-        (text::COPY_LONG_PATHS, &issues.long_paths, true),
-        (text::COPY_LARGE_FILES, &issues.large_files, false),
-        (text::COPY_BAD_NAMES, &issues.bad_names, false),
-        (text::COPY_UNREADABLE, &issues.unreadable, false),
+        (text::COPY_LONG_PATHS.get(), &issues.long_paths, true),
+        (text::COPY_LARGE_FILES.get(), &issues.large_files, false),
+        (text::COPY_BAD_NAMES.get(), &issues.bad_names, false),
+        (text::COPY_UNREADABLE.get(), &issues.unreadable, false),
     ] {
         if items.is_empty() {
             continue;
@@ -876,7 +890,7 @@ fn print_copy_issues(out: &mut impl Write, tree: &Tree, view: &View) -> io::Resu
                 out,
                 "    … {} {}",
                 items.len() - COPY_ISSUES_SHOWN,
-                text::CLI_COPY_MORE
+                text::CLI_COPY_MORE.get()
             )?;
         }
     }
@@ -886,16 +900,16 @@ fn print_copy_issues(out: &mut impl Write, tree: &Tree, view: &View) -> io::Resu
 /// Ce qui peut libérer de la place, par catégorie, avec ses plus gros dossiers.
 fn print_cleanup(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> {
     let found = cleanup::find(tree);
-    write!(out, "\n{}", text::CLI_CLEANUP_TITLE)?;
+    write!(out, "\n{}", text::CLI_CLEANUP_TITLE.get())?;
     if found.is_empty() {
-        writeln!(out, " : {}", text::CLI_COPY_NONE)?;
+        writeln!(out, " : {}", text::CLI_COPY_NONE.get())?;
         return Ok(());
     }
     writeln!(
         out,
         " : {} {}",
         view.size(cleanup::total(&found)),
-        text::GUI_CLEAN_TOTAL
+        text::GUI_CLEAN_TOTAL.get()
     )?;
     if let Some(caveat) = cleanup::caveat(&found) {
         writeln!(out, "  {caveat}")?;
@@ -920,7 +934,7 @@ fn print_cleanup(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<(
                 out,
                 "               … {} {}",
                 entry.items.len() - CLEANUP_SHOWN,
-                text::CLI_COPY_MORE
+                text::CLI_COPY_MORE.get()
             )?;
         }
     }
@@ -936,22 +950,22 @@ fn print_copy_time(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result
     writeln!(
         out,
         "\n{} ({}, {} {})",
-        text::CLI_COPY_TIME_TITLE,
+        text::CLI_COPY_TIME_TITLE.get(),
         view.size(volume.bytes),
         scandisk_core::units::format_count(volume.files),
-        text::GUI_ESTIMATE_FILES
+        text::GUI_ESTIMATE_FILES.get()
     )?;
     for (label, rate) in [
-        (text::GUI_ESTIMATE_USB, CopyRate::USB3),
-        (text::GUI_ESTIMATE_NETWORK, CopyRate::NETWORK_1G),
+        (text::GUI_ESTIMATE_USB.get(), CopyRate::USB3),
+        (text::GUI_ESTIMATE_NETWORK.get(), CopyRate::NETWORK_1G),
     ] {
         writeln!(
             out,
             "  {label} ({} {}, {} {}) : {}",
             copy_estimate::format_number(rate.mb_per_s),
-            text::GUI_ESTIMATE_MB_S,
+            text::GUI_ESTIMATE_MB_S.get(),
             copy_estimate::format_number(rate.ms_per_file),
-            text::GUI_ESTIMATE_MS_FILE,
+            text::GUI_ESTIMATE_MS_FILE.get(),
             copy_estimate::format_copy_time(rate.duration(volume))
         )?;
     }
@@ -973,14 +987,14 @@ fn print_top(
             out,
             "\n{} {} {}",
             result.total.files,
-            text::CLI_FILTER_MATCHES,
+            text::CLI_FILTER_MATCHES.get(),
             view.size(result.total.size(view.sort))
         )?;
     }
     if top.is_empty() {
         return Ok(());
     }
-    writeln!(out, "\n{} ({})", text::CLI_TOP_TITLE, top.len())?;
+    writeln!(out, "\n{} ({})", text::CLI_TOP_TITLE.get(), top.len())?;
     for id in top {
         let node = tree.get(id);
         writeln!(

@@ -137,7 +137,7 @@ impl TypesView {
                     label: ext
                         .extension
                         .as_deref()
-                        .map_or_else(|| text::NO_EXTENSION.to_string(), |e| format!(".{e}")),
+                        .map_or_else(|| text::NO_EXTENSION.get().to_string(), |e| format!(".{e}")),
                     total: ext.total,
                     category_row: false,
                     expanded: false,
@@ -166,7 +166,7 @@ impl TypesView {
                     label: ext
                         .extension
                         .as_deref()
-                        .map_or_else(|| text::NO_EXTENSION.to_string(), |e| format!(".{e}")),
+                        .map_or_else(|| text::NO_EXTENSION.get().to_string(), |e| format!(".{e}")),
                     total: ext.total,
                     category_row: false,
                     expanded: false,
@@ -206,8 +206,8 @@ impl TypesView {
             empty_state(
                 ui,
                 Icon::Clock,
-                text::GUI_EMPTY_SCANNING,
-                Some(text::GUI_TYPES_WAIT),
+                text::GUI_EMPTY_SCANNING.get(),
+                Some(text::GUI_TYPES_WAIT.get()),
             );
             return;
         }
@@ -233,7 +233,7 @@ impl TypesView {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(text::GUI_TYPES_SEARCH)
+                    .hint_text(text::GUI_TYPES_SEARCH.get())
                     .desired_width(SEARCH_WIDTH),
             );
             if let Some(stats) = &self.stats {
@@ -241,9 +241,9 @@ impl TypesView {
                     egui::RichText::new(format!(
                         "{} {} {} {}",
                         format_size(stats.total.size(opts.basis), opts.units),
-                        text::GUI_TYPES_SPREAD,
+                        text::GUI_TYPES_SPREAD.get(),
                         stats.categories.len(),
-                        text::GUI_TYPES_COUNT
+                        text::GUI_TYPES_COUNT.get()
                     ))
                     .weak(),
                 );
@@ -251,20 +251,20 @@ impl TypesView {
             // Le chemin de l'analyse est dans la ligne de résumé : seul un sous-dossier
             // est rappelé ici.
             if self.scope != NodeId::ROOT {
-                ui.label(text::GUI_TYPES_SCOPE);
+                ui.label(text::GUI_TYPES_SCOPE.get());
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(tree.path(self.scope).to_string_lossy()).strong(),
                     )
                     .truncate(),
                 );
-                if ui.button(text::GUI_TYPES_WHOLE).clicked() {
+                if ui.button(text::GUI_TYPES_WHOLE.get()).clicked() {
                     self.set_scope(NodeId::ROOT);
                 }
             }
         });
         if self.stats.as_ref().is_some_and(|s| s.categories.is_empty()) {
-            empty_state(ui, Icon::Grid, text::GUI_TYPES_NONE, None);
+            empty_state(ui, Icon::Grid, text::GUI_TYPES_NONE.get(), None);
             return;
         }
         ui.add_space(8.0);
@@ -339,7 +339,7 @@ impl TypesView {
                 category.label(),
                 format_size(total.size(opts.basis), opts.units),
                 format_percent(total.size(opts.basis), whole),
-                text::GUI_TYPES_SHARE_TOOLTIP
+                text::GUI_TYPES_SHARE_TOOLTIP.get()
             ));
         }
     }
@@ -350,15 +350,19 @@ impl TypesView {
         let name_width =
             (ui.available_width() - TYPE_COLUMNS.iter().sum::<f32>()).max(TYPE_NAME_SHORT);
         let size_label = match opts.basis {
-            SizeKind::Logical => text::GUI_COL_SIZE,
-            SizeKind::Allocated => text::GUI_COL_ALLOCATED,
+            SizeKind::Logical => text::GUI_COL_SIZE.get(),
+            SizeKind::Allocated => text::GUI_COL_ALLOCATED.get(),
         };
         header(
             ui,
             name_width,
-            &[size_label, text::GUI_COL_SHARE, text::GUI_COL_FILES],
+            &[
+                size_label,
+                text::GUI_COL_SHARE.get(),
+                text::GUI_COL_FILES.get(),
+            ],
             &TYPE_COLUMNS,
-            text::GUI_COL_TYPE,
+            text::GUI_COL_TYPE.get(),
         );
         egui::ScrollArea::vertical()
             .id_salt("types-table")
@@ -485,7 +489,7 @@ impl TypesView {
     ) {
         let Some(files) = self.files.clone() else {
             ui.add_space(12.0);
-            ui.label(text::GUI_TYPES_PICK);
+            ui.label(text::GUI_TYPES_PICK.get());
             return;
         };
         // En-tête : pastille, nom et taille du type choisi, puis le titre de la liste.
@@ -504,14 +508,14 @@ impl TypesView {
         ui.label(
             egui::RichText::new(format!(
                 "{} ({})",
-                text::GUI_TYPES_FILES_TITLE,
+                text::GUI_TYPES_FILES_TITLE.get(),
                 format::count(files.len() as u64)
             ))
             .small()
             .weak(),
         );
         if files.is_empty() {
-            empty_state(ui, Icon::File, text::GUI_TYPES_EMPTY, None);
+            empty_state(ui, Icon::File, text::GUI_TYPES_EMPTY.get(), None);
             return;
         }
         self.list

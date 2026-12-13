@@ -70,11 +70,11 @@ impl Default for ScanOptions {
 /// l'interrompent jamais : elles sont comptées et marquées sur les nœuds).
 #[derive(Debug, thiserror::Error)]
 pub enum ScanError {
-    #[error("{} {} : {source}", text::ERR_ROOT_UNREADABLE, path.display())]
+    #[error("{} {} : {source}", text::ERR_ROOT_UNREADABLE.get(), path.display())]
     Root { path: PathBuf, source: io::Error },
-    #[error("{} {}", path.display(), text::ERR_NOT_A_DIRECTORY)]
+    #[error("{} {}", path.display(), text::ERR_NOT_A_DIRECTORY.get())]
     NotADirectory { path: PathBuf },
-    #[error("{} : {source}", text::ERR_THREAD)]
+    #[error("{} : {source}", text::ERR_THREAD.get())]
     Thread { source: io::Error },
 }
 

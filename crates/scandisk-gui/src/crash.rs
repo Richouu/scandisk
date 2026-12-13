@@ -10,6 +10,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use scandisk_core::text;
+
 /// Au-delà, le journal repart de zéro (l'ancien est gardé en `.log.old`).
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 
@@ -20,11 +22,11 @@ pub fn install(path: Option<PathBuf>) {
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current();
         let detail = format!(
-            "fil « {} »\n{info}\n{}",
-            thread.name().unwrap_or("sans nom"),
+            "{}\n{info}\n{}",
+            text::crash_thread(thread.name().unwrap_or(text::CRASH_UNNAMED_THREAD.get())),
             Backtrace::force_capture()
         );
-        let saved = record(path.as_deref(), "panique", &detail);
+        let saved = record(path.as_deref(), text::CRASH_PANIC.get(), &detail);
         default(info);
         if thread.name() == Some("main") {
             let text = message(&info.to_string(), saved);
@@ -46,7 +48,7 @@ pub fn record<'a>(path: Option<&'a Path>, kind: &str, detail: &str) -> Option<&'
     match append(path, &entry) {
         Ok(()) => Some(path),
         Err(error) => {
-            eprintln!("journal des plantages {} : {error}", path.display());
+            eprintln!("{}", text::crash_log_failed(path, &error));
             None
         }
     }
@@ -60,21 +62,22 @@ pub fn report_error(path: Option<&Path>, error: &dyn Display) {
 
 /// Écrit l'erreur sur la sortie d'erreur et dans le journal ; renvoie le texte de la boîte.
 fn stop(path: Option<&Path>, error: &dyn Display) -> String {
-    eprintln!("Erreur : {error}");
+    eprintln!("{}", text::error_line(error));
     let detail = error.to_string();
-    let saved = record(path, "arrêt sur erreur", &detail);
+    let saved = record(path, text::CRASH_STOP.get(), &detail);
     message(&detail, saved)
 }
 
 fn message(detail: &str, log: Option<&Path>) -> String {
-    let mut text = format!("ScanDisk n'a pas pu continuer.\n\n{detail}");
+    let mut message = format!("{}\n\n{detail}", text::CRASH_CANNOT_CONTINUE);
     if let Some(log) = log {
-        text.push_str(&format!(
-            "\n\nDétails enregistrés dans :\n{}",
+        message.push_str(&format!(
+            "\n\n{}\n{}",
+            text::CRASH_DETAILS_SAVED,
             log.display()
         ));
     }
-    text
+    message
 }
 
 #[cfg(windows)]

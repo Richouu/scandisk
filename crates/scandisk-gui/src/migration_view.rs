@@ -51,19 +51,19 @@ impl Issue {
 
     fn label(self) -> &'static str {
         match self {
-            Issue::LongPaths => text::COPY_LONG_PATHS,
-            Issue::LargeFiles => text::COPY_LARGE_FILES,
-            Issue::BadNames => text::COPY_BAD_NAMES,
-            Issue::Unreadable => text::COPY_UNREADABLE,
+            Issue::LongPaths => text::COPY_LONG_PATHS.get(),
+            Issue::LargeFiles => text::COPY_LARGE_FILES.get(),
+            Issue::BadNames => text::COPY_BAD_NAMES.get(),
+            Issue::Unreadable => text::COPY_UNREADABLE.get(),
         }
     }
 
     fn hint(self) -> &'static str {
         match self {
-            Issue::LongPaths => text::COPY_LONG_PATHS_HINT,
-            Issue::LargeFiles => text::COPY_LARGE_FILES_HINT,
-            Issue::BadNames => text::COPY_BAD_NAMES_HINT,
-            Issue::Unreadable => text::COPY_UNREADABLE_HINT,
+            Issue::LongPaths => text::COPY_LONG_PATHS_HINT.get(),
+            Issue::LargeFiles => text::COPY_LARGE_FILES_HINT.get(),
+            Issue::BadNames => text::COPY_BAD_NAMES_HINT.get(),
+            Issue::Unreadable => text::COPY_UNREADABLE_HINT.get(),
         }
     }
 
@@ -264,15 +264,15 @@ impl MigrationView {
             empty_state(
                 ui,
                 Icon::Move,
-                text::GUI_EMPTY_SCANNING,
-                Some(text::GUI_COPY_WAIT),
+                text::GUI_EMPTY_SCANNING.get(),
+                Some(text::GUI_COPY_WAIT.get()),
             );
             return;
         }
         ui.horizontal(|ui| {
             for (pane, label) in [
-                (Pane::Before, text::GUI_MIGRATION_BEFORE),
-                (Pane::After, text::GUI_MIGRATION_AFTER),
+                (Pane::Before, text::GUI_MIGRATION_BEFORE.get()),
+                (Pane::After, text::GUI_MIGRATION_AFTER.get()),
             ] {
                 if ui.selectable_label(self.pane == pane, label).clicked() {
                     self.pane = pane;
@@ -287,7 +287,7 @@ impl MigrationView {
         self.estimate(ui, tree, opts, settings.rates);
         ui.add_space(6.0);
         ui.separator();
-        ui.label(egui::RichText::new(text::GUI_COPY_TITLE).strong());
+        ui.label(egui::RichText::new(text::GUI_COPY_TITLE.get()).strong());
         ui.add_space(4.0);
         let issues = self
             .issues
@@ -297,8 +297,8 @@ impl MigrationView {
             empty_state(
                 ui,
                 Icon::Check,
-                text::GUI_COPY_NONE,
-                Some(text::GUI_COPY_NONE_DETAIL),
+                text::GUI_COPY_NONE.get(),
+                Some(text::GUI_COPY_NONE_DETAIL.get()),
             );
             return;
         }
@@ -327,7 +327,7 @@ impl MigrationView {
             ui.vertical(|ui| match self.selected {
                 None => {
                     ui.add_space(12.0);
-                    ui.label(text::GUI_COPY_PICK);
+                    ui.label(text::GUI_COPY_PICK.get());
                 }
                 Some(issue) => {
                     let items = issue.items(&issues);
@@ -359,11 +359,11 @@ impl MigrationView {
     ) {
         let children = sorted_children(tree, NodeId::ROOT, SizeKind::Logical);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(text::GUI_ESTIMATE_TITLE).strong());
-            if ui.small_button(text::GUI_ESTIMATE_ALL).clicked() {
+            ui.label(egui::RichText::new(text::GUI_ESTIMATE_TITLE.get()).strong());
+            if ui.small_button(text::GUI_ESTIMATE_ALL.get()).clicked() {
                 self.excluded.clear();
             }
-            if ui.small_button(text::GUI_ESTIMATE_NONE).clicked() {
+            if ui.small_button(text::GUI_ESTIMATE_NONE.get()).clicked() {
                 self.excluded = children.iter().copied().collect();
             }
         });
@@ -405,24 +405,24 @@ impl MigrationView {
         ui.add_space(4.0);
         ui.label(format!(
             "{} : {} · {} {} · {} {}",
-            text::GUI_ESTIMATE_SELECTION,
+            text::GUI_ESTIMATE_SELECTION.get(),
             format_size(chosen.bytes, opts.units),
             format::count(chosen.files),
-            text::GUI_ESTIMATE_FILES,
+            text::GUI_ESTIMATE_FILES.get(),
             format::count(chosen.dirs),
-            text::GUI_ESTIMATE_DIRS,
+            text::GUI_ESTIMATE_DIRS.get(),
         ));
         for (label, rate) in [
-            (text::GUI_ESTIMATE_USB, rates[0]),
-            (text::GUI_ESTIMATE_NETWORK, rates[1]),
+            (text::GUI_ESTIMATE_USB.get(), rates[0]),
+            (text::GUI_ESTIMATE_NETWORK.get(), rates[1]),
         ] {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!(
                     "{label} ({} {}, {} {}) :",
                     copy_estimate::format_number(rate.mb_per_s),
-                    text::GUI_ESTIMATE_MB_S,
+                    text::GUI_ESTIMATE_MB_S.get(),
                     copy_estimate::format_number(rate.ms_per_file),
-                    text::GUI_ESTIMATE_MS_FILE,
+                    text::GUI_ESTIMATE_MS_FILE.get(),
                 ));
                 ui.label(
                     egui::RichText::new(copy_estimate::format_copy_time(rate.duration(chosen)))
@@ -430,7 +430,11 @@ impl MigrationView {
                 );
             });
         }
-        ui.label(egui::RichText::new(text::GUI_ESTIMATE_HINT).weak().small());
+        ui.label(
+            egui::RichText::new(text::GUI_ESTIMATE_HINT.get())
+                .weak()
+                .small(),
+        );
     }
 
     /// Volet « Après la copie » : choix de la copie, option du contenu, vérification et
@@ -442,11 +446,12 @@ impl MigrationView {
         opts: DisplayOptions,
         scan_options: &ScanOptions,
     ) {
-        ui.label(egui::RichText::new(text::GUI_CHECK_INTRO).weak());
+        ui.label(egui::RichText::new(text::GUI_CHECK_INTRO.get()).weak());
         ui.add_space(4.0);
         let running = self.check_job.is_some();
         ui.horizontal(|ui| {
-            if icons::button_enabled(ui, !running, Icon::FolderOpen, text::GUI_CHECK_PICK).clicked()
+            if icons::button_enabled(ui, !running, Icon::FolderOpen, text::GUI_CHECK_PICK.get())
+                .clicked()
             {
                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
                     self.copy_root = Some(path);
@@ -455,25 +460,25 @@ impl MigrationView {
             let shown = self
                 .copy_root
                 .as_ref()
-                .map_or(text::GUI_CHECK_NO_COPY.to_string(), |p| {
+                .map_or(text::GUI_CHECK_NO_COPY.get().to_string(), |p| {
                     p.display().to_string()
                 });
             ui.add(egui::Label::new(shown).truncate());
         });
         ui.add_enabled(
             !running,
-            egui::Checkbox::new(&mut self.verify_content, text::GUI_CHECK_CONTENT),
+            egui::Checkbox::new(&mut self.verify_content, text::GUI_CHECK_CONTENT.get()),
         );
         ui.horizontal(|ui| {
             if running {
-                if icons::button(ui, Icon::Stop, text::GUI_CHECK_STOP).clicked() {
+                if icons::button(ui, Icon::Stop, text::GUI_CHECK_STOP.get()).clicked() {
                     self.stop_check();
                 }
             } else if icons::button_enabled(
                 ui,
                 self.copy_root.is_some(),
                 Icon::Check,
-                text::GUI_CHECK_RUN,
+                text::GUI_CHECK_RUN.get(),
             )
             .clicked()
             {
@@ -487,14 +492,14 @@ impl MigrationView {
                 let p = job.scan.snapshot();
                 format!(
                     "{} : {} {}",
-                    text::GUI_CHECK_SCANNING,
+                    text::GUI_CHECK_SCANNING.get(),
                     format::count(p.files + p.dirs),
-                    text::GUI_CHECK_ITEMS
+                    text::GUI_CHECK_ITEMS.get()
                 )
             } else {
                 format!(
                     "{} : {} / {}",
-                    text::GUI_CHECK_READING,
+                    text::GUI_CHECK_READING.get(),
                     format::count(job.done.load(Ordering::Relaxed)),
                     format::count(total)
                 )
@@ -514,27 +519,27 @@ impl MigrationView {
             Ok(check) => check.clone(),
             Err(error) => {
                 ui.label(
-                    egui::RichText::new(format!("{} : {error}", text::GUI_CHECK_FAILED))
+                    egui::RichText::new(format!("{} : {error}", text::GUI_CHECK_FAILED.get()))
                         .color(ui.visuals().error_fg_color),
                 );
                 return;
             }
         };
         let verdict = if check.is_complete() {
-            text::GUI_CHECK_COMPLETE
+            text::GUI_CHECK_COMPLETE.get()
         } else {
-            text::GUI_CHECK_INCOMPLETE
+            text::GUI_CHECK_INCOMPLETE.get()
         };
         let method = if check.content_checked {
-            text::GUI_CHECK_BY_CONTENT
+            text::GUI_CHECK_BY_CONTENT.get()
         } else {
-            text::GUI_CHECK_BY_SIZE_DATE
+            text::GUI_CHECK_BY_SIZE_DATE.get()
         };
         ui.label(
             egui::RichText::new(format!(
                 "{verdict} · {} {} · {method}",
                 format::count(check.compared),
-                text::GUI_CHECK_COMPARED,
+                text::GUI_CHECK_COMPARED.get(),
             ))
             .strong(),
         );
@@ -545,7 +550,7 @@ impl MigrationView {
         );
         ui.add_space(6.0);
         if check.is_identical() {
-            empty_state(ui, Icon::Check, text::GUI_CHECK_IDENTICAL, None);
+            empty_state(ui, Icon::Check, text::GUI_CHECK_IDENTICAL.get(), None);
             return;
         }
         let total_width = ui.available_width();
@@ -565,9 +570,9 @@ impl MigrationView {
                     header(
                         ui,
                         label_width,
-                        &[text::GUI_COL_ITEMS],
+                        &[text::GUI_COL_ITEMS.get()],
                         &COLUMNS,
-                        text::GUI_COL_GAP,
+                        text::GUI_COL_GAP.get(),
                     );
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for kind in Mismatch::ALL {
@@ -602,9 +607,9 @@ impl MigrationView {
         header(
             ui,
             label_width,
-            &[text::GUI_COL_ITEMS],
+            &[text::GUI_COL_ITEMS.get()],
             &COLUMNS,
-            text::GUI_COL_PROBLEM,
+            text::GUI_COL_PROBLEM.get(),
         );
         ui.spacing_mut().item_spacing.y = 0.0;
         for issue in Issue::ALL {
@@ -697,7 +702,7 @@ fn entries(ui: &mut egui::Ui, kind: Mismatch, items: &[Entry], opts: DisplayOpti
                 format!(
                     "{size} · {} {}",
                     format::count(s.files),
-                    text::GUI_ESTIMATE_FILES
+                    text::GUI_ESTIMATE_FILES.get()
                 )
             } else {
                 size
@@ -712,9 +717,9 @@ fn entries(ui: &mut egui::Ui, kind: Mismatch, items: &[Entry], opts: DisplayOpti
                 .striped(true)
                 .num_columns(3)
                 .show(ui, |ui| {
-                    ui.label(egui::RichText::new(text::GUI_CHECK_COL_PATH).weak());
-                    ui.label(egui::RichText::new(text::GUI_CHECK_COL_SOURCE).weak());
-                    ui.label(egui::RichText::new(text::GUI_CHECK_COL_COPY).weak());
+                    ui.label(egui::RichText::new(text::GUI_CHECK_COL_PATH.get()).weak());
+                    ui.label(egui::RichText::new(text::GUI_CHECK_COL_SOURCE.get()).weak());
+                    ui.label(egui::RichText::new(text::GUI_CHECK_COL_COPY.get()).weak());
                     ui.end_row();
                     for entry in items.iter().take(CHECK_ROWS_SHOWN) {
                         let mut path = entry.path.display().to_string();
@@ -735,7 +740,7 @@ fn entries(ui: &mut egui::Ui, kind: Mismatch, items: &[Entry], opts: DisplayOpti
                     egui::RichText::new(format!(
                         "… {} {}",
                         format::count((items.len() - CHECK_ROWS_SHOWN) as u64),
-                        text::CLI_COPY_MORE
+                        text::CLI_COPY_MORE.get()
                     ))
                     .weak(),
                 );

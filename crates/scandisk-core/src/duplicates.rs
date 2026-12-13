@@ -95,9 +95,9 @@ pub enum Stage {
 impl Stage {
     pub fn label(self) -> &'static str {
         match self {
-            Stage::Partial => text::DUP_STAGE_PARTIAL,
-            Stage::Full => text::DUP_STAGE_FULL,
-            Stage::Done => text::DUP_STAGE_DONE,
+            Stage::Partial => text::DUP_STAGE_PARTIAL.get(),
+            Stage::Full => text::DUP_STAGE_FULL.get(),
+            Stage::Done => text::DUP_STAGE_DONE.get(),
         }
     }
 }
@@ -193,7 +193,7 @@ fn hash_file(
 ) -> io::Result<[u8; 32]> {
     let mut file = File::open(path)?;
     if file.metadata()?.len() != expected {
-        return Err(io::Error::other("taille modifiée depuis le scan"));
+        return Err(io::Error::other(text::DUP_ERR_SIZE_CHANGED.get()));
     }
     let mut hasher = blake3::Hasher::new();
     let mut buffer = vec![0u8; limit.unwrap_or(READ_BUFFER).min(READ_BUFFER)];

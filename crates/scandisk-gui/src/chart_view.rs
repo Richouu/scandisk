@@ -216,8 +216,8 @@ impl ChartView {
                 area,
                 ui.visuals(),
                 Icon::Clock,
-                text::GUI_EMPTY_SCANNING,
-                Some(text::GUI_CHART_TYPES_WAIT),
+                text::GUI_EMPTY_SCANNING.get(),
+                Some(text::GUI_CHART_TYPES_WAIT.get()),
             );
             return;
         }
@@ -237,8 +237,8 @@ impl ChartView {
                 area,
                 ui.visuals(),
                 Icon::FolderOpen,
-                text::GUI_EMPTY_NOTHING,
-                Some(text::GUI_EMPTY_NOTHING_DETAIL),
+                text::GUI_EMPTY_NOTHING.get(),
+                Some(text::GUI_EMPTY_NOTHING_DETAIL.get()),
             );
             return;
         }
@@ -371,7 +371,7 @@ impl ChartView {
     ) {
         let second_line = ui.horizontal(|ui| {
             if let Some(parent) = tree.get(folder).parent()
-                && icons::icon_button(ui, Icon::Up, text::GUI_CHART_PARENT_HINT).clicked()
+                && icons::icon_button(ui, Icon::Up, text::GUI_CHART_PARENT_HINT.get()).clicked()
             {
                 events.push(ChartEvent::Select(parent));
             }
@@ -379,9 +379,13 @@ impl ChartView {
                 (
                     ChartMode::Folders,
                     Icon::Folder,
-                    text::GUI_CHART_MODE_FOLDERS,
+                    text::GUI_CHART_MODE_FOLDERS.get(),
                 ),
-                (ChartMode::Types, Icon::Grid, text::GUI_CHART_MODE_TYPES),
+                (
+                    ChartMode::Types,
+                    Icon::Grid,
+                    text::GUI_CHART_MODE_TYPES.get(),
+                ),
             ] {
                 if icons::selectable(ui, self.mode == mode, icon, label).clicked() {
                     self.mode = mode;
@@ -389,8 +393,8 @@ impl ChartView {
             }
             ui.add_space(6.0);
             let basis = match opts.basis {
-                SizeKind::Logical => text::GUI_CHART_LOGICAL,
-                SizeKind::Allocated => text::GUI_CHART_ALLOCATED,
+                SizeKind::Logical => text::GUI_CHART_LOGICAL.get(),
+                SizeKind::Allocated => text::GUI_CHART_ALLOCATED.get(),
             };
             // Chemin coupé s'il est trop long : la taille de référence et la case de
             // l'espace libre restent visibles, et le panneau garde sa largeur.
@@ -407,7 +411,7 @@ impl ChartView {
             let spacing = ui.spacing().item_spacing.x;
             let mut reserved = width_of(ui, basis) + spacing;
             if can_show_free {
-                reserved += width_of(ui, text::GUI_CHART_SHOW_FREE)
+                reserved += width_of(ui, text::GUI_CHART_SHOW_FREE.get())
                     + ui.spacing().icon_width
                     + ui.spacing().icon_spacing
                     + spacing;
@@ -443,7 +447,7 @@ impl ChartView {
     fn basis_and_free_toggle(&mut self, ui: &mut egui::Ui, basis: &str, can_show_free: bool) {
         ui.label(egui::RichText::new(basis).weak());
         self.free_toggle = can_show_free.then(|| {
-            ui.checkbox(&mut self.show_free, text::GUI_CHART_SHOW_FREE)
+            ui.checkbox(&mut self.show_free, text::GUI_CHART_SHOW_FREE.get())
                 .rect
         });
     }
@@ -570,14 +574,18 @@ impl ChartView {
                 match placed.item {
                     Item::Folder(SliceKind::Node(id)) => {
                         ui.label(egui::RichText::new(tree.path(id).to_string_lossy()).weak());
-                        ui.label(egui::RichText::new(text::GUI_CHART_HINT).small().weak());
+                        ui.label(
+                            egui::RichText::new(text::GUI_CHART_HINT.get())
+                                .small()
+                                .weak(),
+                        );
                     }
                     Item::Folder(SliceKind::Unscanned) => {
-                        ui.label(egui::RichText::new(text::GUI_CHART_UNSCANNED_HINT).weak());
+                        ui.label(egui::RichText::new(text::GUI_CHART_UNSCANNED_HINT.get()).weak());
                     }
                     Item::Type(_) | Item::OtherTypes { .. } => {
                         ui.label(
-                            egui::RichText::new(text::GUI_CHART_TYPE_HINT)
+                            egui::RichText::new(text::GUI_CHART_TYPE_HINT.get())
                                 .small()
                                 .weak(),
                         );
@@ -603,22 +611,22 @@ fn label_lines(tree: &Tree, placed: &Placed, total: u64, opts: DisplayOptions) -
     let name = match placed.item {
         Item::Folder(SliceKind::Node(id)) => tree.get(id).name().to_string_lossy().into_owned(),
         Item::Folder(SliceKind::Files { count }) => {
-            format!("[{} {}]", format::count(count), text::GUI_CHART_FILES)
+            format!("[{} {}]", format::count(count), text::GUI_CHART_FILES.get())
         }
         Item::Folder(SliceKind::Others { count }) => format!(
             "{} ({} {})",
-            text::GUI_CHART_OTHERS,
+            text::GUI_CHART_OTHERS.get(),
             format::count(count),
-            text::GUI_CHART_ITEMS
+            text::GUI_CHART_ITEMS.get()
         ),
-        Item::Folder(SliceKind::Unscanned) => text::GUI_CHART_UNSCANNED.to_string(),
-        Item::Folder(SliceKind::Free) => text::GUI_CHART_FREE.to_string(),
+        Item::Folder(SliceKind::Unscanned) => text::GUI_CHART_UNSCANNED.get().to_string(),
+        Item::Folder(SliceKind::Free) => text::GUI_CHART_FREE.get().to_string(),
         Item::Type(category) => category.label().to_string(),
         Item::OtherTypes { count } => format!(
             "{} ({} {})",
-            text::GUI_CHART_OTHER_TYPES,
+            text::GUI_CHART_OTHER_TYPES.get(),
             format::count(count),
-            text::GUI_CHART_TYPES_WORD
+            text::GUI_CHART_TYPES_WORD.get()
         ),
     };
     let value = format!(

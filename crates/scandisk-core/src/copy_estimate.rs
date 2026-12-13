@@ -90,7 +90,7 @@ pub fn volume(tree: &Tree, ids: impl IntoIterator<Item = NodeId>) -> Volume {
 pub fn format_copy_time(duration: Duration) -> String {
     let secs = duration.as_secs_f64();
     if secs < 60.0 {
-        return text::COPY_TIME_UNDER_A_MINUTE.to_string();
+        return text::COPY_TIME_UNDER_A_MINUTE.get().to_string();
     }
     let minutes = (secs / 60.0).ceil() as u64;
     match (minutes / 60, minutes % 60) {
@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn copy_times_read_like_a_schedule() {
         let t = |secs| format_copy_time(Duration::from_secs(secs));
-        assert_eq!(t(59), text::COPY_TIME_UNDER_A_MINUTE);
+        assert_eq!(t(59), text::COPY_TIME_UNDER_A_MINUTE.get());
         assert_eq!(t(60), "1 min");
         assert_eq!(t(61), "2 min");
         assert_eq!(t(3_599), "1 h 00");

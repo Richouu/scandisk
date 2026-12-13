@@ -31,12 +31,12 @@ const FLAG_IDS: &[(NodeFlags, &str)] = &[
 /// Libellés affichés (CSV, CLI) des indicateurs autres que « dossier ».
 pub fn flag_labels(flags: NodeFlags) -> Vec<&'static str> {
     [
-        (NodeFlags::LINK, text::FLAG_LINK),
-        (NodeFlags::ERROR, text::FLAG_ERROR),
-        (NodeFlags::MOUNT_POINT, text::FLAG_MOUNT_POINT),
-        (NodeFlags::HARDLINK_DUP, text::FLAG_HARDLINK_DUP),
-        (NodeFlags::CLOUD, text::FLAG_CLOUD),
-        (NodeFlags::SKIPPED, text::FLAG_SKIPPED),
+        (NodeFlags::LINK, text::FLAG_LINK.get()),
+        (NodeFlags::ERROR, text::FLAG_ERROR.get()),
+        (NodeFlags::MOUNT_POINT, text::FLAG_MOUNT_POINT.get()),
+        (NodeFlags::HARDLINK_DUP, text::FLAG_HARDLINK_DUP.get()),
+        (NodeFlags::CLOUD, text::FLAG_CLOUD.get()),
+        (NodeFlags::SKIPPED, text::FLAG_SKIPPED.get()),
     ]
     .into_iter()
     .filter(|(f, _)| flags.contains(*f))
@@ -157,7 +157,7 @@ pub fn write_csv<W: Write>(
     let mut out = csv::WriterBuilder::new()
         .delimiter(b';')
         .from_writer(writer);
-    out.write_record(text::CSV_HEADERS)?;
+    out.write_record(text::CSV_HEADERS.get())?;
     let origin = [
         machine.computer_label().to_string(),
         machine.session_label(),
@@ -185,11 +185,11 @@ fn write_csv_row<W: Write>(
 ) -> csv::Result<()> {
     let node = tree.get(id);
     let kind = if node.flags.contains(NodeFlags::LINK) {
-        text::KIND_LINK
+        text::KIND_LINK.get()
     } else if node.is_dir() {
-        text::KIND_DIR
+        text::KIND_DIR.get()
     } else {
-        text::KIND_FILE
+        text::KIND_FILE.get()
     };
     let modified = node
         .modified_secs()

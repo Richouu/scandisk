@@ -18,11 +18,11 @@ const TWO_COLUMNS_FROM: f32 = 1000.0;
 
 pub(crate) fn kind_label(kind: VolumeKind) -> (Icon, &'static str) {
     match kind {
-        VolumeKind::Fixed => (Icon::Drive, text::GUI_KIND_FIXED),
-        VolumeKind::Removable => (Icon::Usb, text::GUI_KIND_REMOVABLE),
-        VolumeKind::Network => (Icon::Network, text::GUI_KIND_NETWORK),
-        VolumeKind::Optical => (Icon::Optical, text::GUI_KIND_OPTICAL),
-        VolumeKind::Other => (Icon::Drive, text::GUI_KIND_OTHER),
+        VolumeKind::Fixed => (Icon::Drive, text::GUI_KIND_FIXED.get()),
+        VolumeKind::Removable => (Icon::Usb, text::GUI_KIND_REMOVABLE.get()),
+        VolumeKind::Network => (Icon::Network, text::GUI_KIND_NETWORK.get()),
+        VolumeKind::Optical => (Icon::Optical, text::GUI_KIND_OPTICAL.get()),
+        VolumeKind::Other => (Icon::Drive, text::GUI_KIND_OTHER.get()),
     }
 }
 
@@ -67,27 +67,31 @@ pub fn show(
     ui.add_space(14.0);
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.label(egui::RichText::new(text::GUI_APP_TITLE).size(26.0).strong());
-            ui.label(egui::RichText::new(text::GUI_HOME_SUBTITLE).weak());
+            ui.label(
+                egui::RichText::new(text::GUI_APP_TITLE.get())
+                    .size(26.0)
+                    .strong(),
+            );
+            ui.label(egui::RichText::new(text::GUI_HOME_SUBTITLE.get()).weak());
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icons::button(ui, Icon::Refresh, text::GUI_HOME_REFRESH).clicked() {
+            if icons::button(ui, Icon::Refresh, text::GUI_HOME_REFRESH.get()).clicked() {
                 action = Some(HomeAction::Refresh);
             }
         });
     });
     ui.add_space(14.0);
-    ui.label(egui::RichText::new(text::GUI_HOME_TITLE).size(16.0));
+    ui.label(egui::RichText::new(text::GUI_HOME_TITLE.get()).size(16.0));
     ui.add_space(8.0);
     let Some(volumes) = volumes else {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(text::GUI_HOME_LOADING);
+            ui.label(text::GUI_HOME_LOADING.get());
         });
         return action;
     };
     if volumes.is_empty() {
-        crate::view::empty_state(ui, Icon::Drive, text::GUI_HOME_NONE, None);
+        crate::view::empty_state(ui, Icon::Drive, text::GUI_HOME_NONE.get(), None);
         return action;
     }
     egui::ScrollArea::vertical()
@@ -205,7 +209,7 @@ fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, size: Vec2) -> Opti
                 format!(
                     "{} {}",
                     format_percent(used, space.total),
-                    text::GUI_VOLUME_USED
+                    text::GUI_VOLUME_USED.get()
                 ),
                 FontId::proportional(13.0),
                 visuals.strong_text_color(),
@@ -216,7 +220,7 @@ fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, size: Vec2) -> Opti
                 format!(
                     "{} {} {}",
                     format_size(space.free, units),
-                    text::GUI_VOLUME_FREE_OF,
+                    text::GUI_VOLUME_FREE_OF.get(),
                     format_size(space.total, units)
                 ),
                 FontId::proportional(12.5),
@@ -227,7 +231,7 @@ fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, size: Vec2) -> Opti
             painter.text(
                 Pos2::new(bar.right(), rect.center().y),
                 Align2::RIGHT_CENTER,
-                text::GUI_VOLUME_UNKNOWN,
+                text::GUI_VOLUME_UNKNOWN.get(),
                 FontId::proportional(12.5),
                 visuals.weak_text_color(),
             );
@@ -256,7 +260,7 @@ fn chips(
     let label = painter.text(
         Pos2::new(left, y),
         Align2::LEFT_CENTER,
-        text::GUI_VOLUME_ALSO,
+        text::GUI_VOLUME_ALSO.get(),
         font.clone(),
         visuals.weak_text_color(),
     );

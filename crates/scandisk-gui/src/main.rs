@@ -57,8 +57,8 @@ fn main() -> ExitCode {
         Err(eframe::Error::Wgpu(first)) if cfg!(windows) => {
             crash::record(
                 crash_log.as_deref(),
-                "repli sur le rendu logiciel",
-                &format!("première tentative : {first}"),
+                text::CRASH_FALLBACK.get(),
+                &text::crash_first_attempt(&first),
             );
             match start(Rendering::Software) {
                 Ok(()) => return ExitCode::SUCCESS,
@@ -92,7 +92,7 @@ impl Rendering {
                     .iter()
                     .find(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu)
                     .cloned()
-                    .ok_or_else(|| "aucun adaptateur logiciel DirectX 12".to_owned())
+                    .ok_or_else(|| text::CRASH_NO_SOFTWARE_ADAPTER.get().to_owned())
             }));
             options.wgpu_setup = WgpuSetup::CreateNew(setup);
         }
@@ -117,7 +117,7 @@ fn start(rendering: Rendering) -> eframe::Result {
     let prefs = prefs::Prefs::load();
     let (size, position) = window::initial(&prefs);
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title(text::GUI_APP_TITLE)
+        .with_title(text::GUI_APP_TITLE.get())
         .with_app_id("org.scandisk.ScanDisk")
         .with_inner_size(size)
         .with_min_inner_size(window::MIN_SIZE)
@@ -132,7 +132,7 @@ fn start(rendering: Rendering) -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        text::GUI_APP_TITLE,
+        text::GUI_APP_TITLE.get(),
         options,
         Box::new(move |cc| {
             style::apply(&cc.egui_ctx);

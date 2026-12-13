@@ -62,47 +62,47 @@ impl Category {
 
     pub fn label(self) -> &'static str {
         match self {
-            Category::Temp => text::CLEAN_TEMP,
-            Category::BrowserCache => text::CLEAN_BROWSERS,
-            Category::TeamsCache => text::CLEAN_TEAMS,
-            Category::RecycleBin => text::CLEAN_RECYCLE_BIN,
-            Category::WindowsOld => text::CLEAN_WINDOWS_OLD,
-            Category::WindowsUpdate => text::CLEAN_UPDATES,
-            Category::RestorePoints => text::CLEAN_RESTORE_POINTS,
-            Category::AppCache => text::CLEAN_APP_CACHE,
-            Category::PackageCache => text::CLEAN_PACKAGES,
-            Category::Journal => text::CLEAN_JOURNAL,
+            Category::Temp => text::CLEAN_TEMP.get(),
+            Category::BrowserCache => text::CLEAN_BROWSERS.get(),
+            Category::TeamsCache => text::CLEAN_TEAMS.get(),
+            Category::RecycleBin => text::CLEAN_RECYCLE_BIN.get(),
+            Category::WindowsOld => text::CLEAN_WINDOWS_OLD.get(),
+            Category::WindowsUpdate => text::CLEAN_UPDATES.get(),
+            Category::RestorePoints => text::CLEAN_RESTORE_POINTS.get(),
+            Category::AppCache => text::CLEAN_APP_CACHE.get(),
+            Category::PackageCache => text::CLEAN_PACKAGES.get(),
+            Category::Journal => text::CLEAN_JOURNAL.get(),
         }
     }
 
     pub fn hint(self) -> &'static str {
         match self {
-            Category::Temp => text::CLEAN_TEMP_HINT,
-            Category::BrowserCache => text::CLEAN_BROWSERS_HINT,
-            Category::TeamsCache => text::CLEAN_TEAMS_HINT,
-            Category::RecycleBin => text::CLEAN_RECYCLE_BIN_HINT,
-            Category::WindowsOld => text::CLEAN_WINDOWS_OLD_HINT,
-            Category::WindowsUpdate => text::CLEAN_UPDATES_HINT,
-            Category::RestorePoints => text::CLEAN_RESTORE_POINTS_HINT,
-            Category::AppCache => text::CLEAN_APP_CACHE_HINT,
-            Category::PackageCache => text::CLEAN_PACKAGES_HINT,
-            Category::Journal => text::CLEAN_JOURNAL_HINT,
+            Category::Temp => text::CLEAN_TEMP_HINT.get(),
+            Category::BrowserCache => text::CLEAN_BROWSERS_HINT.get(),
+            Category::TeamsCache => text::CLEAN_TEAMS_HINT.get(),
+            Category::RecycleBin => text::CLEAN_RECYCLE_BIN_HINT.get(),
+            Category::WindowsOld => text::CLEAN_WINDOWS_OLD_HINT.get(),
+            Category::WindowsUpdate => text::CLEAN_UPDATES_HINT.get(),
+            Category::RestorePoints => text::CLEAN_RESTORE_POINTS_HINT.get(),
+            Category::AppCache => text::CLEAN_APP_CACHE_HINT.get(),
+            Category::PackageCache => text::CLEAN_PACKAGES_HINT.get(),
+            Category::Journal => text::CLEAN_JOURNAL_HINT.get(),
         }
     }
 
     /// Marche à suivre, en une ligne (rapports).
     pub fn action(self) -> &'static str {
         match self {
-            Category::Temp => text::CLEAN_TEMP_ACTION,
-            Category::BrowserCache => text::CLEAN_BROWSERS_ACTION,
-            Category::TeamsCache => text::CLEAN_TEAMS_ACTION,
-            Category::RecycleBin => text::CLEAN_RECYCLE_BIN_ACTION,
-            Category::WindowsOld => text::CLEAN_WINDOWS_OLD_ACTION,
-            Category::WindowsUpdate => text::CLEAN_UPDATES_ACTION,
-            Category::RestorePoints => text::CLEAN_RESTORE_POINTS_ACTION,
-            Category::AppCache => text::CLEAN_APP_CACHE_ACTION,
-            Category::PackageCache => text::CLEAN_PACKAGES_ACTION,
-            Category::Journal => text::CLEAN_JOURNAL_ACTION,
+            Category::Temp => text::CLEAN_TEMP_ACTION.get(),
+            Category::BrowserCache => text::CLEAN_BROWSERS_ACTION.get(),
+            Category::TeamsCache => text::CLEAN_TEAMS_ACTION.get(),
+            Category::RecycleBin => text::CLEAN_RECYCLE_BIN_ACTION.get(),
+            Category::WindowsOld => text::CLEAN_WINDOWS_OLD_ACTION.get(),
+            Category::WindowsUpdate => text::CLEAN_UPDATES_ACTION.get(),
+            Category::RestorePoints => text::CLEAN_RESTORE_POINTS_ACTION.get(),
+            Category::AppCache => text::CLEAN_APP_CACHE_ACTION.get(),
+            Category::PackageCache => text::CLEAN_PACKAGES_ACTION.get(),
+            Category::Journal => text::CLEAN_JOURNAL_ACTION.get(),
         }
     }
 
@@ -257,9 +257,9 @@ pub fn headline(found: &[Found], units: UnitSystem) -> String {
         .collect();
     let mut line = format!(
         "{} {}, {} : {}.",
-        text::REPORT_RECO_CAN_FREE,
+        text::REPORT_RECO_CAN_FREE.get(),
         format_size(total(found), units),
-        text::REPORT_RECO_TO_CHECK,
+        text::REPORT_RECO_TO_CHECK.get(),
         parts.join(", ")
     );
     if let Some(caveat) = caveat(found) {
@@ -275,7 +275,7 @@ pub fn caveat(found: &[Found]) -> Option<&'static str> {
     found
         .iter()
         .any(|f| matches!(f.category, Category::WindowsOld | Category::RestorePoints))
-        .then_some(text::CLEAN_NO_GOING_BACK)
+        .then_some(text::CLEAN_NO_GOING_BACK.get())
 }
 
 /// Total de ce qui peut partir.
@@ -298,9 +298,9 @@ pub enum Shortcut {
 impl Shortcut {
     pub fn label(self) -> &'static str {
         match self {
-            Shortcut::Uninstall => text::SHORTCUT_UNINSTALL,
-            Shortcut::DiskCleanup => text::SHORTCUT_DISK_CLEANUP,
-            Shortcut::FreeUpSpace => text::SHORTCUT_FREE_UP_SPACE,
+            Shortcut::Uninstall => text::SHORTCUT_UNINSTALL.get(),
+            Shortcut::DiskCleanup => text::SHORTCUT_DISK_CLEANUP.get(),
+            Shortcut::FreeUpSpace => text::SHORTCUT_FREE_UP_SPACE.get(),
         }
     }
 }
@@ -499,7 +499,7 @@ pub(crate) mod tests {
         assert_eq!(total(&find(&disk)), 7130);
         let headline = headline(&find(&disk), UnitSystem::Decimal);
         assert!(
-            headline.starts_with(&format!("{} 7,1 Ko", text::REPORT_RECO_CAN_FREE)),
+            headline.starts_with(&format!("{} 7,1 Ko", text::REPORT_RECO_CAN_FREE.get())),
             "{headline}"
         );
         assert!(headline.contains("Corbeille 400 o"), "{headline}");
@@ -513,11 +513,14 @@ pub(crate) mod tests {
         let found = find(&disk);
         let headline = headline(&found, UnitSystem::Decimal);
         assert!(!headline.contains("sans risque"), "{headline}");
-        assert!(headline.ends_with(text::CLEAN_NO_GOING_BACK), "{headline}");
-        assert_eq!(caveat(&found), Some(text::CLEAN_NO_GOING_BACK));
+        assert!(
+            headline.ends_with(text::CLEAN_NO_GOING_BACK.get()),
+            "{headline}"
+        );
+        assert_eq!(caveat(&found), Some(text::CLEAN_NO_GOING_BACK.get()));
         assert_eq!(caveat(&[]), None);
-        assert!(!text::GUI_CLEAN_TOTAL.contains("sans risque"));
-        assert!(!text::CLI_ARG_CLEANUP.contains("sans risque"));
+        assert!(!text::GUI_CLEAN_TOTAL.get().contains("sans risque"));
+        assert!(!text::CLI_ARG_CLEANUP.get().contains("sans risque"));
     }
 
     #[test]

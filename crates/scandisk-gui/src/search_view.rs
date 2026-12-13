@@ -42,12 +42,12 @@ impl DatePreset {
 
     fn label(self) -> &'static str {
         match self {
-            DatePreset::Any => text::GUI_DATE_ANY,
-            DatePreset::NewerMonth => text::GUI_DATE_NEWER_MONTH,
-            DatePreset::NewerSixMonths => text::GUI_DATE_NEWER_6M,
-            DatePreset::OlderSixMonths => text::GUI_DATE_OLDER_6M,
-            DatePreset::OlderYear => text::GUI_DATE_OLDER_1Y,
-            DatePreset::OlderThreeYears => text::GUI_DATE_OLDER_3Y,
+            DatePreset::Any => text::GUI_DATE_ANY.get(),
+            DatePreset::NewerMonth => text::GUI_DATE_NEWER_MONTH.get(),
+            DatePreset::NewerSixMonths => text::GUI_DATE_NEWER_6M.get(),
+            DatePreset::OlderSixMonths => text::GUI_DATE_OLDER_6M.get(),
+            DatePreset::OlderYear => text::GUI_DATE_OLDER_1Y.get(),
+            DatePreset::OlderThreeYears => text::GUI_DATE_OLDER_3Y.get(),
         }
     }
 
@@ -111,8 +111,8 @@ impl SearchView {
             empty_state(
                 ui,
                 Icon::Clock,
-                text::GUI_EMPTY_SCANNING,
-                Some(text::GUI_SEARCH_WAIT),
+                text::GUI_EMPTY_SCANNING.get(),
+                Some(text::GUI_SEARCH_WAIT.get()),
             );
             return;
         }
@@ -134,8 +134,8 @@ impl SearchView {
             empty_state(
                 ui,
                 Icon::Search,
-                text::GUI_SEARCH_NONE,
-                Some(text::GUI_SEARCH_NONE_DETAIL),
+                text::GUI_SEARCH_NONE.get(),
+                Some(text::GUI_SEARCH_NONE_DETAIL.get()),
             );
             return;
         }
@@ -146,7 +146,7 @@ impl SearchView {
                 egui::RichText::new(format!(
                     "{} {} · {}",
                     format::count(self.result.total.files),
-                    text::GUI_SEARCH_RESULT,
+                    text::GUI_SEARCH_RESULT.get(),
                     format_size(found, opts.units),
                 ))
                 .strong()
@@ -156,9 +156,9 @@ impl SearchView {
                 egui::RichText::new(format!(
                     "({} {}) — {} {}",
                     format_percent(found, whole),
-                    text::GUI_SEARCH_OF_TOTAL,
+                    text::GUI_SEARCH_OF_TOTAL.get(),
                     format::count(self.result.largest.len() as u64),
-                    text::GUI_SEARCH_SHOWN
+                    text::GUI_SEARCH_SHOWN.get()
                 ))
                 .weak(),
             );
@@ -174,34 +174,34 @@ impl SearchView {
         // Chaque libellé reste collé à son champ quand la barre passe à la ligne.
         ui.horizontal_wrapped(|ui| {
             ui.horizontal(|ui| {
-                ui.label(text::GUI_SEARCH_NAME);
+                ui.label(text::GUI_SEARCH_NAME.get());
                 ui.add(
                     egui::TextEdit::singleline(&mut self.pattern)
-                        .hint_text(text::GUI_SEARCH_NAME_HINT)
+                        .hint_text(text::GUI_SEARCH_NAME_HINT.get())
                         .desired_width(220.0),
                 )
-                .on_hover_text(text::GUI_SEARCH_NAME_TIP);
+                .on_hover_text(text::GUI_SEARCH_NAME_TIP.get());
             });
             ui.add_space(8.0);
 
             ui.horizontal(|ui| {
-                ui.label(text::GUI_SEARCH_MIN_SIZE);
+                ui.label(text::GUI_SEARCH_MIN_SIZE.get());
                 let invalid = self.filter().is_err();
                 let mut edit = egui::TextEdit::singleline(&mut self.min_size)
-                    .hint_text(text::GUI_SEARCH_MIN_HINT)
+                    .hint_text(text::GUI_SEARCH_MIN_HINT.get())
                     .desired_width(100.0);
                 if invalid {
                     edit = edit.text_color(ui.visuals().error_fg_color);
                 }
                 let response = ui.add(edit);
                 if invalid {
-                    response.on_hover_text(text::GUI_SEARCH_SIZE_INVALID);
+                    response.on_hover_text(text::GUI_SEARCH_SIZE_INVALID.get());
                 }
             });
             ui.add_space(8.0);
 
             ui.horizontal(|ui| {
-                ui.label(text::GUI_SEARCH_DATE);
+                ui.label(text::GUI_SEARCH_DATE.get());
                 egui::ComboBox::from_id_salt("search-date")
                     .selected_text(self.date.label())
                     .show_ui(ui, |ui| {
@@ -213,15 +213,19 @@ impl SearchView {
             ui.add_space(8.0);
 
             ui.horizontal(|ui| {
-                ui.label(text::GUI_SEARCH_TYPE);
+                ui.label(text::GUI_SEARCH_TYPE.get());
                 let current = self
                     .category
-                    .map_or(text::GUI_SEARCH_ALL_TYPES, Category::label);
+                    .map_or(text::GUI_SEARCH_ALL_TYPES.get(), Category::label);
                 egui::ComboBox::from_id_salt("search-type")
                     .selected_text(current)
                     .width(220.0)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.category, None, text::GUI_SEARCH_ALL_TYPES);
+                        ui.selectable_value(
+                            &mut self.category,
+                            None,
+                            text::GUI_SEARCH_ALL_TYPES.get(),
+                        );
                         for category in Category::ALL {
                             if icons::selectable(
                                 ui,
@@ -237,7 +241,7 @@ impl SearchView {
                     });
             });
             ui.add_space(8.0);
-            if icons::button(ui, Icon::Close, text::GUI_SEARCH_CLEAR).clicked() {
+            if icons::button(ui, Icon::Close, text::GUI_SEARCH_CLEAR.get()).clicked() {
                 self.pattern.clear();
                 self.min_size.clear();
                 self.date = DatePreset::Any;

@@ -158,8 +158,8 @@ impl TreemapView {
                 area,
                 ui.visuals(),
                 Icon::Clock,
-                text::GUI_EMPTY_SCANNING,
-                Some(text::GUI_TREEMAP_WAIT),
+                text::GUI_EMPTY_SCANNING.get(),
+                Some(text::GUI_TREEMAP_WAIT.get()),
             );
             self.invalidate();
             return;
@@ -188,8 +188,8 @@ impl TreemapView {
                 area,
                 &visuals,
                 Icon::FolderOpen,
-                text::GUI_EMPTY_NOTHING,
-                Some(text::GUI_EMPTY_NOTHING_DETAIL),
+                text::GUI_EMPTY_NOTHING.get(),
+                Some(text::GUI_EMPTY_NOTHING_DETAIL.get()),
             );
             return;
         }
@@ -294,7 +294,7 @@ impl TreemapView {
                     "{} · {} {}",
                     format_size(size, opts.units),
                     format_percent(size, whole),
-                    text::GUI_TREEMAP_OF_VIEW
+                    text::GUI_TREEMAP_OF_VIEW.get()
                 ));
             });
         }
@@ -307,7 +307,7 @@ impl TreemapView {
             let is_dir = tree.get(id).is_dir();
             if is_dir
                 && id != self.root
-                && icons::button(ui, Icon::ZoomIn, text::GUI_TREEMAP_ZOOM).clicked()
+                && icons::button(ui, Icon::ZoomIn, text::GUI_TREEMAP_ZOOM.get()).clicked()
             {
                 events.push(TreemapEvent::Zoom(id));
                 ui.close();
@@ -360,7 +360,7 @@ impl TreemapView {
                     .size()
                     .x
             };
-            let mut room = ui.available_width() - width(text::GUI_TREEMAP_LEGEND) - 24.0;
+            let mut room = ui.available_width() - width(text::GUI_TREEMAP_LEGEND.get()) - 24.0;
             let legend: Vec<Category> = self
                 .legend()
                 .into_iter()
@@ -388,14 +388,18 @@ impl TreemapView {
                         })
                         .response
                         .interact(Sense::click())
-                        .on_hover_text(text::GUI_TREEMAP_HIGHLIGHT_HINT);
+                        .on_hover_text(text::GUI_TREEMAP_HIGHLIGHT_HINT.get());
                     self.legend_rects.push((category, response.rect));
                     if response.clicked() {
                         self.highlight = (!lit).then_some(category);
                     }
                 }
-                ui.label(egui::RichText::new(text::GUI_TREEMAP_LEGEND).small().weak())
-                    .on_hover_text(text::GUI_TREEMAP_HINT);
+                ui.label(
+                    egui::RichText::new(text::GUI_TREEMAP_LEGEND.get())
+                        .small()
+                        .weak(),
+                )
+                .on_hover_text(text::GUI_TREEMAP_HINT.get());
             });
         });
     }
