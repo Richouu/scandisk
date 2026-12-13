@@ -6,7 +6,7 @@
 set -eu
 
 # Sources publiques seulement : des sources qui contiennent encore des notes internes
-# (fichier Markdown inattendu à la racine, code de suivi interne : préfixe, tiret, numéro)
+# (fichier Markdown inattendu à la racine, caché ou non, code de suivi interne : préfixe, tiret, numéro)
 # sont refusées. Construire depuis l'export publié. Les préfixes des codes de suivi internes
 # ne figurent ici que par leur empreinte SHA-256 (16 premiers chiffres hexadécimaux) ; les
 # autres identifiants de la même forme (UTF-8, MFT-1…) sont admis.
@@ -15,7 +15,7 @@ internal_prefixes='77e86824b1bccafe 5c745a8c841e0cac'
 check_sources() {
     dir=$1
     shift
-    internal=$(cd "$dir" && ls -1 -- *.md 2> /dev/null | grep -vxE '(README|README\.fr|CHANGELOG)\.md' || true)
+    internal=$(cd "$dir" && ls -1A | grep -E '\.md$' | grep -vxE '(README|README\.fr|CHANGELOG)\.md' || true)
     matches=$(grep -rIoE --exclude-dir=target --exclude-dir=dist --exclude-dir=.git "$@" \
         '\b[A-Z]{2,8}-[0-9]+\b' "$dir" || true)
     refused=''
