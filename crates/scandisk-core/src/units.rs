@@ -1,5 +1,6 @@
 //! Affichage des tailles en unités binaires (Kio, Mio…) ou décimales (Ko, Mo…).
 
+use crate::lang::Lang;
 use crate::text;
 
 /// Système d'unités pour l'affichage des tailles.
@@ -95,20 +96,87 @@ pub fn format_percent(part: u64, whole: u64) -> String {
     )
 }
 
-/// Lit une taille saisie : nombre (virgule ou point) suivi d'une unité facultative.
-/// `K`, `M`, `G`, `T` et `Kio`, `Mio`… sont binaires (1 Mio = 1 048 576 octets) ;
-/// `Ko`, `Mo`, `Go`, `To` (et `KB`, `MB`…) sont décimaux, comme à l'affichage.
-/// Sans unité : octets. `None` si la saisie est invalide.
-pub fn parse_size(input: &str) -> Option<u64> {
-    let input = input.trim().replace(',', ".").replace(' ', "");
-    if input.is_empty() {
+/// Taille saisie dans la langue `from`, réécrite avec l'unité et le séparateur décimal de
+/// la langue courante (« 1 Mio » devient « 1 MiB » en anglais, « 1,5 Go » devient « 1.5 GB »).
+/// Les milliers ne sont plus groupés. Une saisie non reconnue est rendue telle quelle.
+pub fn localize_size_input(input: &str, from: Lang) -> String {
+    let compact: String = input.chars().filter(|c| !c.is_whitespace()).collect();
+    let (number, unit) = split_number(&compact);
+    let Some(number) = decimal_number(number, from) else {
+        return input.to_owned();
+    };
+    let number = number.replacen('.', text::DECIMAL_POINT.get(), 1);
+    if unit.is_empty() {
+        return number;
+    }
+    for list in [&text::UNITS_BINARY, &text::UNITS_DECIMAL] {
+        for lang in Lang::ALL {
+            if let Some(i) = list
+                .in_lang(lang)
+                .iter()
+                .position(|u| u.eq_ignore_ascii_case(unit))
+            {
+                return format!("{number} {}", list.get()[i]);
+            }
+        }
+    }
+    input.to_owned()
+}
+
+/// Sépare le nombre (chiffres, points, virgules) de l'unité qui le suit.
+fn split_number(compact: &str) -> (&str, &str) {
+    let split = compact
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+        .unwrap_or(compact.len());
+    compact.split_at(split)
+}
+
+/// Nombre saisi dans la langue `lang`, ramené à un point décimal et sans séparateur de
+/// milliers. En français, la virgule (ou le point) est décimale et les milliers se
+/// séparent par des espaces, déjà retirées. En anglais, la virgule sépare les milliers
+/// (« 1,000 », « 12,345.5 ») : une virgule qui ne précède pas exactement trois chiffres
+/// rend la saisie ambiguë (« 1,5 ») et elle est refusée.
+fn decimal_number(raw: &str, lang: Lang) -> Option<String> {
+    if raw.is_empty() {
         return None;
     }
-    let split = input
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .unwrap_or(input.len());
-    let (number, unit) = input.split_at(split);
-    let value: f64 = number.parse().ok()?;
+    let number = match lang {
+        Lang::Fr => raw.replace(',', "."),
+        Lang::En => {
+            let (int, frac) = raw.split_once('.').unwrap_or((raw, ""));
+            let mut groups = int.split(',');
+            let first = groups.next().unwrap_or("");
+            let grouped = int.contains(',');
+            if frac.contains(',')
+                || (grouped && (first.is_empty() || first.len() > 3))
+                || groups.any(|group| group.len() != 3)
+            {
+                return None;
+            }
+            let int = int.replace(',', "");
+            if raw.contains('.') {
+                format!("{int}.{frac}")
+            } else {
+                int
+            }
+        }
+    };
+    (number.matches('.').count() <= 1).then_some(number)
+}
+
+/// Lit une taille saisie dans la langue courante : nombre suivi d'une unité facultative.
+/// Virgule décimale en français (« 1,5 Go », milliers séparés par des espaces), virgule
+/// des milliers en anglais (« 1,000 MB », « 1.5 GB ») ; le point décimal est accepté
+/// dans les deux langues.
+/// `K`, `M`, `G`, `T` et `Kio`, `Mio`… sont binaires (1 Mio = 1 048 576 octets) ;
+/// `Ko`, `Mo`, `Go`, `To` (et `KB`, `MB`…) sont décimaux, comme à l'affichage.
+/// Sans unité : octets. `None` si la saisie est invalide ou ambiguë.
+pub fn parse_size(input: &str) -> Option<u64> {
+    let compact: String = input.chars().filter(|c| !c.is_whitespace()).collect();
+    let (number, unit) = split_number(&compact);
+    let value: f64 = decimal_number(number, crate::lang::current())?
+        .parse()
+        .ok()?;
     let unit = unit.to_lowercase();
     let multiplier: f64 = match unit.as_str() {
         "" | "o" | "b" => 1.0,
@@ -143,6 +211,52 @@ mod tests {
         assert_eq!(format_size(1536, UnitSystem::Binary), "1,5 Kio");
         assert_eq!(format_count(1_234_567), "1 234 567");
         assert_eq!(format_percent(1, 8), "12,5 %");
+    }
+
+    #[test]
+    fn size_inputs_follow_the_language() {
+        let _en = crate::lang::scoped(Lang::En);
+        assert_eq!(localize_size_input("1 Mio", Lang::Fr), "1 MiB");
+        assert_eq!(localize_size_input("1,5 Go", Lang::Fr), "1.5 GB");
+        assert_eq!(localize_size_input("10ko", Lang::Fr), "10 kB");
+        assert_eq!(localize_size_input("1 000", Lang::Fr), "1000");
+        assert_eq!(localize_size_input("douze", Lang::Fr), "douze");
+        assert_eq!(localize_size_input("", Lang::Fr), "");
+        assert_eq!(
+            parse_size(&localize_size_input("1 Mio", Lang::Fr)),
+            Some(1 << 20)
+        );
+        let _fr = crate::lang::scoped(Lang::Fr);
+        assert_eq!(localize_size_input("1 MiB", Lang::En), "1 Mio");
+        assert_eq!(localize_size_input("2.5 kB", Lang::En), "2,5 Ko");
+        assert_eq!(localize_size_input("1,000 MB", Lang::En), "1000 Mo");
+        assert_eq!(localize_size_input("3 B", Lang::En), "3 o");
+        assert_eq!(
+            localize_size_input("1,5 MB", Lang::En),
+            "1,5 MB",
+            "ambigu : inchangé"
+        );
+    }
+
+    #[test]
+    fn typed_sizes_follow_the_language() {
+        let _en = crate::lang::scoped(Lang::En);
+        assert_eq!(parse_size("1,000 MB"), Some(1_000_000_000));
+        assert_eq!(parse_size("12,345.5 kB"), Some(12_345_500));
+        assert_eq!(parse_size("1.5 GB"), Some(1_500_000_000));
+        assert_eq!(parse_size("1,000,000"), Some(1_000_000));
+        assert_eq!(parse_size("1,5 GB"), None, "virgule ambiguë");
+        assert_eq!(parse_size("1,0000 MB"), None);
+        assert_eq!(parse_size(",500 MB"), None);
+        assert_eq!(parse_size("1234,567 kB"), None);
+        assert_eq!(parse_size("1.5.2 MB"), None);
+        let _fr = crate::lang::scoped(Lang::Fr);
+        assert_eq!(parse_size("1,5 Go"), Some(1_500_000_000));
+        assert_eq!(parse_size("1 000 Mo"), Some(1_000_000_000));
+        assert_eq!(parse_size("1\u{202f}000 Mo"), Some(1_000_000_000));
+        assert_eq!(parse_size("1.5 Go"), Some(1_500_000_000));
+        assert_eq!(parse_size("1,000 Mo"), Some(1_000_000), "virgule décimale");
+        assert_eq!(parse_size("1,5,2 Mo"), None);
     }
 
     #[test]
