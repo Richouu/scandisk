@@ -34,8 +34,8 @@ pub static CSV_SEPARATOR: Tr = Tr::new(";", ",");
 pub static ERR_ROOT_UNREADABLE: Tr = Tr::new("Impossible de lire", "Cannot read");
 pub static ERR_NOT_A_DIRECTORY: Tr = Tr::new("n'est pas un dossier", "is not a folder");
 pub static ERR_THREAD: Tr = Tr::new(
-    "Impossible de démarrer le thread de scan",
-    "Cannot start the scan thread",
+    "Impossible de démarrer l'analyse",
+    "Could not start the scan",
 );
 pub static SMB_INCOMPLETE: Tr = Tr::new(
     "adresse incomplète ou invalide : il faut smb://serveur/partage[/dossier], sans « .. »",
@@ -86,8 +86,8 @@ pub static EXPLAIN_RECYCLE_BIN: Tr = Tr::new(
     "Recycle Bin of every account on the PC. Empty it from each account's Recycle Bin, or with Disk Cleanup.",
 );
 pub static EXPLAIN_SYSTEM_VOLUME: Tr = Tr::new(
-    "Points de restauration et index de Windows. L'accès est refusé même en administrateur, c'est normal. Pour réduire : Protection du système › Configurer › Supprimer, ou Nettoyage de disque › Autres options.",
-    "Windows restore points and index. Access is denied even to administrators; this is normal. To reduce it: System Protection › Configure › Delete, or Disk Cleanup › More Options.",
+    "Points de restauration et index de Windows. L'accès est refusé même en administrateur, c'est normal. Pour réduire en gardant le point le plus récent : Nettoyage de disque › Nettoyer les fichiers système › Autres options › Restauration du système et clichés instantanés. Protection du système › Configurer › Supprimer efface, lui, tous les points du lecteur.",
+    "Windows restore points and index. Access is denied even to administrators; this is normal. To reduce it while keeping the most recent point: Disk Cleanup › Clean up system files › More Options › System Restore and Shadow Copies. System Protection › Configure › Delete removes every restore point on the drive.",
 );
 
 // --- Export CSV ----------------------------------------------------------------------
@@ -601,8 +601,8 @@ pub static CLI_ARG_AGES: Tr = Tr::new(
     "Show the breakdown by age of last modification",
 );
 pub static CLI_ARG_COPY_ISSUES: Tr = Tr::new(
-    "Lister les problèmes de copie avant une migration : chemins de plus de 259 caractères, fichiers de plus de 4 Gio (FAT32), noms refusés par OneDrive, éléments illisibles",
-    "List copy problems before a migration: paths longer than 259 characters, files larger than 4 GiB (FAT32), names refused by OneDrive, unreadable items",
+    "Lister les problèmes de copie avant une migration : chemins de plus de 259 caractères, fichiers de 4 Gio ou plus (FAT32), noms refusés par OneDrive, éléments illisibles",
+    "List copy problems before a migration: paths longer than 259 characters, files of 4 GiB or more (FAT32), names refused by OneDrive, unreadable items",
 );
 pub static CLI_COPY_TITLE: Tr = Tr::new("Problèmes de copie", "Copy problems");
 pub static CLI_ARG_COPY_TIME: Tr = Tr::new(
@@ -678,7 +678,10 @@ pub static GUI_SEARCH_NONE_DETAIL: Tr = Tr::new(
     "Élargissez les critères, ou effacez les filtres.",
     "Broaden the criteria, or clear the filters.",
 );
-pub static GUI_AGES_NONE: Tr = Tr::new("Aucun fichier à dater", "No files to date");
+pub static GUI_AGES_NONE: Tr = Tr::new(
+    "Aucun fichier à classer par date de modification",
+    "No files to group by modification date",
+);
 pub static GUI_SEARCH_NAME: Tr = Tr::new("Nom :", "Name:");
 pub static GUI_SEARCH_NAME_HINT: Tr =
     Tr::new("*.log ; *.pst ; rapport…", "*.log ; *.pst ; report…");
@@ -724,7 +727,10 @@ pub static CLI_ARG_DUPLICATES: Tr = Tr::new(
 pub static CLI_DUP_TITLE: Tr = Tr::new("Fichiers en double", "Duplicate files");
 pub static CLI_DUP_GROUPS: Tr = Tr::new("groupes", "groups");
 pub static CLI_DUP_RECOVERABLE: Tr = Tr::new("récupérables", "recoverable");
-pub static CLI_DUP_READ: Tr = Tr::new("fichiers lus au début", "files read at the start");
+pub static CLI_DUP_READ: Tr = Tr::new(
+    "fichiers comparés sur leurs 64 premiers Kio",
+    "files checked by reading the first 64 KiB",
+);
 pub static CLI_DUP_READ_FULL: Tr = Tr::new("en entier", "in full");
 pub static CLI_DUP_SKIPPED: Tr = Tr::new(
     "ignorés (illisibles ou modifiés depuis le scan)",
@@ -764,7 +770,10 @@ pub static GUI_DUP_CANCELLED: Tr = Tr::new(
     "Search interrupted: incomplete results.",
 );
 pub static GUI_DUP_COPIES: Tr = Tr::new("exemplaires de", "copies of");
-pub static GUI_DUP_READ: Tr = Tr::new("fichiers lus au début", "files read at the start");
+pub static GUI_DUP_READ: Tr = Tr::new(
+    "fichiers comparés sur leurs 64 premiers Kio",
+    "files checked by reading the first 64 KiB",
+);
 pub static GUI_DUP_READ_FULL: Tr = Tr::new("en entier", "in full");
 pub static GUI_DUP_SKIPPED: Tr = Tr::new(
     "ignorés (illisibles ou modifiés depuis l'analyse)",
@@ -772,8 +781,8 @@ pub static GUI_DUP_SKIPPED: Tr = Tr::new(
 );
 pub static GUI_DUP_KEEP: Tr = Tr::new("À garder", "Keep");
 pub static GUI_DUP_KEEP_HINT: Tr = Tr::new(
-    "Le plus ancien exemplaire, sans doute l'original : c'est celui qu'on garde.",
-    "The oldest copy, probably the original: this is the one to keep.",
+    "Exemplaire le plus ancien d'après la date de modification. Vérifier son emplacement avant de choisir l'exemplaire à garder.",
+    "Oldest copy by modification date. Check its location before deciding which copy to keep.",
 );
 pub static GUI_DUP_TRASH: Tr = Tr::new(
     "Corbeille",
@@ -1026,8 +1035,8 @@ pub static GUI_COPY_WAIT: Tr = Tr::new(
 );
 pub static GUI_COPY_NONE: Tr = Tr::new("Aucun problème de copie", "No copy problems");
 pub static GUI_COPY_NONE_DETAIL: Tr = Tr::new(
-    "Chemins, tailles et noms conviennent à Windows, à une clé en FAT32 et à OneDrive.",
-    "Paths, sizes and names are fine for Windows, for a FAT32 drive and for OneDrive.",
+    "Aucun problème trouvé par les contrôles des chemins pour Windows, des tailles pour une clé en FAT32 et des noms pour OneDrive.",
+    "No issues found in the checks for Windows paths, FAT32 file sizes and OneDrive names.",
 );
 pub static GUI_ESTIMATE_TITLE: Tr = Tr::new("Durée de la copie", "Copy time");
 pub static GUI_ESTIMATE_ALL: Tr = Tr::new("Tout cocher", "Check all");
@@ -1058,13 +1067,13 @@ pub static COPY_LONG_PATHS: Tr = Tr::new(
     "Paths longer than 259 characters",
 );
 pub static COPY_LONG_PATHS_HINT: Tr = Tr::new(
-    "L'Explorateur et beaucoup d'outils de copie s'arrêtent sur ces chemins (tout le contenu des dossiers listés est touché). Raccourcir un nom de dossier, ou copier avec robocopy.",
-    "File Explorer and many copy tools stop on these paths (everything in the listed folders is affected). Shorten a folder name, or copy with robocopy.",
+    "L'Explorateur et certains outils de copie peuvent échouer sur ces chemins (tout le contenu des dossiers listés est concerné). Raccourcir le chemin, ou copier avec un outil qui gère les chemins longs, comme Robocopy.",
+    "File Explorer and some copy tools may fail on these paths (everything in the listed folders is affected). Shorten the path or use a tool that supports long paths, such as Robocopy.",
 );
-pub static COPY_LARGE_FILES: Tr = Tr::new("Fichiers de plus de 4 Gio", "Files larger than 4 GiB");
+pub static COPY_LARGE_FILES: Tr = Tr::new("Fichiers de 4 Gio ou plus", "Files of 4 GiB or more");
 pub static COPY_LARGE_FILES_HINT: Tr = Tr::new(
-    "Une clé ou un disque en FAT32 refuse ces fichiers : le formater en exFAT ou en NTFS.",
-    "A FAT32 drive refuses these files: format it as exFAT or NTFS.",
+    "Une clé ou un disque en FAT32 refuse ces fichiers : utiliser un support formaté en exFAT ou en NTFS. Formater un support efface son contenu : sauvegarder d'abord les fichiers qu'il contient.",
+    "A FAT32 drive refuses these files. Use a drive formatted as exFAT or NTFS. Back up any files on the drive before reformatting it: formatting erases its contents.",
 );
 pub static COPY_BAD_NAMES: Tr = Tr::new("Noms refusés par OneDrive", "Names refused by OneDrive");
 pub static COPY_BAD_NAMES_HINT: Tr = Tr::new(
@@ -1122,8 +1131,8 @@ pub static CLEAN_UPDATES_HINT: Tr = Tr::new(
 );
 pub static CLEAN_RESTORE_POINTS: Tr = Tr::new("Points de restauration", "Restore points");
 pub static CLEAN_RESTORE_POINTS_HINT: Tr = Tr::new(
-    "System Volume Information contient les points de restauration et les clichés instantanés. Le dernier point est utile en cas de panne : supprimer seulement les anciens (Protection du système › Configurer, ou Nettoyage de disque › Autres options). Sans droits administrateur, la taille n'est souvent pas lisible.",
-    "System Volume Information holds restore points and shadow copies. The latest point is useful if something breaks: only delete the old ones (System Protection › Configure, or Disk Cleanup › More Options). Without administrator rights, the size often cannot be read.",
+    "System Volume Information contient les points de restauration et les clichés instantanés. Le dernier point est utile en cas de panne : Nettoyage de disque › Nettoyer les fichiers système › Autres options › Restauration du système et clichés instantanés supprime tous les points sauf le plus récent. Protection du système › Configurer › Supprimer les efface tous. Sans droits administrateur, la taille n'est souvent pas lisible.",
+    "System Volume Information holds restore points and shadow copies. The latest point is useful if something breaks: Disk Cleanup › Clean up system files › More Options › System Restore and Shadow Copies deletes all points except the most recent one. System Protection › Configure › Delete removes all of them. Without administrator rights, the size often cannot be read.",
 );
 pub static CLEAN_APP_CACHE: Tr = Tr::new("Caches des applications", "Application caches");
 pub static CLEAN_APP_CACHE_HINT: Tr = Tr::new(
@@ -1132,13 +1141,13 @@ pub static CLEAN_APP_CACHE_HINT: Tr = Tr::new(
 );
 pub static CLEAN_PACKAGES: Tr = Tr::new("Cache des paquets", "Package cache");
 pub static CLEAN_PACKAGES_HINT: Tr = Tr::new(
-    "Paquets déjà installés gardés par le gestionnaire de paquets. Arch : « paccache -rk1 » ; Debian, Ubuntu : « sudo apt clean » ; Fedora : « sudo dnf clean packages ».",
-    "Packages already installed, kept by the package manager. Arch: “paccache -rk1”; Debian, Ubuntu: “sudo apt clean”; Fedora: “sudo dnf clean packages”.",
+    "Paquets déjà installés, gardés en cache par le gestionnaire de paquets. Sans eux, il faut retélécharger un paquet pour le réinstaller, et revenir à une ancienne version peut devenir impossible. Arch : « paccache -rk1 » (paquet pacman-contrib) ne garde qu'une version en cache par paquet ; Debian, Ubuntu : « sudo apt clean » ; Fedora : « sudo dnf clean packages ».",
+    "Packages already installed, kept in cache by the package manager. Without them, a package must be downloaded again to reinstall it, and going back to an older version may no longer be possible. Arch: “paccache -rk1” (from pacman-contrib) keeps only one cached version per package; Debian, Ubuntu: “sudo apt clean”; Fedora: “sudo dnf clean packages”.",
 );
 pub static CLEAN_JOURNAL: Tr = Tr::new("Journal du système", "System journal");
 pub static CLEAN_JOURNAL_HINT: Tr = Tr::new(
-    "Journaux de systemd. « sudo journalctl --vacuum-size=200M » garde les 200 derniers Mo.",
-    "systemd logs. “sudo journalctl --vacuum-size=200M” keeps the last 200 MB.",
+    "Journaux de systemd. « sudo journalctl --vacuum-size=200M » supprime les plus anciens journaux archivés jusqu'à ramener les archives sous 200 Mo ; les journaux en cours ne sont pas touchés.",
+    "systemd logs. “sudo journalctl --vacuum-size=200M” removes the oldest archived journal files until the archives take up less than 200 MB; active logs are not affected.",
 );
 
 pub static CLEAN_TEMP_ACTION: Tr = Tr::new(
@@ -1170,16 +1179,16 @@ pub static CLEAN_UPDATES_ACTION: Tr = Tr::new(
     "Disk Cleanup › Clean up system files › Windows Update Cleanup",
 );
 pub static CLEAN_RESTORE_POINTS_ACTION: Tr = Tr::new(
-    "Protection du système : supprimer les anciens points de restauration",
-    "System Protection: delete old restore points",
+    "Nettoyage de disque › Nettoyer les fichiers système › Autres options : supprimer les points de restauration sauf le plus récent",
+    "Disk Cleanup › Clean up system files › More Options: delete all restore points except the most recent one",
 );
 pub static CLEAN_APP_CACHE_ACTION: Tr = Tr::new(
     "Vider ~/.cache, applications fermées (ou BleachBit)",
     "Empty ~/.cache with the applications closed (or BleachBit)",
 );
 pub static CLEAN_PACKAGES_ACTION: Tr = Tr::new(
-    "paccache -rk1, sudo apt clean ou sudo dnf clean packages",
-    "paccache -rk1, sudo apt clean or sudo dnf clean packages",
+    "paccache -rk1 (pacman-contrib), sudo apt clean ou sudo dnf clean packages",
+    "paccache -rk1 (pacman-contrib), sudo apt clean or sudo dnf clean packages",
 );
 pub static CLEAN_JOURNAL_ACTION: Tr = Tr::new(
     "sudo journalctl --vacuum-size=200M",
@@ -1209,11 +1218,11 @@ pub static GUI_CLEAN_WAIT: Tr = Tr::new(
 );
 pub static GUI_CLEAN_NONE: Tr = Tr::new("Rien à libérer ici", "Nothing to free here");
 pub static GUI_CLEAN_NONE_DETAIL: Tr = Tr::new(
-    "Aucun emplacement connu (fichiers temporaires, caches, corbeille, Windows.old…) dans le dossier analysé. Analysez le disque entier pour tout trouver.",
+    "Aucun emplacement connu (fichiers temporaires, caches, corbeille, Windows.old…) dans le dossier analysé. Analysez le disque entier pour vérifier plus d'emplacements.",
     if cfg!(windows) {
-        "No known location (temporary files, caches, Recycle Bin, Windows.old…) in the scanned folder. Scan the whole disk to find everything."
+        "No known location (temporary files, caches, Recycle Bin, Windows.old…) in the scanned folder. Scan the whole disk to check more locations."
     } else {
-        "No known location (temporary files, caches, trash, Windows.old…) in the scanned folder. Scan the whole disk to find everything."
+        "No known location (temporary files, caches, trash, Windows.old…) in the scanned folder. Scan the whole disk to check more locations."
     },
 );
 pub static GUI_CLEAN_TOTAL: Tr = Tr::new(
@@ -1221,11 +1230,11 @@ pub static GUI_CLEAN_TOTAL: Tr = Tr::new(
     "can be freed: leads to check",
 );
 pub static GUI_CLEAN_INTRO: Tr = Tr::new(
-    "ScanDisk chiffre et explique ; il ne supprime rien lui-même, sauf la corbeille si vous le demandez. Suivez l'action indiquée pour chaque piste.",
+    "ScanDisk montre ce qui pourrait libérer de la place. Il ne supprime définitivement des fichiers que si vous confirmez le vidage de la corbeille. Suivez l'action indiquée pour chaque piste.",
     if cfg!(windows) {
-        "ScanDisk measures and explains; it deletes nothing itself, except the Recycle Bin if you ask. Follow the action given for each lead."
+        "ScanDisk shows what could free up space. It only deletes files when you explicitly confirm emptying the Recycle Bin. Follow the suggested action for each item."
     } else {
-        "ScanDisk measures and explains; it deletes nothing itself, except the trash if you ask. Follow the action given for each lead."
+        "ScanDisk shows what could free up space. It only deletes files when you explicitly confirm emptying the trash. Follow the suggested action for each item."
     },
 );
 pub static GUI_CLEAN_OPEN_CLEANMGR: Tr =
@@ -1334,8 +1343,8 @@ pub static GUI_CLEAN_EMPTY_LIVE_ONLY: Tr = Tr::new(
 pub static GUI_FREE_UP_TITLE: Tr = Tr::new("Libérer de l'espace ?", "Free up space?");
 pub static GUI_FREE_UP_CONFIRM: Tr = Tr::new("Libérer de l'espace", "Free up space");
 pub static GUI_FREE_UP_NOTE: Tr = Tr::new(
-    "OneDrive ne gardera plus ces fichiers qu'en ligne : ils restent visibles dans l'Explorateur et se téléchargent de nouveau à la première ouverture. Rien n'est supprimé, mais il faudra une connexion pour les rouvrir.",
-    "OneDrive will keep these files online only: they stay visible in File Explorer and are downloaded again the first time they are opened. Nothing is deleted, but a connection will be needed to open them again.",
+    "OneDrive peut retirer les copies locales des fichiers synchronisés. Les copies en ligne sont gardées. Les fichiers restent visibles dans l'Explorateur, et il faudra une connexion internet pour les rouvrir.",
+    "OneDrive can remove the local copies of synced files. The online copies are kept. The files remain visible in File Explorer and need an internet connection to open again.",
 );
 pub static GUI_FREE_UP_DONE: Tr = Tr::new(
     "Libération demandée à OneDrive pour",
@@ -1373,8 +1382,8 @@ pub static CHECK_MISSING_HINT: Tr = Tr::new(
 );
 pub static CHECK_LINK: Tr = Tr::new("Liens au lieu de copies", "Links instead of copies");
 pub static CHECK_LINK_HINT: Tr = Tr::new(
-    "Dans la copie, un lien (jonction ou lien symbolique) remplace un vrai dossier ou fichier de la source, renvoie ailleurs que le lien de la source, ou ne mène nulle part : les données ne sont pas copiées. Recopier ces éléments pour de vrai.",
-    "In the copy, a link (junction or symbolic link) replaces a real folder or file of the source, points somewhere other than the source's link, or leads nowhere: the data is not copied. Copy these items for real.",
+    "Dans la copie, un lien (jonction ou lien symbolique) remplace un vrai dossier ou fichier de la source, renvoie ailleurs que le lien de la source, ou ne mène nulle part : les données ne sont pas copiées. Vérifier pour chaque élément s'il doit être un lien ou un vrai fichier ou dossier, puis corriger la copie.",
+    "In the copy, a link (junction or symbolic link) replaces a real folder or file of the source, points somewhere other than the source's link, or leads nowhere: the data is not copied. Check whether each item should be a link or a regular file or folder, then repair the copy.",
 );
 pub static CHECK_EXTRA: Tr = Tr::new("En plus dans la copie", "Extra in the copy");
 pub static CHECK_EXTRA_HINT: Tr = Tr::new(
@@ -1393,8 +1402,8 @@ pub static CHECK_DATE_HINT: Tr = Tr::new(
 );
 pub static CHECK_CONTENT: Tr = Tr::new("Contenu différent", "Different content");
 pub static CHECK_CONTENT_HINT: Tr = Tr::new(
-    "Même taille et même date, mais un contenu différent : fichier abîmé pendant la copie. Le recopier.",
-    "Same size and same date, but different content: the file was damaged during the copy. Copy it again.",
+    "Même taille et même date de modification, mais un contenu différent. Vérifier quel exemplaire est le bon avant de le recopier.",
+    "The files have the same size and modification date but different contents. Check which copy is correct before copying it again.",
 );
 pub static CHECK_UNREADABLE: Tr = Tr::new("Illisibles", "Unreadable");
 pub static CHECK_CASE: Tr = Tr::new("Casse différente", "Different case");
@@ -1436,8 +1445,8 @@ pub static GUI_CHECK_COMPARED: Tr = Tr::new("fichiers comparés", "files compare
 pub static GUI_CHECK_BY_CONTENT: Tr = Tr::new("taille, date et contenu", "size, date and content");
 pub static GUI_CHECK_BY_SIZE_DATE: Tr = Tr::new("taille et date seulement", "size and date only");
 pub static GUI_CHECK_IDENTICAL: Tr = Tr::new(
-    "La copie est identique à la source",
-    "The copy is identical to the source",
+    "Aucune différence trouvée dans les vérifications effectuées",
+    "No differences found in the checks performed",
 );
 pub static GUI_COL_GAP: Tr = Tr::new("Écart", "Difference");
 pub static GUI_CHECK_COL_PATH: Tr = Tr::new("Chemin", "Path");
@@ -1579,8 +1588,8 @@ pub static CLI_ARG_TREE_DEPTH: Tr = Tr::new(
 // Santé du disque (SMART, D10).
 pub static HEALTH_TITLE: Tr = Tr::new("Santé du disque", "Disk health");
 pub static HEALTH_GOOD: Tr = Tr::new("bonne", "good");
-pub static HEALTH_WATCH: Tr = Tr::new("à surveiller", "to watch");
-pub static HEALTH_FAILING: Tr = Tr::new("mauvaise", "bad");
+pub static HEALTH_WATCH: Tr = Tr::new("à surveiller", "warning");
+pub static HEALTH_FAILING: Tr = Tr::new("mauvaise", "failing");
 pub static HEALTH_UNAVAILABLE: Tr = Tr::new("non disponible", "not available");
 pub static HEALTH_WEAR: Tr = Tr::new("usure", "wear");
 pub static HEALTH_HOURS: Tr = Tr::new("h de fonctionnement", "power-on hours");
