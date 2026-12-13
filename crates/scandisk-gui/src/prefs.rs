@@ -9,6 +9,9 @@
 //!   `scandisk-installe.txt` à côté de l'exécutable) ou paquet Linux (`/usr`, `/opt`).
 //!   Si le dossier de l'exécutable n'est pas modifiable, repli sur le dossier du système.
 //!
+//! Le journal des plantages (`crash.log`, ou `scandisk-crash.log` en mode portable) est
+//! rangé au même endroit.
+//!
 //! Format JSON lisible. Un fichier absent, illisible ou incomplet ne bloque jamais le
 //! démarrage : les valeurs manquantes reprennent leur valeur par défaut.
 
@@ -188,6 +191,17 @@ pub fn is_portable() -> bool {
 /// Fichier de préférences en vigueur.
 fn prefs_file() -> Option<PathBuf> {
     location().0.clone()
+}
+
+/// Journal des plantages, à côté des préférences : `crash.log` dans le dossier du système,
+/// `scandisk-crash.log` à côté de l'exécutable en mode portable.
+pub fn crash_log() -> Option<PathBuf> {
+    let name = if is_portable() {
+        "scandisk-crash.log"
+    } else {
+        "crash.log"
+    };
+    prefs_file().map(|file| file.with_file_name(name))
 }
 
 /// Des préférences existent déjà (celles-ci, ou celles d'une ancienne version portable) :

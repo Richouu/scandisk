@@ -15,6 +15,7 @@ mod app;
 mod changes_view;
 mod chart_view;
 mod cleanup_view;
+mod crash;
 mod disk;
 mod duplicates_view;
 mod file_list;
@@ -33,16 +34,73 @@ mod view;
 mod window;
 
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
 
 use eframe::egui;
+use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+use eframe::wgpu;
 use scandisk_core::{platform, text};
 
 const ICON_SIZE: u32 = 64;
 
-fn main() -> eframe::Result {
+fn main() -> ExitCode {
+    let crash_log = prefs::crash_log();
+    crash::install(crash_log.clone());
     if elevate_at_launch() {
-        return Ok(());
+        return ExitCode::SUCCESS;
     }
+    let error = match start(Rendering::Default) {
+        Ok(()) => return ExitCode::SUCCESS,
+        // Sans moteur d'affichage utilisable (pilote défaillant, session sans GPU), un second
+        // essai avec le rendu logiciel de Windows (WARP), qui ne dépend d'aucun pilote.
+        Err(eframe::Error::Wgpu(first)) if cfg!(windows) => {
+            crash::record(
+                crash_log.as_deref(),
+                "repli sur le rendu logiciel",
+                &format!("première tentative : {first}"),
+            );
+            match start(Rendering::Software) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(error) => error,
+            }
+        }
+        Err(error) => error,
+    };
+    crash::report_error(crash_log.as_deref(), &error);
+    ExitCode::FAILURE
+}
+
+/// Moteur d'affichage demandé à wgpu.
+#[derive(Clone, Copy)]
+enum Rendering {
+    /// Choix de wgpu : carte graphique, sinon adaptateur logiciel.
+    Default,
+    /// DirectX 12 sur l'adaptateur logiciel de Windows (WARP) uniquement.
+    Software,
+}
+
+impl Rendering {
+    fn wgpu_options(self) -> WgpuConfiguration {
+        let mut options = WgpuConfiguration::default()
+            .with_surface_config(eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY);
+        if let Rendering::Software = self {
+            let mut setup = WgpuSetupCreateNew::without_display_handle();
+            setup.instance_descriptor.backends = wgpu::Backends::DX12;
+            setup.native_adapter_selector = Some(Arc::new(|adapters, _surface| {
+                adapters
+                    .iter()
+                    .find(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu)
+                    .cloned()
+                    .ok_or_else(|| "aucun adaptateur logiciel DirectX 12".to_owned())
+            }));
+            options.wgpu_setup = WgpuSetup::CreateNew(setup);
+        }
+        options
+    }
+}
+
+fn start(rendering: Rendering) -> eframe::Result {
     let Launch {
         start_tab,
         initial,
@@ -70,6 +128,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport,
         centered: position.is_none(),
+        wgpu_options: rendering.wgpu_options(),
         ..Default::default()
     };
     eframe::run_native(
