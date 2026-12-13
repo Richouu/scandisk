@@ -7,6 +7,14 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf -- "$TMP"' EXIT
 failures=0
+skipped=0
+
+# Commandes de remplacement pour simuler une erreur de lecture, même en root : `ls` échoue
+# toujours ; `grep` échoue quand ses arguments contiennent FAIL_ON, sinon il appelle le vrai.
+mkdir -p "$TMP/bin-ls" "$TMP/bin-grep"
+printf '#!/bin/sh\nexit 2\n' > "$TMP/bin-ls/ls"
+printf '#!/bin/sh\ncase " $* " in *"$FAIL_ON"*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v grep)" > "$TMP/bin-grep/grep"
+chmod +x "$TMP/bin-ls/ls" "$TMP/bin-grep/grep"
 
 fixture() {
     rm -rf "$TMP/src" && mkdir -p "$TMP/src/docs" "$TMP/src/vendor/x"
@@ -18,7 +26,7 @@ fixture() {
 
 expect() {
     label=$1 want=$2
-    if sh "$ROOT/packaging/source-tarball.sh" --check "$TMP/src" > /dev/null 2>&1; then got=0; else got=1; fi
+    if ${GUARD_PATH:+env PATH="$GUARD_PATH"} sh "$ROOT/packaging/source-tarball.sh" --check "$TMP/src" > /dev/null 2>&1; then got=0; else got=1; fi
     if [ "$got" = "$want" ]; then
         echo "OK     $label"
     else
@@ -59,6 +67,32 @@ if [ "$(id -u)" -ne 0 ]; then
     chmod 000 "$TMP/src/docs/illisible.txt"
     expect 'fichier illisible : sources refusées' 1
     chmod 644 "$TMP/src/docs/illisible.txt"
+else
+    echo "SKIP   fichier illisible : root lit tout (lecture en échec simulée plus bas)"
+    skipped=$((skipped + 1))
 fi
 
-[ "$failures" -eq 0 ] && echo "Garde des sources : tout est conforme." || exit 1
+# Erreurs de lecture simulées par les commandes de remplacement (valables aussi en root).
+fixture
+GUARD_PATH="$TMP/bin-grep:$PATH"
+FAIL_ON='aucun argument ne contient ceci'
+export FAIL_ON
+expect 'grep de remplacement sans erreur : sources admises' 0
+FAIL_ON='-rIoE'
+expect 'lecture en échec pendant la recherche des codes : sources refusées' 1
+FAIL_ON='\.md$'
+expect 'grep en échec sur la liste des fichiers : sources refusées' 1
+FAIL_ON='-vxE'
+expect 'grep en échec sur les notes Markdown : sources refusées' 1
+GUARD_PATH="$TMP/bin-ls:$PATH"
+expect 'ls en échec : sources refusées' 1
+unset GUARD_PATH FAIL_ON
+
+if [ "$failures" -ne 0 ]; then
+    exit 1
+fi
+if [ "$skipped" -ne 0 ]; then
+    echo "Garde des sources : conforme, $skipped cas sauté(s) (SKIP ci-dessus)."
+else
+    echo "Garde des sources : tout est conforme."
+fi

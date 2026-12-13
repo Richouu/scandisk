@@ -22,7 +22,12 @@ check_sources() {
     dir=$1
     shift
     listing=$(cd "$dir" && ls -1A) || unreadable "$dir"
-    internal=$(printf '%s\n' "$listing" | grep -E '\.md$' | grep -vxE '(README|README\.fr|CHANGELOG)\.md' || true)
+    status=0
+    markdown=$(printf '%s\n' "$listing" | grep -E '\.md$') || status=$?
+    [ "$status" -le 1 ] || unreadable "$dir"
+    status=0
+    internal=$(printf '%s\n' "$markdown" | grep -vxE '(README|README\.fr|CHANGELOG)\.md') || status=$?
+    [ "$status" -le 1 ] || unreadable "$dir"
     status=0
     matches=$(grep -rIoE --exclude-dir=target --exclude-dir=dist --exclude-dir=.git "$@" \
         '\b[A-Z]{2,8}-[0-9]+\b' "$dir") || status=$?
