@@ -56,6 +56,9 @@ pub struct CleanupView {
     measure_failed: Option<String>,
     /// Mesure de la corbeille (`platform::recycle_bin_contents` ; remplacée en test).
     pub(crate) measure_bin: Option<fn(&Path) -> io::Result<BinContents>>,
+    /// Liste de premier niveau relue juste avant le vidage
+    /// (`platform::recycle_bin_listing` ; remplacée en test).
+    pub(crate) list_bin: Option<fn(&Path) -> io::Result<u64>>,
     /// Vidage de la corbeille (`platform::empty_recycle_bin` ; remplacé en test).
     pub(crate) empty_bin: Option<fn(&Path) -> io::Result<()>>,
     emptying: Option<Receiver<Emptying>>,
@@ -390,16 +393,21 @@ impl CleanupView {
 
     /// Au clic sur « Vider » : dans un même thread, mesure de nouveau la corbeille, puis
     /// la fait vider par le système seulement si elle contient toujours `shown`, le total
-    /// que l'utilisateur vient de confirmer.
+    /// que l'utilisateur vient de confirmer, et si sa liste de premier niveau, relue juste
+    /// avant le vidage, n'a pas changé pendant la mesure.
     fn start_emptying(&mut self, ctx: &egui::Context, tree: &Tree, shown: BinContents) {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let root = tree.root_path().to_path_buf();
         let measure = self.measure_bin.unwrap_or(platform::recycle_bin_contents);
+        let listing = self.list_bin.unwrap_or(platform::recycle_bin_listing);
         let empty = self.empty_bin.unwrap_or(platform::empty_recycle_bin);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let outcome = match measure(&root) {
-                Ok(now) if now == shown => Emptying::Done(empty(&root)),
+                Ok(now) if now == shown => match listing(&root) {
+                    Ok(list) if list == now.listing => Emptying::Done(empty(&root)),
+                    _ => Emptying::Changed(measure(&root)),
+                },
                 other => Emptying::Changed(other),
             };
             let _ = tx.send(outcome);
@@ -556,6 +564,7 @@ mod tests {
                 Ok(BinContents {
                     bytes: 5 << 30,
                     items: 7,
+                    ..BinContents::default()
                 })
             }),
             ..CleanupView::default()
@@ -631,8 +640,10 @@ mod tests {
                 Ok(BinContents {
                     bytes: 3 << 20,
                     items: 3,
+                    ..BinContents::default()
                 })
             }),
+            list_bin: Some(|_| Ok(0)),
             empty_bin: Some(|_| {
                 EMPTIED_NOW.fetch_add(1, Ordering::SeqCst);
                 Ok(())
@@ -666,6 +677,74 @@ mod tests {
         );
     }
 
+    /// Un élément arrive dans la corbeille pendant la mesure, après la lecture de la liste
+    /// de premier niveau : la liste relue juste avant le vidage diffère, rien n'est vidé
+    /// et la confirmation est présentée de nouveau.
+    #[test]
+    fn emptying_rechecks_the_top_level_after_the_walk() {
+        static EMPTIED_LATE: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!("scandisk-liste-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Trash/files")).expect("création");
+        fs::write(dir.join("Trash/files/a.jpg"), vec![1u8; 100]).expect("écriture");
+        let tree = scan(
+            &dir.join("Trash/files"),
+            &ScanOptions::default(),
+            &CancelToken::default(),
+            &Progress::default(),
+        )
+        .expect("analyse")
+        .tree;
+        let mut view = CleanupView {
+            found: Some(vec![Found {
+                category: Category::RecycleBin,
+                items: vec![NodeId::ROOT],
+                allocated: tree.get(NodeId::ROOT).allocated,
+                files: 1,
+            }]),
+            measure_bin: Some(|_| {
+                Ok(BinContents {
+                    bytes: 2 << 20,
+                    items: 2,
+                    listing: 41,
+                })
+            }),
+            list_bin: Some(|_| Ok(42)),
+            empty_bin: Some(|_| {
+                EMPTIED_LATE.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+            ..CleanupView::default()
+        };
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut view, &tree, vec![]);
+        let button = view.empty_button.expect("bouton proposé");
+        click(&ctx, &mut view, &tree, button.center());
+        for _ in 0..200 {
+            if view.yes_button.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            frame(&ctx, &mut view, &tree, vec![]);
+        }
+        let yes = view.yes_button.expect("confirmation affichée");
+        click(&ctx, &mut view, &tree, yes.center());
+        for _ in 0..200 {
+            frame(&ctx, &mut view, &tree, vec![]);
+            if view.bin_changed || EMPTIED_LATE.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(
+            EMPTIED_LATE.load(Ordering::SeqCst),
+            0,
+            "vidé alors que la liste a changé"
+        );
+        assert!(view.bin_changed, "nouvelle confirmation attendue");
+    }
+
     static MEASURES: AtomicU64 = AtomicU64::new(0);
     static EMPTIED: AtomicU64 = AtomicU64::new(0);
 
@@ -697,8 +776,10 @@ mod tests {
                 Ok(BinContents {
                     bytes: items << 20,
                     items,
+                    ..BinContents::default()
                 })
             }),
+            list_bin: Some(|_| Ok(0)),
             empty_bin: Some(|_| {
                 EMPTIED.fetch_add(1, Ordering::SeqCst);
                 Ok(())

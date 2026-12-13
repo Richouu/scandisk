@@ -827,10 +827,19 @@ pub fn recycle_bin_contents(root: &Path) -> std::io::Result<BinContents> {
     if result < 0 {
         return Err(std::io::Error::from_raw_os_error(result));
     }
+    let bytes = u64::try_from(info.i64Size).unwrap_or(0);
+    let items = u64::try_from(info.i64NumItems).unwrap_or(0);
     Ok(BinContents {
-        bytes: u64::try_from(info.i64Size).unwrap_or(0),
-        items: u64::try_from(info.i64NumItems).unwrap_or(0),
+        bytes,
+        items,
+        listing: bytes.rotate_left(32) ^ items,
     })
+}
+
+/// Empreinte de la corbeille relue juste avant le vidage : Windows ne donne que la taille
+/// et le nombre d'éléments (`SHQueryRecycleBinW`, immédiat).
+pub fn recycle_bin_listing(root: &Path) -> std::io::Result<u64> {
+    recycle_bin_contents(root).map(|contents| contents.listing)
 }
 
 /// Vide la corbeille du lecteur de `root` (`SHEmptyRecycleBinW`, sans la confirmation

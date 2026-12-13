@@ -473,6 +473,17 @@ pub fn free_up_check(_path: &Path) -> Result<(), FreeUpRefusal> {
 /// (`$XDG_DATA_HOME/Trash`) et celles des autres volumes (`.Trash/UID`, `.Trash-UID`), pour
 /// le compte qui lance ScanDisk, quel que soit le dossier analysé. `_root` sert sous Windows.
 pub fn recycle_bin_contents(_root: &Path) -> std::io::Result<BinContents> {
+    trash_contents(&trash_locations()?)
+}
+
+/// Empreinte de la liste de premier niveau des corbeilles (voir [`BinContents::listing`]),
+/// relue juste avant le vidage, sans parcourir les dossiers.
+pub fn recycle_bin_listing(_root: &Path) -> std::io::Result<u64> {
+    top_level(&trash_locations()?)
+}
+
+/// Corbeilles du compte qui lance ScanDisk (voir [`trash_dirs`]).
+fn trash_locations() -> std::io::Result<Vec<PathBuf>> {
     let data_home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -483,7 +494,7 @@ pub fn recycle_bin_contents(_root: &Path) -> std::io::Result<BinContents> {
         .map(|entry| entry.mount_point)
         .collect();
     let uid = rustix::process::getuid().as_raw();
-    trash_contents(&trash_dirs(&data_home, &mounts, uid)?)
+    trash_dirs(&data_home, &mounts, uid)
 }
 
 /// Corbeilles d'un compte selon la norme freedesktop : `data_home/Trash`, puis sur chaque
@@ -513,6 +524,9 @@ fn trash_dirs(data_home: &Path, mounts: &[PathBuf], uid: u32) -> std::io::Result
     };
     let mut dirs = vec![(data_home.join("Trash"), false)];
     for mount in mounts {
+        if !real_dir(mount, true)? {
+            continue;
+        }
         if real_dir(&mount.join(".Trash"), true)? {
             dirs.push((mount.join(".Trash").join(uid.to_string()), false));
         }
@@ -546,7 +560,10 @@ fn trash_contents(dirs: &[PathBuf]) -> std::io::Result<BinContents> {
             .map_err(|error| unreadable(path, error))
     };
     let mut seen = HashSet::new();
-    let mut contents = BinContents::default();
+    let mut contents = BinContents {
+        listing: top_level(dirs)?,
+        ..BinContents::default()
+    };
     for dir in dirs {
         let mut stack = list(&dir.join("files"))?;
         contents.items += stack.len() as u64;
@@ -561,6 +578,30 @@ fn trash_contents(dirs: &[PathBuf]) -> std::io::Result<BinContents> {
         }
     }
     Ok(contents)
+}
+
+/// Empreinte des éléments de premier niveau de `files/` de chaque corbeille : leurs noms
+/// et leurs identités (périphérique, inode), triés.
+fn top_level(dirs: &[PathBuf]) -> std::io::Result<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut entries = Vec::new();
+    for dir in dirs {
+        let files = dir.join("files");
+        let read = std::fs::read_dir(&files).map_err(|error| {
+            std::io::Error::new(error.kind(), format!("{} : {error}", files.display()))
+        })?;
+        for entry in read {
+            let path = entry?.path();
+            let meta = std::fs::symlink_metadata(&path).map_err(|error| {
+                std::io::Error::new(error.kind(), format!("{} : {error}", path.display()))
+            })?;
+            entries.push((path, meta.dev(), meta.ino()));
+        }
+    }
+    entries.sort();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    entries.hash(&mut hasher);
+    Ok(hasher.finish())
 }
 
 /// Vide la corbeille de l'utilisateur (`gio trash --empty`, norme freedesktop, comme le
@@ -751,6 +792,7 @@ mod tests {
                     + blocks(home.join("Trash/files/note.txt"))
                     + blocks(disk.join(".Trash-1000/files/film.mkv")),
                 items: 3,
+                listing: top_level(&dirs).unwrap(),
             }
         );
         let _ = std::fs::remove_dir_all(&base);
@@ -800,6 +842,35 @@ mod tests {
         }
         let error = result.expect_err("corbeille inaccessible prise pour une absence");
         assert!(error.to_string().contains("files"), "{error}");
+    }
+
+    /// L'empreinte de premier niveau change quand un élément arrive dans la corbeille ou
+    /// en remplace un autre de même nom ; un point de montage qui est un fichier (un
+    /// fichier monté seul, comme /etc/hosts dans un conteneur) ne bloque pas la mesure.
+    #[test]
+    fn trash_listing_follows_the_top_level() {
+        let base =
+            std::env::temp_dir().join(format!("scandisk-trash-liste-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let trash = base.join("home/Trash");
+        std::fs::create_dir_all(trash.join("files/d")).unwrap();
+        std::fs::write(trash.join("files/d/x.bin"), vec![1u8; 100]).unwrap();
+        std::fs::write(trash.join("files/a.bin"), vec![1u8; 100]).unwrap();
+        std::fs::write(base.join("hosts"), b"127.0.0.1 localhost").unwrap();
+        let dirs = trash_dirs(&base.join("home"), &[base.join("hosts")], 1000);
+        let dirs = dirs.expect("un point de montage fichier est ignoré");
+        assert_eq!(dirs, std::slice::from_ref(&trash));
+        let first = trash_contents(&dirs).unwrap();
+        assert_eq!(top_level(&dirs).unwrap(), first.listing);
+        std::fs::write(trash.join("files/b.bin"), vec![1u8; 100]).unwrap();
+        let added = top_level(&dirs).unwrap();
+        std::fs::remove_file(trash.join("files/b.bin")).unwrap();
+        std::fs::write(trash.join("files/b2.bin"), vec![1u8; 100]).unwrap();
+        std::fs::rename(trash.join("files/b2.bin"), trash.join("files/a.bin")).unwrap();
+        let replaced = top_level(&dirs).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+        assert_ne!(added, first.listing, "élément ajouté");
+        assert_ne!(replaced, first.listing, "élément remplacé sous le même nom");
     }
 
     /// Les volumes que le compte ne peut pas traverser (`/root`, `/boot`…) ne bloquent pas

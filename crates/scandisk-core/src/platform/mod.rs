@@ -59,6 +59,10 @@ pub struct BinContents {
     pub bytes: u64,
     /// Éléments mis à la corbeille (un dossier compte pour un).
     pub items: u64,
+    /// Empreinte de la liste de premier niveau (noms et identités des éléments), relevée
+    /// avant le parcours : elle est relue juste avant le vidage
+    /// ([`recycle_bin_listing`]), qui n'a pas lieu si elle a changé.
+    pub listing: u64,
 }
 
 /// Bilan de « Libérer de l'espace ».
