@@ -238,7 +238,7 @@ impl DuplicatesView {
                     egui::RichText::new(format!(
                         "{} {} · {} {}",
                         format::count(groups as u64),
-                        text::GUI_DUP_GROUPS.get(),
+                        text::plural(groups as u64, &text::GUI_DUP_GROUP, &text::GUI_DUP_GROUPS),
                         format_size(wasted, opts.units),
                         text::GUI_DUP_RECOVERABLE.get()
                     ))

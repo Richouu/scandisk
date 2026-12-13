@@ -785,7 +785,11 @@ fn print_duplicates(
         "\n{}{COLON}{} {}, {} {} ({} {}, {} {}{SEMICOLON}{} s)",
         text::CLI_DUP_TITLE.get(),
         report.groups.len(),
-        text::CLI_DUP_GROUPS.get(),
+        text::plural(
+            report.groups.len() as u64,
+            &text::CLI_DUP_GROUP,
+            &text::CLI_DUP_GROUPS
+        ),
         view.size(report.wasted()),
         text::CLI_DUP_RECOVERABLE.get(),
         report.read_partial,

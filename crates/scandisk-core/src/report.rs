@@ -487,7 +487,11 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
             w,
             "<p>{} {} · {} {}</p>",
             format_count(dups.groups.len() as u64),
-            text::GUI_DUP_GROUPS.get(),
+            text::plural(
+                dups.groups.len() as u64,
+                &text::GUI_DUP_GROUP,
+                &text::GUI_DUP_GROUPS
+            ),
             size(dups.wasted()),
             text::GUI_DUP_RECOVERABLE.get()
         )?;

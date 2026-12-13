@@ -578,7 +578,11 @@ impl ScanDiskApp {
                             Some((groups, wasted)) => format!(
                                 "{} {} · {} {}",
                                 format::count(groups as u64),
-                                text::GUI_DUP_GROUPS.get(),
+                                text::plural(
+                                    groups as u64,
+                                    &text::GUI_DUP_GROUP,
+                                    &text::GUI_DUP_GROUPS
+                                ),
                                 size(wasted),
                                 text::GUI_DUP_RECOVERABLE.get()
                             ),

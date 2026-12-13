@@ -725,6 +725,7 @@ pub static CLI_ARG_DUPLICATES: Tr = Tr::new(
     "Look for duplicate files (minimum size: --min-size, 1 MiB by default)",
 );
 pub static CLI_DUP_TITLE: Tr = Tr::new("Fichiers en double", "Duplicate files");
+pub static CLI_DUP_GROUP: Tr = Tr::new("groupe", "group");
 pub static CLI_DUP_GROUPS: Tr = Tr::new("groupes", "groups");
 pub static CLI_DUP_RECOVERABLE: Tr = Tr::new("récupérables", "recoverable");
 pub static CLI_DUP_READ: Tr = Tr::new(
@@ -757,6 +758,7 @@ pub static GUI_DUP_WAIT: Tr = Tr::new(
     "La recherche de doublons sera disponible à la fin de l'analyse.",
     "The duplicate search will be available when the scan finishes.",
 );
+pub static GUI_DUP_GROUP: Tr = Tr::new("groupe de doublons", "group of duplicates");
 pub static GUI_DUP_GROUPS: Tr = Tr::new("groupes de doublons", "groups of duplicates");
 pub static GUI_DUP_RECOVERABLE: Tr = Tr::new("récupérables", "recoverable");
 pub static GUI_DUP_NONE: Tr = Tr::new("Aucun doublon trouvé", "No duplicates found");
@@ -1714,8 +1716,34 @@ pub fn error_line(error: &dyn std::fmt::Display) -> String {
 }
 pub static ERROR_LINE: Tr = Tr::new("Erreur : {}", "Error: {}");
 
+/// Singulier ou pluriel selon `count` : en français, singulier pour 0 et 1 ; en anglais,
+/// pour 1 seulement.
+pub fn plural(count: u64, one: &'static Tr, many: &'static Tr) -> &'static str {
+    let singular = match crate::lang::current() {
+        crate::lang::Lang::Fr => count < 2,
+        crate::lang::Lang::En => count == 1,
+    };
+    if singular { one.get() } else { many.get() }
+}
+
 /// Journal des plantages impossible à écrire.
 pub fn crash_log_failed(path: &std::path::Path, error: &dyn std::fmt::Display) -> String {
     format!("{}{COLON}{error}", CRASH_LOG_FAILED.fill(path.display()))
 }
 pub static CRASH_LOG_FAILED: Tr = Tr::new("journal des plantages {}", "crash log {}");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::{Lang, scoped};
+
+    #[test]
+    fn singular_and_plural() {
+        let words = |lang| {
+            let _lang = scoped(lang);
+            [0, 1, 2].map(|n| plural(n, &CLI_DUP_GROUP, &CLI_DUP_GROUPS))
+        };
+        assert_eq!(words(Lang::Fr), ["groupe", "groupe", "groupes"]);
+        assert_eq!(words(Lang::En), ["groups", "group", "groups"]);
+    }
+}

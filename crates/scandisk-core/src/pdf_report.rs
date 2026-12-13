@@ -594,7 +594,11 @@ fn duplicates_section(layout: &mut Layout, input: &ReportInput<'_>) {
     let line = format!(
         "{} {} · {} {}",
         format_count(dups.groups.len() as u64),
-        text::GUI_DUP_GROUPS.get(),
+        text::plural(
+            dups.groups.len() as u64,
+            &text::GUI_DUP_GROUP,
+            &text::GUI_DUP_GROUPS
+        ),
         format_size(dups.wasted(), input.units),
         text::GUI_DUP_RECOVERABLE.get()
     );
