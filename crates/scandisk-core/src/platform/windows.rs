@@ -1382,6 +1382,14 @@ fn device_ioctl(handle: &OwnedHandle, code: u32, input: &[u8], output: &mut [u8]
     ok != 0
 }
 
+/// La langue de l'interface de Windows est le français (toutes variantes régionales).
+pub fn ui_language_is_french() -> bool {
+    // SAFETY: fonction sans argument ni effet de bord.
+    let id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+    // Langue principale : les 10 bits de poids faible ; 0x0C = LANG_FRENCH.
+    id & 0x3ff == 0x0c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
