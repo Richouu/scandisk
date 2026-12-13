@@ -55,10 +55,15 @@ pub fn record<'a>(path: Option<&'a Path>, kind: &str, detail: &str) -> Option<&'
 /// Erreur qui arrête ScanDisk : écrite sur la sortie d'erreur, ajoutée au journal et montrée
 /// dans une boîte de dialogue sous Windows.
 pub fn report_error(path: Option<&Path>, error: &dyn Display) {
+    show(&stop(path, error));
+}
+
+/// Écrit l'erreur sur la sortie d'erreur et dans le journal ; renvoie le texte de la boîte.
+fn stop(path: Option<&Path>, error: &dyn Display) -> String {
     eprintln!("Erreur : {error}");
     let detail = error.to_string();
     let saved = record(path, "arrêt sur erreur", &detail);
-    show(&message(&detail, saved));
+    message(&detail, saved)
 }
 
 fn message(detail: &str, log: Option<&Path>) -> String {
@@ -117,7 +122,8 @@ mod tests {
             "repli sur le rendu logiciel",
             "première tentative : vulkan",
         );
-        report_error(Some(&path), &"aucun moteur d'affichage");
+        // stop() et non report_error() : sous Windows, la boîte attendrait un clic.
+        let text = stop(Some(&path), &"aucun moteur d'affichage");
         let log = fs::read_to_string(&path).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         assert!(
@@ -128,6 +134,7 @@ mod tests {
         let stop = log.find("arrêt sur erreur").expect("arrêt noté");
         assert!(fallback < stop, "{log}");
         assert!(log.contains("aucun moteur d'affichage"), "{log}");
+        assert!(text.ends_with(&path.display().to_string()), "{text}");
     }
 
     #[test]
