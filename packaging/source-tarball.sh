@@ -1,26 +1,52 @@
 #!/bin/sh
 # Fabrique l'archive des sources dans dist/ : scandisk-<version>.tar.gz, et avec --vendor
 # l'archive des crates (scandisk-<version>-vendor.tar.gz) pour construire hors ligne (Fedora).
+# Avec --check <dossier>, vérifie seulement des sources déjà extraites (hors vendor/) : c'est
+# ce que fait le %prep du paquet Fedora.
 set -eu
+
+# Sources publiques seulement : des sources qui contiennent encore des notes internes
+# (fichier Markdown inattendu à la racine, code de suivi interne : préfixe, tiret, numéro)
+# sont refusées. Construire depuis l'export publié. Les préfixes des codes de suivi internes
+# ne figurent ici que par leur empreinte SHA-256 (16 premiers chiffres hexadécimaux) ; les
+# autres identifiants de la même forme (UTF-8, MFT-1…) sont admis.
+internal_prefixes='77e86824b1bccafe 5c745a8c841e0cac'
+
+check_sources() {
+    dir=$1
+    shift
+    internal=$(cd "$dir" && ls -1 -- *.md 2> /dev/null | grep -vxE '(README|README\.fr|CHANGELOG)\.md' || true)
+    matches=$(grep -rIoE --exclude-dir=target --exclude-dir=dist --exclude-dir=.git "$@" \
+        '\b[A-Z]{2,8}-[0-9]+\b' "$dir" || true)
+    refused=''
+    for prefix in $(printf '%s\n' "$matches" | sed -n 's/.*:\([A-Z]*\)-[0-9]*$/\1/p' | sort -u); do
+        case " $internal_prefixes " in
+        *" $(printf '%s' "$prefix" | sha256sum | cut -c1-16) "*) refused="$refused|$prefix" ;;
+        esac
+    done
+    codes=''
+    if [ -n "$refused" ]; then
+        codes=$(printf '%s\n' "$matches" | grep -E ":(${refused#|})-[0-9]+$")
+    fi
+    if [ -n "$internal$codes" ]; then
+        echo "Sources refusées : notes internes dans $dir (construire depuis l'export publié)." >&2
+        printf '%s\n' $internal >&2
+        printf '%s\n' "$codes" | head -n 5 >&2
+        exit 1
+    fi
+}
+
+if [ "${1:-}" = "--check" ]; then
+    check_sources "${2:?dossier des sources}" --exclude-dir=vendor
+    exit 0
+fi
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n 1)
 name="scandisk-$version"
 dist="$root/dist"
+check_sources "$root"
 mkdir -p "$dist"
-
-# Sources publiques seulement : une copie de travail qui contient encore des notes internes
-# (fichier Markdown inattendu à la racine, codes de suivi : trois majuscules, un tiret, un
-# numéro) est refusée. Construire depuis l'export publié.
-internal=$(cd "$root" && ls -1 -- *.md 2> /dev/null | grep -vxE '(README|README\.fr|CHANGELOG)\.md' || true)
-codes=$(grep -rIoE --exclude-dir=target --exclude-dir=dist --exclude-dir=.git \
-    '\b[A-Z]{3}-[0-9]{1,3}\b' "$root" \
-    | grep -vE ':(UTF|GPL|PDF|BSL|OFL|BSD|SHA|MPL|MIT|ISO|IEC|CRC|AES|RFC)-[0-9]+$' || true)
-if [ -n "$internal$codes" ]; then
-    echo "Archive refusée : notes internes dans $root (construire depuis l'export publié)." >&2
-    printf '%s\n' $internal >&2
-    printf '%s\n' "$codes" | head -n 5 >&2
-    exit 1
-fi
 
 tar -C "$root/.." \
     --exclude="$(basename "$root")/target" \
