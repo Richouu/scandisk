@@ -444,8 +444,8 @@ mod tests {
     #[test]
     fn uri_encoding() {
         assert_eq!(
-            file_uri(Path::new("/home/a b/é'x.txt")),
-            "file:///home/a%20b/%C3%A9%27x.txt"
+            file_uri(Path::new("/srv/a b/é'x.txt")),
+            "file:///srv/a%20b/%C3%A9%27x.txt"
         );
     }
 }

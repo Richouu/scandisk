@@ -222,12 +222,12 @@ mod tests {
                     "/srv",
                     "smb://nas/x"
                 ]),
-                Path::new("/home/moi"),
+                Path::new("/opt/moi"),
             ),
             strings(&[
                 "--compare",
-                "/home/moi/avant.scandisk",
-                "/home/moi/Documents",
+                "/opt/moi/avant.scandisk",
+                "/opt/moi/Documents",
                 "/srv",
                 "smb://nas/x"
             ])

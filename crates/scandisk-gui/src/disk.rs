@@ -87,7 +87,7 @@ mod tests {
             free: 400,
         };
         let describe = |p: &str| DiskInfo::describe(Path::new(p), &volumes, space);
-        let local = describe("/home/moi");
+        let local = describe("/srv/moi");
         assert!(!local.network && !local.whole);
         assert_eq!(local.mount, PathBuf::from("/"));
         let mounted = describe("/mnt/nas/photos");
@@ -102,13 +102,13 @@ mod tests {
 
     #[test]
     fn longest_mount_point_wins() {
-        let volumes = [volume("/"), volume("/home"), volume("/mnt/data")];
+        let volumes = [volume("/"), volume("/srv"), volume("/mnt/data")];
         let mount =
             |p: &str| containing_volume(&volumes, Path::new(p)).map(|v| v.mount_point.clone());
-        assert_eq!(mount("/home/moi/Documents"), Some(PathBuf::from("/home")));
-        assert_eq!(mount("/home"), Some(PathBuf::from("/home")));
+        assert_eq!(mount("/srv/moi/Documents"), Some(PathBuf::from("/srv")));
+        assert_eq!(mount("/srv"), Some(PathBuf::from("/srv")));
         assert_eq!(mount("/usr"), Some(PathBuf::from("/")));
-        // « /homes » n'est pas sous « /home » : comparaison par composants.
-        assert_eq!(mount("/homes"), Some(PathBuf::from("/")));
+        // « /srvx » n'est pas sous « /srv » : comparaison par composants.
+        assert_eq!(mount("/srvx"), Some(PathBuf::from("/")));
     }
 }

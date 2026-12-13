@@ -152,7 +152,7 @@ Demandée explicitement avant la validation de la phase 2. Elle reprend le point
   - à gauche, les catégories triées par taille (selon la taille de référence des options), dépliables en extensions ;
   - à droite, les **200 plus gros fichiers** de la catégorie ou de l'extension sélectionnée, avec le même menu contextuel que l'arborescence, plus « Afficher dans l'arborescence ». Un double-clic y mène aussi : l'arbre se déplie jusqu'au fichier et le sélectionne.
 - Dans l'arborescence, clic droit sur un dossier → « Types de fichiers de ce dossier » limite la répartition à ce dossier.
-- Les statistiques sont calculées à la fin de l'analyse, puis mises en cache. Elles sont recalculées après une réanalyse, une mise à la corbeille ou un changement de taille de référence. Pendant un scan, l'onglet affiche simplement un message d'attente. Mesuré sur `/home/raphael` (1,25 million de fichiers) : calcul instantané à l'œil.
+- Les statistiques sont calculées à la fin de l'analyse, puis mises en cache. Elles sont recalculées après une réanalyse, une mise à la corbeille ou un changement de taille de référence. Pendant un scan, l'onglet affiche simplement un message d'attente. Mesuré sur un dossier personnel (1,25 million de fichiers) : calcul instantané à l'œil.
 - `scandisk --types <dossier>` ouvre directement cet onglet ; `scandisk-cli --types` affiche la même répartition dans le terminal.
 - **Bug trouvé à l'écran et corrigé** : le tableau des types était vide. Sa zone héritait de la disposition horizontale du conteneur, si bien que la liste se plaçait à côté de l'en-tête, avec une largeur nulle. Le test sans fenêtre ne l'avait pas vu, car il vérifiait seulement que les lignes existaient. Les tests vérifient maintenant que les lignes ont une largeur réelle.
 
@@ -178,7 +178,7 @@ Demandée explicitement avant la validation de la phase 2. Elle reprend le point
 - *Squarified* (Bruls, Huizing et van Wijk, 2000) dans `scandisk-core/src/treemap.rs`. C'est de la géométrie pure, sans dépendance graphique, testée : aires proportionnelles, aucun chevauchement, couverture complète, carrés pour des poids égaux, rapport d'aspect inférieur à 4 sur 40 poids décroissants, poids nuls et zone vide.
 - La disposition imbriquée est calculée dans l'interface (`treemap_view.rs`), **en largeur** : si la limite de 60 000 rectangles est atteinte, ce sont les niveaux les plus profonds qui manquent, jamais un dossier entier du premier niveau.
 - Les rectangles de moins de 2 px ne sont ni calculés ni dessinés : leur place reste visible comme fond du dossier parent.
-- **Mesuré** sur `/home/raphael` (1,38 million d'entrées) : 9 101 rectangles calculés en 7,5 ms. La disposition est mise en cache tant que la zone, la racine affichée, la taille de référence et l'arbre ne changent pas. Une image ordinaire ne fait donc que dessiner les rectangles déjà calculés.
+- **Mesuré** sur un dossier personnel (1,38 million d'entrées) : 9 101 rectangles calculés en 7,5 ms. La disposition est mise en cache tant que la zone, la racine affichée, la taille de référence et l'arbre ne changent pas. Une image ordinaire ne fait donc que dessiner les rectangles déjà calculés.
 - **Pendant un scan, la carte n'est ni calculée ni dessinée** : un message d'attente la remplace jusqu'à la fin de l'analyse. Dans la VM Windows, une première version la recalculait chaque seconde en tenant le verrou de l'arbre ; `C:\\Windows` n'était toujours pas fini au bout de 20 s, contre environ 9 s sans la carte. L'arborescence reste progressive, comme le demande la phase 2.
 
 ### Présentation
@@ -212,7 +212,7 @@ La répartition par type avait été avancée le 2026-11-10 (section plus haut).
 
 ### CLI
 - `--ages` affiche la répartition par âge.
-- `--pattern`, `--min-size`, `--older-than JOURS` et `--newer-than JOURS` filtrent la liste `--top` et affichent le nombre et la taille totale des fichiers trouvés. Exemple réel : `--pattern '*.zip;*.rar' --min-size 1G` trouve 11 fichiers pour 94,7 Gio dans `/home/raphael`.
+- `--pattern`, `--min-size`, `--older-than JOURS` et `--newer-than JOURS` filtrent la liste `--top` et affichent le nombre et la taille totale des fichiers trouvés. Exemple réel : `--pattern '*.zip;*.rar' --min-size 1G` trouve 11 fichiers pour 94,7 Gio dans un dossier personnel.
 
 ### Interface
 - Onglet **« Âge des fichiers »** : tranches colorées du turquoise (récent) au rouge (très ancien) ; un clic sur une tranche liste ses 200 plus gros fichiers.
@@ -222,7 +222,7 @@ La répartition par type avait été avancée le 2026-11-10 (section plus haut).
   - la recherche n'est relancée que si un critère change.
 - La liste de fichiers (colonnes, sélection, double-clic vers l'arborescence, menu contextuel) est un composant partagé par les onglets Types, Âge et Recherche (`file_list.rs`).
 - Lancement direct sur un onglet : `scandisk --types | --ages | --search <dossier>`.
-- **À savoir** : le nombre de fichiers de la recherche (1 213 938 sur `/home/raphael`) est inférieur à celui du résumé (1 268 570). La recherche ne compte pas les doublons de liens durs ni les liens symboliques, comme les totaux de taille. Les tailles, elles, concordent (100 %).
+- **À savoir** : le nombre de fichiers de la recherche (1 213 938 sur un dossier personnel) est inférieur à celui du résumé (1 268 570). La recherche ne compte pas les doublons de liens durs ni les liens symboliques, comme les totaux de taille. Les tailles, elles, concordent (100 %).
 
 ## 2026-11-11 — Phase 5 : doublons
 
@@ -244,7 +244,7 @@ La répartition par type avait été avancée le 2026-11-10 (section plus haut).
 - **Testé** sur un cas piège : deux copies identiques, un faux doublon qui ne diffère qu'au **dernier** octet (éliminé seulement à l'étape complète), un autre qui diffère dès le premier octet (éliminé à l'étape partielle), petits fichiers identiques, fichiers vides, lien dur, lien symbolique, fichier modifié après le scan, annulation.
 
 ### Mesure réelle
-Sur `/home/raphael` (1,27 million de fichiers), avec une taille minimale de 1 Mio : **1 503 groupes, 23,3 Gio récupérables**, en 9 à 11 s. Seuls 22 097 fichiers ont été lus sur 64 Kio, et 5 548 en entier. Par exemple : `Valheim-SteamRIP.com.rar` en double dans Downloads (5,9 Gio), et une DLL d'AMD copiée dans 12 préfixes Proton (689 Mio).
+Sur un dossier personnel (1,27 million de fichiers), avec une taille minimale de 1 Mio : **1 503 groupes, 23,3 Gio récupérables**, en 9 à 11 s. Seuls 22 097 fichiers ont été lus sur 64 Kio, et 5 548 en entier. Par exemple : `Valheim-SteamRIP.com.rar` en double dans Downloads (5,9 Gio), et une DLL d'AMD copiée dans 12 préfixes Proton (689 Mio).
 
 ### Interface et CLI
 - Onglet **« Doublons »** :
@@ -270,7 +270,7 @@ Sur `/home/raphael` (1,27 million de fichiers), avec une taille minimale de 1 Mi
 - **Robustesse** : un fichier étranger, d'une autre version, tronqué ou corrompu (nombre mal codé, compteur ou nom aberrant) est refusé avec un message clair, sans planter ni allouer une mémoire démesurée.
 - Les noms sont enregistrés octet pour octet (`OsStr::as_encoded_bytes`). Sur le même système, ils se relisent à l'identique, noms non UTF-8 compris ; d'un système à l'autre, ils passent par l'UTF-8.
 - Les nœuds détachés (corbeille, réanalyse) ne sont pas enregistrés.
-- **Mesuré** sur `/home/raphael` : 1,28 million d'entrées → 51 Mio (environ 40 octets par entrée, nom compris), analyse plus enregistrement en 2,5 s.
+- **Mesuré** sur un dossier personnel : 1,28 million d'entrées → 51 Mio (environ 40 octets par entrée, nom compris), analyse plus enregistrement en 2,5 s.
 - Si tu préfères `bincode`, seul ce module est à changer.
 
 ### Comparaison (`compare.rs`)
@@ -287,7 +287,7 @@ Sur `/home/raphael` (1,27 million de fichiers), avec une taille minimale de 1 Mi
 ### Exports depuis l'interface
 - Menu « 💾 Exporter » : rapport HTML, CSV, JSON, enregistrer l'analyse, comparer avec une analyse enregistrée. Bouton « 📂 Ouvrir une analyse… ».
 - Nom proposé : « rapport-scandisk-Documents-2026-11-11.html ».
-- **Exports en arrière-plan** : l'arbre est copié sous le verrou (rapide), puis écrit par un autre thread. Mesuré : JSON complet de `/home/raphael` = 583 Mio en environ 1 s, CSV = 242 Mio en environ 1 s. Sur une clé USB lente, une écriture directe aurait figé l'interface.
+- **Exports en arrière-plan** : l'arbre est copié sous le verrou (rapide), puis écrit par un autre thread. Mesuré : JSON complet d'un dossier personnel = 583 Mio en environ 1 s, CSV = 242 Mio en environ 1 s. Sur une clé USB lente, une écriture directe aurait figé l'interface.
 - Lancement : `scandisk analyse.scandisk` rouvre une analyse, et `scandisk --compare ancienne.scandisk <dossier>` compare dès la fin de l'analyse.
 - CLI : `--save`, `--compare` et `--html` (doublons inclus avec `--duplicates`).
 
@@ -531,7 +531,7 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 ## 2026-12-13 — 0.4.1, relecture du code de la 0.4.0
 
 - **Vider la corbeille : le total annoncé est celui que le système va vider** (D1). Le système ne vide pas « la corbeille de l'analyse » : sous Linux, `gio trash --empty` vide toute la corbeille de la session, celle du dossier personnel et celles des autres disques (`.Trash-UID`) ; sous Windows, `SHEmptyRecycleBinW` vide celle de la session sur tout le lecteur. La confirmation affichait pourtant la taille trouvée dans l'arbre analysé : une analyse d'un seul sous-dossier de la corbeille annonçait ce sous-dossier et vidait tout. Reproduit dans un conteneur jetable (compte jetable, vraie corbeille gvfs) : 492 Kio annoncés, 4,5 Mo vidés. Désormais, un clic sur « Vider la corbeille… » mesure d'abord ce que le système va vider (Linux : `files/` de `$XDG_DATA_HOME/Trash` et des `.Trash/UID` et `.Trash-UID` des volumes montés, pour le compte qui lance ScanDisk, liens non suivis ; Windows : `SHQueryRecycleBinW` sur le même lecteur), et la confirmation annonce ce total et le nombre d'éléments, précise que tout est vidé même hors de l'analyse, et rappelle ce qu'en montre l'analyse. Mesure impossible : pas de vidage. Corbeille déjà vide : rien à confirmer.
-- **Corbeille et liens suivis**. La crate trash (5.2.9) résout les dossiers parents du chemin avant de déplacer l'élément. Avec l'option qui suit les liens, un fichier affiché sous `analyse/lien/` (lien vers `../ailleurs`) est donc pris dans `ailleurs/`, hors de l'arbre analysé : reproduit dans un conteneur jetable (`Path=/home/jetable/ailleurs/f.txt` dans le `.trashinfo`). La mise à la corbeille n'est plus proposée pour un élément vu à travers un lien suivi (`Tree::under_link`), dans aucune vue. Et juste avant d'agir, la cible est revérifiée sur le disque (`actions::trash_target`) : aucun dossier entre la racine et l'élément ne doit être un lien ou une jonction, et l'élément doit avoir le type, la taille et la date de l'analyse. Sinon, rien n'est déplacé et le message demande une nouvelle analyse. Le lien lui-même reste proposé : la corbeille déplace alors le lien, pas sa cible.
+- **Corbeille et liens suivis**. La crate trash (5.2.9) résout les dossiers parents du chemin avant de déplacer l'élément. Avec l'option qui suit les liens, un fichier affiché sous `analyse/lien/` (lien vers `../ailleurs`) est donc pris dans `ailleurs/`, hors de l'arbre analysé : reproduit dans un conteneur jetable (le `.trashinfo` indiquait `Path=…/ailleurs/f.txt`). La mise à la corbeille n'est plus proposée pour un élément vu à travers un lien suivi (`Tree::under_link`), dans aucune vue. Et juste avant d'agir, la cible est revérifiée sur le disque (`actions::trash_target`) : aucun dossier entre la racine et l'élément ne doit être un lien ou une jonction, et l'élément doit avoir le type, la taille et la date de l'analyse. Sinon, rien n'est déplacé et le message demande une nouvelle analyse. Le lien lui-même reste proposé : la corbeille déplace alors le lien, pas sa cible.
 - **Adresse `smb://` et montage lié** : un sous-dossier d'un partage CIFS remonté ailleurs (`mount --bind`) a la même source `//serveur/partage` que le partage entier. Sans le partage entier monté, `smb://serveur/partage` ouvrait ce sous-dossier et présentait ses totaux comme ceux du partage. La racine interne du montage (4e champ de `mountinfo`) est maintenant lue, et seul un montage de racine `/` est retenu.
 - **« Libérer de l'espace » vérifié auprès de Windows** : le nom du dossier ne suffit plus. Un ancien dossier « OneDrive », gardé après la dissociation du compte, recevait l'attribut « non épinglé » sans effet, et ScanDisk annonçait pourtant la libération (constaté dans la VM sur un dossier non synchronisé). Au clic, `free_up_check` demande à l'API Cloud Files si le chemin est dans une racine de synchronisation (`CfGetSyncRootInfoByPath`), et refuse un chemin dont l'élément ou un dossier parent est un lien ou une jonction. Le refus est expliqué tout de suite, sans fenêtre de confirmation. Pendant le parcours, seuls les placeholders du service sont marqués, ainsi que la racine de synchronisation elle-même quand c'est elle qui est demandée (son identifiant de fichier est celui que donne `CfGetSyncRootInfoByPath`). Un placeholder se reconnaît à son attribut et à sa balise, lus sans ouvrir le contenu (`CfGetPlaceholderStateFromAttributeTag`), ou, à défaut, à la réponse du filtre Cloud Files sur la poignée déjà ouverte (`CfGetPlaceholderInfo`) : Windows cache par défaut le point d'analyse des placeholders aux processus, et dans la VM la balise seule ne reconnaissait qu'un des trois éléments du test. Les autres éléments sont comptés « hors synchronisation » et laissés tels quels, et un dossier ordinaire, même sélectionné, est parcouru sans être marqué. Le menu reste proposé d'après le nom : la vérification coûte un appel système, elle se fait au clic plutôt qu'à chaque image. Fonction `Win32_Storage_CloudFilters` de windows-sys, pas de nouvelle crate. Le test Windows inscrit une racine de synchronisation jetable (`CfRegisterSyncRoot`) et convertit deux éléments en placeholders.
 - **Corbeille : identité de la racine et de la cible** : la vérification des dossiers parents commençait sous la racine. Une racine analysée à travers un lien, qui pointe ensuite vers un autre dossier ayant un « photos » de même forme, laissait viser cet autre « photos » (pour un enfant direct, seul le type était comparé). L'arbre garde maintenant l'identité de la racine, lien résolu (périphérique et inode, ou volume et index de fichier sous Windows), relevée à l'analyse. Elle est comparée avant d'agir. Si elle est inconnue (analyse rouverte, identité illisible), la corbeille est refusée. L'identité de l'élément lui-même n'est pas gardée pour chaque nœud, pour ne pas alourdir l'arbre. Elle est relevée à l'ouverture de la confirmation, après la vérification face à l'analyse, et comparée au clic : un fichier remplacé entre-temps par un autre de même taille et de même date est refusé. À l'ouverture de la confirmation, un dossier est aussi réanalysé avec les options de l'analyse (sans lecture de la MFT) : sa taille et ses nombres de fichiers et de dossiers doivent être ceux de l'arbre, sinon il faut relancer l'analyse. Un dossier remplacé avant l'ouverture est ainsi refusé. Ce contrôle est refait au clic : un dossier modifié entre l'ouverture de la confirmation et le clic est refusé aussi. Limites acceptées : un dossier remplacé par une copie exacte passe, puisque son contenu est celui affiché ; un très gros dossier fait attendre l'ouverture de la confirmation le temps de cette réanalyse ; enfin, il reste l'instant entre la dernière vérification et le déplacement par le système.
@@ -550,9 +550,9 @@ Toutes les mesures sont faites **cache chaud** : vider le cache demande les droi
 | Cible | Entrées | ScanDisk (8 threads) | ScanDisk (1 thread) | `du -sx` |
 |---|---|---|---|---|
 | `/usr` | 495 867 fichiers + 25 322 dossiers | **0,067 s** | 0,337 s | 0,290 s |
-| `/home/raphael` | 1 214 748 fichiers + 109 871 dossiers | **0,188 s** | — | — |
+| Dossier personnel | 1 214 748 fichiers + 109 871 dossiers | **0,188 s** | — | — |
 
-Pic mémoire (RSS) pour `/home/raphael` : 146 Mio, soit environ 110 octets par entrée.
+Pic mémoire (RSS) pour ce dossier personnel : 146 Mio, soit environ 110 octets par entrée.
 
 ### Vérification d'exactitude sur `/usr`
 Comparaison avec un script Python indépendant (`lstat`, sans suivre les liens, même `st_dev`, liens durs dédupliqués) et avec `du` :

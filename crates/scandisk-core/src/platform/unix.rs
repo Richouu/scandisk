@@ -990,8 +990,8 @@ mod tests {
     }
 
     const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\n\
-raphael:x:1000:1000:Raphael Martin,,,:/home/raphael:/bin/zsh\n\
-sansnom:x:1001:1001::/home/sansnom:/bin/sh\n";
+raphael:x:1000:1000:Raphael Martin,,,:/srv/raphael:/bin/zsh\n\
+sansnom:x:1001:1001::/srv/sansnom:/bin/sh\n";
 
     #[test]
     fn session_is_the_user_behind_sudo_pkexec_or_login() {
@@ -1032,7 +1032,7 @@ sansnom:x:1001:1001::/home/sansnom:/bin/sh\n";
 23 22 0:22 / /proc rw,nosuid - proc proc rw\n\
 40 22 0:40 / /mnt/nas rw - nfs4 nas:/export rw\n\
 41 22 0:41 / /mnt/mon\\040disque rw - ext4 /dev/sdb1 rw\n\
-42 22 0:42 / /home/x/remote rw,nosuid shared:5 - fuse.sshfs user@h: rw\n";
+42 22 0:42 / /media/x/remote rw,nosuid shared:5 - fuse.sshfs user@h: rw\n";
 
     #[test]
     fn volume_selection() {
@@ -1042,7 +1042,7 @@ sansnom:x:1001:1001::/home/sansnom:/bin/sh\n";
             points,
             [
                 PathBuf::from("/"),
-                PathBuf::from("/home/x/remote"),
+                PathBuf::from("/media/x/remote"),
                 PathBuf::from("/mnt/mon disque"),
                 PathBuf::from("/mnt/nas"),
             ]
@@ -1072,7 +1072,7 @@ sansnom:x:1001:1001::/home/sansnom:/bin/sh\n";
         assert!(mounts.contains(Path::new("/mnt/mon disque")));
         assert_eq!(mounts.len(), 5);
         assert!(table.network.contains(Path::new("/mnt/nas")));
-        assert!(table.network.contains(Path::new("/home/x/remote")));
+        assert!(table.network.contains(Path::new("/media/x/remote")));
         assert_eq!(table.network.len(), 2);
     }
 }

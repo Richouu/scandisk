@@ -370,7 +370,7 @@ mod tests {
         );
         assert_eq!(SmbUrl::parse("smb://nas"), None, "partage manquant");
         assert_eq!(SmbUrl::parse("smb:/nas/photos"), None);
-        assert_eq!(SmbUrl::parse("/home/smb://x"), None);
+        assert_eq!(SmbUrl::parse("/srv/smb://x"), None);
         assert_eq!(
             SmbUrl::parse("smb://nas/photos/./2024/."),
             Some(url("nas", "photos", &["2024"])),
@@ -393,7 +393,7 @@ mod tests {
 
     #[test]
     fn plain_paths_are_kept_and_bad_smb_urls_refused() {
-        let plain = Path::new("/home/moi/smb:");
+        let plain = Path::new("/srv/moi/smb:");
         assert_eq!(super::resolve_arg(plain).ok(), Some(plain.to_path_buf()));
         let error = super::resolve_arg(Path::new("smb://nas")).expect_err("incomplète");
         assert!(error.to_string().contains(crate::text::SMB_INCOMPLETE));
@@ -434,7 +434,7 @@ mod tests {
         );
         assert_eq!(root("/run/user/1000/gvfs"), None);
         assert_eq!(root("/run/user/1000/kio-fuse-AbCd/smb/nas"), None);
-        assert_eq!(root("/home/moi/gvfs/x/y"), None);
+        assert_eq!(root("/srv/moi/gvfs/x/y"), None);
         assert_eq!(root("/mnt/nas/photos"), None, "reconnu par son volume");
     }
 

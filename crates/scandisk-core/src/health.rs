@@ -386,13 +386,13 @@ mod tests {
 
     #[test]
     fn smartctl_nvme_and_ata_outputs() {
-        let nvme = r#"{"smartctl":{"exit_status":0},"model_name":"NVMe SSD 1TB",
+        let nvme = r#"{"smartctl":{"exit_status":0},"model_name":"NVME EXEMPLE 1T",
             "smart_status":{"passed":true},"power_on_time":{"hours":4321},
             "temperature":{"current":41},
             "nvme_smart_health_information_log":{"critical_warning":0,"percentage_used":3,
             "media_errors":0,"power_on_hours":4321,"temperature":41}}"#;
         let health = from_smartctl_json(nvme).unwrap();
-        assert_eq!(health.model, "NVMe SSD 1TB");
+        assert_eq!(health.model, "NVME EXEMPLE 1T");
         assert_eq!(health.verdict, Verdict::Good);
         assert_eq!(
             (
@@ -409,7 +409,7 @@ mod tests {
             Verdict::Failing
         );
 
-        let ata = r#"{"smartctl":{"exit_status":0},"model_name":"SATA SSD 1TB",
+        let ata = r#"{"smartctl":{"exit_status":0},"model_name":"SSD EXEMPLE 1T",
             "smart_status":{"passed":true},"power_on_time":{"hours":12000},
             "temperature":{"current":30},"ata_smart_attributes":{"table":[
             {"id":5,"value":100,"raw":{"value":2}},

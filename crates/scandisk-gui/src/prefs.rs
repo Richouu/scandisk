@@ -312,7 +312,7 @@ mod tests {
         assert!(is_installed(&exe), "marqueur de l'installateur");
         if cfg!(unix) {
             assert!(is_installed(Path::new("/usr/bin/scandisk")));
-            assert!(!is_installed(Path::new("/home/moi/scandisk")));
+            assert!(!is_installed(Path::new("/srv/moi/scandisk")));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
