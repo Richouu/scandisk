@@ -2,7 +2,7 @@
 
 Analyse de l'occupation disque pour Linux et Windows, équivalent libre de TreeSize. Priorités, dans l'ordre : exactitude des tailles, rapidité du scan, faible consommation mémoire, puis interface.
 
-Version actuelle : **0.4.0** (nouveautés : `CHANGELOG.md`, ou Réglages › Nouveautés dans ScanDisk). Licence : GPL-3.0-or-later.
+Version actuelle : **0.4.1** (nouveautés : `CHANGELOG.md`, ou Réglages › Nouveautés dans ScanDisk). Licence : GPL-3.0-or-later.
 
 ## Fonctions
 
@@ -29,7 +29,7 @@ Les paquets sont sur la page [Releases](https://github.com/Richouu/scandisk/rele
 ### Arch Linux / CachyOS
 
 ```bash
-sudo pacman -U scandisk-0.4.0-1-x86_64.pkg.tar.zst
+sudo pacman -U scandisk-0.4.1-1-x86_64.pkg.tar.zst
 ```
 
 pacman installe aussi les dépendances manquantes. Pour désinstaller : `sudo pacman -R scandisk`.
@@ -37,20 +37,20 @@ pacman installe aussi les dépendances manquantes. Pour désinstaller : `sudo pa
 ### Fedora
 
 ```bash
-sudo dnf install ./scandisk-0.4.0-1.fc44.x86_64.rpm
+sudo dnf install ./scandisk-0.4.1-1.fc44.x86_64.rpm
 ```
 
 Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 
 ### Windows 10 et 11 (64 bits)
 
-- **Installateur** `scandisk-0.4.0-windows-x64-setup.exe` (Inno Setup) : menu Démarrer et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
-- **Version portable** : extraire d'abord l'archive `scandisk-0.4.0-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis lancer `scandisk.exe` depuis ce dossier. L'exécutable seul `scandisk-0.4.0-portable.exe` se copie de la même façon. Rien n'est installé. Les préférences sont alors gardées à côté de l'exécutable (`scandisk-preferences.json`). Le détail est dans la section Configuration.
+- **Installateur** `scandisk-0.4.1-windows-x64-setup.exe` (Inno Setup) : menu Démarrer et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
+- **Version portable** : extraire d'abord l'archive `scandisk-0.4.1-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis lancer `scandisk.exe` depuis ce dossier. L'exécutable seul `scandisk-0.4.1-portable.exe` se copie de la même façon. Rien n'est installé. Les préférences sont alors gardées à côté de l'exécutable (`scandisk-preferences.json`). Le détail est dans la section Configuration.
 - ScanDisk n'est pas signé numériquement : au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Cliquer sur « Informations complémentaires », puis « Exécuter quand même ».
 
 ### Linux, version portable
 
-Extraire `scandisk-0.4.0-linux-x64-portable.tar.gz` dans un dossier accessible en écriture, puis lancer `./scandisk` (interface) ou `./scandisk-cli` depuis ce dossier. Rien à installer. Les préférences sont alors gardées à côté du binaire (`scandisk-preferences.json`). Le détail est dans la section Configuration. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
+Extraire `scandisk-0.4.1-linux-x64-portable.tar.gz` dans un dossier accessible en écriture, puis lancer `./scandisk` (interface) ou `./scandisk-cli` depuis ce dossier. Rien à installer. Les préférences sont alors gardées à côté du binaire (`scandisk-preferences.json`). Le détail est dans la section Configuration. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
 
 ### Vérifier le téléchargement (facultatif)
 
@@ -97,7 +97,7 @@ Codes de sortie : 0 si tout s'est bien passé, 1 en cas d'erreur (dossier ou cop
 
 ```bash
 sh packaging/source-tarball.sh            # dist/scandisk-<version>.tar.gz
-cp dist/scandisk-0.4.0.tar.gz packaging/arch/
+cp dist/scandisk-0.4.1.tar.gz packaging/arch/
 (cd packaging/arch && makepkg -si)
 ```
 

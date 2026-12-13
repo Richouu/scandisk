@@ -4,7 +4,7 @@
 # À construire sur la version de Fedora visée (glibc de la cible), par exemple en conteneur.
 
 Name:           scandisk
-Version:        0.4.0
+Version:        0.4.1
 Release:        1%{?dist}
 Summary:        Disk usage analyzer: size tree, size map, file types, duplicates
 Summary(fr):    Analyse de l'occupation disque : arborescence, carte, types, doublons
@@ -103,8 +103,15 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 %{_metainfodir}/org.scandisk.ScanDisk.metainfo.xml
 
 %changelog
+* Sun Dec 13 2026 ScanDisk <scandisk@localhost> - 0.4.1-1
+- Vidage de la corbeille : contenu réel annoncé, revérifié au clic
+- Mise à la corbeille refusée à travers un lien, cible revérifiée avant d'agir
+- smb:// n'ouvre plus un sous-dossier monté à la place du partage entier
+- « Libérer de l'espace » réservé aux dossiers vraiment synchronisés
+- Nettoyage : des pistes à vérifier, mise en garde pour Windows.old et les points de restauration
+
 * Thu Dec 03 2026 ScanDisk <scandisk@localhost> - 0.4.0-1
-- Écran Nettoyage : ce qui peut partir sans risque ; recommandations dans les rapports
+- Écran Nettoyage : ce qui peut libérer de la place ; recommandations dans les rapports
 - Écran Migration : problèmes de copie, durée estimée, vérification de la copie
 - Fichiers OneDrive en ligne, santé du disque (SMART), partages smb://
 

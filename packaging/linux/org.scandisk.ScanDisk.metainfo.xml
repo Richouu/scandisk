@@ -25,9 +25,18 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.1" date="2026-12-13">
+      <description>
+        <p>Corrections : le vidage de la corbeille annonce son contenu réel et le revérifie au
+          clic ; la mise à la corbeille est refusée à travers un lien et la cible est
+          revérifiée avant d'agir ; smb:// n'ouvre plus un sous-dossier monté à la place du
+          partage entier ; « Libérer de l'espace » est réservé aux dossiers synchronisés ;
+          le Nettoyage présente des pistes à vérifier.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-03">
       <description>
-        <p>Écran Nettoyage (ce qui peut partir sans risque), écran Migration (problèmes de
+        <p>Écran Nettoyage (ce qui peut libérer de la place), écran Migration (problèmes de
           copie, durée estimée, vérification de la copie), recommandations dans les rapports,
           fichiers OneDrive en ligne, santé du disque et partages smb://.</p>
       </description>

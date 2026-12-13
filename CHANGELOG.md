@@ -3,6 +3,14 @@
 Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
 puis une ligne « - » par changement.
 
+## 0.4.1 — 13 décembre 2026
+
+- Vider la corbeille : la confirmation annonce le contenu réel de toute la corbeille (taille et nombre d'éléments), y compris ce que l'analyse ne montre pas. Le contenu est mesuré de nouveau au clic sur « Vider » : s'il a changé, le nouveau total est présenté et il faut confirmer encore. Sous Linux, une corbeille qui ne peut pas être lue entièrement n'est plus vidée par ScanDisk.
+- Mise à la corbeille : refusée pour un élément vu à travers un lien suivi, qui viserait un fichier hors de l'analyse. Juste avant d'agir, ScanDisk revérifie le dossier analysé, les dossiers parents et l'élément lui-même. S'il a changé depuis l'analyse ou depuis la confirmation, la mise à la corbeille est refusée.
+- `smb://serveur/partage` sous Linux : un sous-dossier du partage monté ailleurs n'est plus pris pour le partage entier.
+- « Libérer de l'espace » (OneDrive) : seulement dans un dossier vraiment synchronisé, et seulement pour les fichiers gardés en ligne. Un ancien dossier OneDrive, après la dissociation du compte, est refusé avec une explication.
+- Nettoyage, `--cleanup` et rapports : des pistes à vérifier, et non plus de la place à libérer « sans risque ». Une mise en garde accompagne Windows.old et les points de restauration : les supprimer empêche de revenir en arrière.
+
 ## 0.4.0 — 3 décembre 2026
 
 - Nouvel écran Nettoyage : ce qui peut libérer de la place (ancienne installation de Windows, fichiers temporaires, téléchargements de Windows Update, corbeille, caches des navigateurs et de Teams, points de restauration ; sous Linux, ~/.cache, cache des paquets et journal), avec la place libérée et l'outil de Windows à utiliser. Ce sont des pistes à vérifier : supprimer l'ancienne installation de Windows ou les points de restauration empêche de revenir en arrière. ScanDisk ne supprime rien lui-même, sauf la corbeille, après confirmation et seulement sur une analyse en direct. `scandisk --cleanup` l'ouvre directement, y compris sur une analyse enregistrée.
