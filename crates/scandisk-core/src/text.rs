@@ -658,6 +658,10 @@ pub const GUI_FREE_UP_ITEMS: &str = "éléments";
 pub const GUI_FREE_UP_ITEMS_FAILED: &str = "en échec";
 pub const GUI_FREE_UP_RESCAN: &str = "Relancez l'analyse du dossier pour voir la place gagnée.";
 pub const GUI_FREE_UP_FAILED: &str = "Impossible de libérer l'espace de";
+pub const GUI_FREE_UP_ITEMS_SKIPPED: &str = "hors synchronisation, laissés tels quels";
+pub const FREE_UP_NOT_SYNCED: &str = "ce dossier n'est pas synchronisé par OneDrive (ni par un autre service en ligne). Rien n'y est gardé en ligne, il n'y a rien à libérer.";
+pub const FREE_UP_THROUGH_LINK: &str =
+    "le chemin passe par un lien ou une jonction. Action refusée.";
 
 // --- Migration : vérification d'une copie ------------------------------------------------
 

@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::{BinContents, FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind};
+use super::{
+    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, ScreenRect, Space,
+    Volume, VolumeKind,
+};
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
 
@@ -450,8 +453,13 @@ fn find_smb_share(
 }
 
 /// « Libérer de l'espace » de OneDrive : propre à Windows.
-pub fn free_up_space(_path: &Path) -> std::io::Result<(u64, u64)> {
+pub fn free_up_space(_path: &Path) -> std::io::Result<FreeUpCount> {
     Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// Aucune racine de synchronisation Cloud Files hors de Windows.
+pub fn free_up_check(_path: &Path) -> Result<(), FreeUpRefusal> {
+    Err(FreeUpRefusal::NotSynced)
 }
 
 /// Ce que `gio trash --empty` viderait : la corbeille du dossier personnel

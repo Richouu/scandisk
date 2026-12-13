@@ -61,6 +61,38 @@ pub struct BinContents {
     pub items: u64,
 }
 
+/// Bilan de « Libérer de l'espace ».
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FreeUpCount {
+    /// Éléments marqués « non épinglés ».
+    pub marked: u64,
+    /// Éléments laissés tels quels : pas des fichiers du service de synchronisation.
+    pub skipped: u64,
+    /// Éléments illisibles, ou dont l'attribut n'a pas pu être posé.
+    pub failed: u64,
+}
+
+/// Pourquoi « Libérer de l'espace » est refusé sur un chemin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FreeUpRefusal {
+    /// Hors d'une racine de synchronisation (Cloud Files) : un dossier nommé « OneDrive »
+    /// n'en est pas forcément une, par exemple après la dissociation du compte.
+    NotSynced,
+    /// Le chemin, ou un de ses dossiers parents, est un lien ou une jonction.
+    ThroughLink,
+}
+
+impl std::fmt::Display for FreeUpRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            FreeUpRefusal::NotSynced => text::FREE_UP_NOT_SYNCED,
+            FreeUpRefusal::ThroughLink => text::FREE_UP_THROUGH_LINK,
+        })
+    }
+}
+
+impl std::error::Error for FreeUpRefusal {}
+
 /// Table des montages lue au démarrage du scan.
 #[derive(Debug, Clone, Default)]
 pub struct MountTable {

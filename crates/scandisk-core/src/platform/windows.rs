@@ -14,15 +14,19 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, E_UNEXPECTED, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE, GetLastError,
     HANDLE, INVALID_HANDLE_VALUE, NO_ERROR,
 };
+use windows_sys::Win32::Storage::CloudFilters::{
+    CF_PLACEHOLDER_STATE_PLACEHOLDER, CF_SYNC_ROOT_BASIC_INFO, CF_SYNC_ROOT_INFO_BASIC,
+    CfGetPlaceholderStateFromAttributeTag, CfGetSyncRootInfoByPath,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_PINNED,
-    FILE_ATTRIBUTE_UNPINNED, FILE_COMPRESSION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileCompressionInfo, FileStandardInfo,
-    GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetDiskFreeSpaceW, GetDriveTypeW,
-    GetFileInformationByHandle, GetFileInformationByHandleEx, GetLogicalDriveStringsW,
-    GetVolumeInformationW, GetVolumePathNameW, INVALID_FILE_SIZE, OPEN_EXISTING,
-    SetFileAttributesW,
+    FILE_ATTRIBUTE_TAG_INFO, FILE_ATTRIBUTE_UNPINNED, FILE_COMPRESSION_INFO,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo,
+    FileCompressionInfo, FileStandardInfo, GetCompressedFileSizeW, GetDiskFreeSpaceExW,
+    GetDiskFreeSpaceW, GetDriveTypeW, GetFileInformationByHandle, GetFileInformationByHandleEx,
+    GetLogicalDriveStringsW, GetVolumeInformationW, GetVolumePathNameW, INVALID_FILE_SIZE,
+    OPEN_EXISTING, SetFileAttributesW,
 };
 use windows_sys::Win32::Storage::FileSystem::{BusTypeAta, BusTypeNvme, BusTypeSata};
 use windows_sys::Win32::System::Ioctl::{
@@ -33,7 +37,8 @@ use windows_sys::Win32::System::Ioctl::{
 };
 
 use super::{
-    BinContents, FileId, FileInfo, MountTable, ScreenRect, Space, Volume, VolumeKind, round_up,
+    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, ScreenRect, Space,
+    Volume, VolumeKind, round_up,
 };
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
@@ -841,43 +846,135 @@ pub fn empty_recycle_bin(root: &Path) -> std::io::Result<()> {
 }
 
 /// « Libérer de l'espace » de OneDrive (D9) sur `path` et tout son contenu : chaque
-/// élément est marqué « non épinglé » (`FILE_ATTRIBUTE_UNPINNED`, sans
-/// `FILE_ATTRIBUTE_PINNED`), comme le fait l'Explorateur, et OneDrive ne le garde plus
-/// qu'en ligne. Réversible : un fichier ouvert se télécharge de nouveau. Les liens et
-/// jonctions ne sont ni marqués ni suivis.
+/// fichier du service de synchronisation (placeholder Cloud Files) est marqué « non
+/// épinglé » (`FILE_ATTRIBUTE_UNPINNED`, sans `FILE_ATTRIBUTE_PINNED`), comme le fait
+/// l'Explorateur, et OneDrive ne le garde plus qu'en ligne. Réversible : un fichier
+/// ouvert se télécharge de nouveau.
 ///
-/// Renvoie le nombre d'éléments marqués et celui des éléments en échec ; une erreur
-/// seulement quand `path` lui-même est illisible.
-pub fn free_up_space(path: &Path) -> std::io::Result<(u64, u64)> {
+/// Refusé hors d'une racine de synchronisation et à travers un lien (`free_up_check`).
+/// Les éléments qui ne sont pas des placeholders (pas de copie en ligne connue) sont
+/// laissés tels quels ; les liens et jonctions ne sont ni marqués ni suivis. Une erreur
+/// seulement quand `path` lui-même est illisible ou refusé.
+pub fn free_up_space(path: &Path) -> std::io::Result<FreeUpCount> {
     use std::os::windows::fs::MetadataExt;
     std::fs::symlink_metadata(path)?;
-    let (mut marked, mut failed) = (0, 0);
+    free_up_check(path).map_err(std::io::Error::other)?;
+    let mut count = FreeUpCount::default();
     let mut stack = vec![path.to_path_buf()];
     while let Some(item) = stack.pop() {
         let Ok(meta) = std::fs::symlink_metadata(&item) else {
-            failed += 1;
+            count.failed += 1;
             continue;
         };
         if meta.file_type().is_symlink() {
             continue;
         }
-        let attributes = (meta.file_attributes() | FILE_ATTRIBUTE_UNPINNED)
-            & !(FILE_ATTRIBUTE_PINNED | FILE_ATTRIBUTE_NORMAL);
-        let wide = to_wide(&item);
-        // SAFETY: chemin UTF-16 terminé par NUL, vivant pendant l'appel.
-        if unsafe { SetFileAttributesW(wide.as_ptr(), attributes) } == 0 {
-            failed += 1;
+        let requested_folder = item == path && meta.is_dir();
+        if !requested_folder && !is_placeholder(&item) {
+            count.skipped += 1;
         } else {
-            marked += 1;
+            let attributes = (meta.file_attributes() | FILE_ATTRIBUTE_UNPINNED)
+                & !(FILE_ATTRIBUTE_PINNED | FILE_ATTRIBUTE_NORMAL);
+            let wide = to_wide(&item);
+            // SAFETY: chemin UTF-16 terminé par NUL, vivant pendant l'appel.
+            if unsafe { SetFileAttributesW(wide.as_ptr(), attributes) } == 0 {
+                count.failed += 1;
+            } else {
+                count.marked += 1;
+            }
         }
         if meta.is_dir() {
             match std::fs::read_dir(&item) {
                 Ok(entries) => stack.extend(entries.flatten().map(|entry| entry.path())),
-                Err(_) => failed += 1,
+                Err(_) => count.failed += 1,
             }
         }
     }
-    Ok((marked, failed))
+    Ok(count)
+}
+
+/// « Libérer de l'espace » est-il possible sur `path` ? Il faut que `path` soit dans
+/// une racine de synchronisation Cloud Files (OneDrive ou un autre service) : le nom
+/// du dossier ne suffit pas, un ancien dossier « OneDrive » garde son nom après la
+/// dissociation du compte. Ni `path` ni un de ses dossiers parents ne doit être un lien
+/// ou une jonction, qui mènerait ailleurs que le chemin affiché.
+pub fn free_up_check(path: &Path) -> Result<(), FreeUpRefusal> {
+    let linked = path
+        .ancestors()
+        .any(|p| std::fs::symlink_metadata(p).is_ok_and(|meta| meta.file_type().is_symlink()));
+    if linked {
+        return Err(FreeUpRefusal::ThroughLink);
+    }
+    if !in_sync_root(path) {
+        return Err(FreeUpRefusal::NotSynced);
+    }
+    Ok(())
+}
+
+/// `path` est-il dans une racine de synchronisation enregistrée (`CfGetSyncRootInfoByPath`) ?
+fn in_sync_root(path: &Path) -> bool {
+    let wide = to_wide(path);
+    let mut info = CF_SYNC_ROOT_BASIC_INFO { SyncRootFileId: 0 };
+    let Ok(size) = u32::try_from(std::mem::size_of::<CF_SYNC_ROOT_BASIC_INFO>()) else {
+        return false;
+    };
+    let mut returned = 0u32;
+    // SAFETY: chemin UTF-16 terminé par NUL, vivant pendant l'appel ; `info` est une
+    // sortie locale de la taille annoncée.
+    let result = unsafe {
+        CfGetSyncRootInfoByPath(
+            wide.as_ptr(),
+            CF_SYNC_ROOT_INFO_BASIC,
+            (&mut info as *mut CF_SYNC_ROOT_BASIC_INFO).cast(),
+            size,
+            &mut returned,
+        )
+    };
+    result >= 0
+}
+
+/// `path` est-il un placeholder du service de synchronisation ? Lu sur le point
+/// d'analyse lui-même, avec le seul droit « lire les attributs » : rien n'est téléchargé.
+fn is_placeholder(path: &Path) -> bool {
+    let wide = to_wide(path);
+    // SAFETY: `wide` est terminé par NUL ; pas d'attributs de sécurité ni de modèle.
+    let raw = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            ptr::null_mut(),
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE || raw.is_null() {
+        return false;
+    }
+    let handle = OwnedHandle(raw);
+    let mut tag = FILE_ATTRIBUTE_TAG_INFO {
+        FileAttributes: 0,
+        ReparseTag: 0,
+    };
+    let Ok(size) = u32::try_from(std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>()) else {
+        return false;
+    };
+    // SAFETY: poignée valide (vérifiée ci-dessus) ; `tag` est une sortie locale de la
+    // taille annoncée.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            handle.0,
+            FileAttributeTagInfo,
+            (&mut tag as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            size,
+        )
+    };
+    // SAFETY: fonction pure sur deux entiers.
+    ok != 0
+        && unsafe { CfGetPlaceholderStateFromAttributeTag(tag.FileAttributes, tag.ReparseTag) }
+            & CF_PLACEHOLDER_STATE_PLACEHOLDER
+            != 0
 }
 
 // --- Droits administrateur ------------------------------------------------------------
@@ -1282,28 +1379,193 @@ mod tests {
         assert_eq!(sizes["grand.bin"], round_up(65_537, ctx.cluster));
     }
 
+    fn unpinned(path: &Path) -> bool {
+        std::fs::symlink_metadata(path).unwrap().file_attributes() & FILE_ATTRIBUTE_UNPINNED != 0
+    }
+
+    /// Un dossier nommé « OneDrive » hors de toute racine de synchronisation, comme après
+    /// la dissociation du compte : rien n'y est marqué.
     #[test]
-    fn free_up_space_unpins_everything_but_links() {
-        use std::os::windows::fs::MetadataExt;
+    fn free_up_space_needs_a_synchronized_folder() {
         let base = std::env::temp_dir().join(format!("scandisk-unpin-{}", std::process::id()));
         let onedrive = base.join("OneDrive");
-        let outside = base.join("ailleurs");
         std::fs::create_dir_all(onedrive.join("Factures")).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(onedrive.join("Factures").join("f.pdf"), b"pdf").unwrap();
+        let check = free_up_check(&onedrive);
+        let result = free_up_space(&onedrive);
+        let touched = unpinned(&onedrive) || unpinned(&onedrive.join("Factures").join("f.pdf"));
+        let absent = free_up_space(&base.join("absent"));
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(check, Err(FreeUpRefusal::NotSynced));
+        assert!(result.is_err(), "{result:?}");
+        assert!(!touched, "fichiers marqués hors synchronisation");
+        assert!(absent.is_err());
+    }
+
+    /// Racine de synchronisation Cloud Files jetable, désinscrite et effacée à la fin.
+    struct TestSyncRoot(PathBuf);
+
+    impl TestSyncRoot {
+        fn new(name: &str) -> Self {
+            use windows_sys::Win32::Storage::CloudFilters::{
+                CF_HARDLINK_POLICY_NONE, CF_HYDRATION_POLICY, CF_HYDRATION_POLICY_PARTIAL,
+                CF_INSYNC_POLICY_NONE, CF_PLACEHOLDER_MANAGEMENT_POLICY_DEFAULT,
+                CF_POPULATION_POLICY, CF_POPULATION_POLICY_ALWAYS_FULL, CF_REGISTER_FLAG_NONE,
+                CF_SYNC_POLICIES, CF_SYNC_REGISTRATION, CfRegisterSyncRoot,
+            };
+            let base = std::env::temp_dir().join(format!("scandisk-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(base.join("OneDrive")).unwrap();
+            let root = Self(base);
+            let provider = wide_str("ScanDisk essai");
+            let version = wide_str("1");
+            let identity = b"scandisk-essai";
+            let registration = CF_SYNC_REGISTRATION {
+                StructSize: u32::try_from(std::mem::size_of::<CF_SYNC_REGISTRATION>()).unwrap(),
+                ProviderName: provider.as_ptr(),
+                ProviderVersion: version.as_ptr(),
+                SyncRootIdentity: identity.as_ptr().cast(),
+                SyncRootIdentityLength: u32::try_from(identity.len()).unwrap(),
+                FileIdentity: ptr::null(),
+                FileIdentityLength: 0,
+                ProviderId: windows_sys::core::GUID::from_u128(
+                    0x7c3f_52a1_0d4e_4b8a_9e61_2f0c_5a7d_19e3,
+                ),
+            };
+            let policies = CF_SYNC_POLICIES {
+                StructSize: u32::try_from(std::mem::size_of::<CF_SYNC_POLICIES>()).unwrap(),
+                Hydration: CF_HYDRATION_POLICY {
+                    Primary: CF_HYDRATION_POLICY_PARTIAL,
+                    Modifier: 0,
+                },
+                Population: CF_POPULATION_POLICY {
+                    Primary: CF_POPULATION_POLICY_ALWAYS_FULL,
+                    Modifier: 0,
+                },
+                InSync: CF_INSYNC_POLICY_NONE,
+                HardLink: CF_HARDLINK_POLICY_NONE,
+                PlaceholderManagement: CF_PLACEHOLDER_MANAGEMENT_POLICY_DEFAULT,
+            };
+            let wide = to_wide(&root.root());
+            // SAFETY: chaînes et structures locales, vivantes pendant l'appel.
+            let result = unsafe {
+                CfRegisterSyncRoot(
+                    wide.as_ptr(),
+                    &registration,
+                    &policies,
+                    CF_REGISTER_FLAG_NONE,
+                )
+            };
+            assert!(result >= 0, "CfRegisterSyncRoot : {result:#x}");
+            root
+        }
+
+        fn root(&self) -> PathBuf {
+            self.0.join("OneDrive")
+        }
+
+        /// Fait de `path` (déjà présent sous la racine) un placeholder synchronisé.
+        fn placeholder(&self, path: &Path) {
+            use windows_sys::Win32::Storage::CloudFilters::{
+                CF_CONVERT_FLAG_MARK_IN_SYNC, CfConvertToPlaceholder,
+            };
+            let wide = to_wide(path);
+            // SAFETY: `wide` est terminé par NUL ; pas d'attributs de sécurité ni de modèle.
+            let raw = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    ptr::null(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS,
+                    ptr::null_mut(),
+                )
+            };
+            assert!(
+                raw != INVALID_HANDLE_VALUE && !raw.is_null(),
+                "{}",
+                path.display()
+            );
+            let handle = OwnedHandle(raw);
+            let id = b"id";
+            // SAFETY: poignée valide, identité locale de la longueur annoncée, appel synchrone.
+            let result = unsafe {
+                CfConvertToPlaceholder(
+                    handle.0,
+                    id.as_ptr().cast(),
+                    2,
+                    CF_CONVERT_FLAG_MARK_IN_SYNC,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                )
+            };
+            assert!(
+                result >= 0,
+                "CfConvertToPlaceholder {} : {result:#x}",
+                path.display()
+            );
+        }
+    }
+
+    impl Drop for TestSyncRoot {
+        fn drop(&mut self) {
+            use windows_sys::Win32::Storage::CloudFilters::CfUnregisterSyncRoot;
+            let wide = to_wide(&self.root());
+            // SAFETY: chemin UTF-16 terminé par NUL, vivant pendant l'appel.
+            unsafe {
+                CfUnregisterSyncRoot(wide.as_ptr());
+            }
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Dans une vraie racine de synchronisation : seuls les placeholders (et le dossier
+    /// demandé) sont marqués, un fichier local reste tel quel, un lien n'est pas suivi, et
+    /// un chemin qui passe par une jonction est refusé.
+    #[test]
+    fn free_up_space_unpins_only_the_placeholders_of_a_sync_root() {
+        let sync = TestSyncRoot::new("unpin-sync");
+        let root = sync.root();
+        let factures = root.join("Factures");
+        let outside = sync.0.join("ailleurs");
+        std::fs::create_dir_all(&factures).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(factures.join("f.pdf"), b"pdf").unwrap();
+        std::fs::write(root.join("local.txt"), b"pas encore en ligne").unwrap();
         std::fs::write(outside.join("hors.txt"), b"x").unwrap();
-        let linked = std::os::windows::fs::symlink_dir(&outside, onedrive.join("lien")).is_ok();
-        let unpinned = |p: &Path| {
-            std::fs::symlink_metadata(p).unwrap().file_attributes() & FILE_ATTRIBUTE_UNPINNED != 0
-        };
-        let (marked, failed) = free_up_space(&onedrive).unwrap();
-        assert_eq!((marked, failed), (3, 0));
-        assert!(unpinned(&onedrive));
-        assert!(unpinned(&onedrive.join("Factures").join("f.pdf")));
+        sync.placeholder(&factures);
+        sync.placeholder(&factures.join("f.pdf"));
+        let linked = std::os::windows::fs::symlink_dir(&outside, root.join("lien")).is_ok();
+        let junction = sync.0.join("jonction");
+        let joined = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&root)
+            .output()
+            .is_ok_and(|out| out.status.success());
+
+        assert_eq!(free_up_check(&root), Ok(()));
+        let count = free_up_space(&root).unwrap();
+        assert_eq!(
+            count,
+            FreeUpCount {
+                marked: 3,
+                skipped: 1,
+                failed: 0
+            }
+        );
+        assert!(unpinned(&root));
+        assert!(unpinned(&factures.join("f.pdf")));
+        assert!(!unpinned(&root.join("local.txt")), "fichier local marqué");
         assert!(linked, "lien symbolique non créé");
         assert!(!unpinned(&outside.join("hors.txt")), "lien suivi");
-        assert!(free_up_space(&base.join("absent")).is_err());
-        let _ = std::fs::remove_dir_all(&base);
+        assert!(joined, "jonction non créée");
+        assert_eq!(
+            free_up_check(&junction.join("Factures")),
+            Err(FreeUpRefusal::ThroughLink)
+        );
+        assert!(free_up_space(&junction.join("Factures")).is_err());
     }
 }
 

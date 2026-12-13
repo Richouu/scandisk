@@ -15,7 +15,7 @@ use scandisk_core::export::{self, ExportMeta};
 use scandisk_core::filter::now_secs;
 use scandisk_core::health::{Health, Unavailable};
 use scandisk_core::pdf_report::write_pdf;
-use scandisk_core::platform::{self, Volume, VolumeKind};
+use scandisk_core::platform::{self, FreeUpCount, FreeUpRefusal, Volume, VolumeKind};
 use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::{
@@ -199,8 +199,8 @@ struct Message {
     error: bool,
 }
 
-/// Fin de « Libérer de l'espace » : le dossier, puis les éléments marqués et en échec.
-type FreeUpResult = (PathBuf, std::io::Result<(u64, u64)>);
+/// Fin de « Libérer de l'espace » : le dossier, puis le bilan.
+type FreeUpResult = (PathBuf, std::io::Result<FreeUpCount>);
 
 pub struct ScanDiskApp {
     volumes: Option<Vec<Volume>>,
@@ -216,6 +216,9 @@ pub struct ScanDiskApp {
     /// confirmation, puis la libération en cours.
     free_up_request: Option<NodeId>,
     free_up_rx: Option<Receiver<FreeUpResult>>,
+    /// Vérifie, avant de demander confirmation, que « Libérer de l'espace » a un sens sur
+    /// ce chemin (dossier synchronisé, sans lien). Remplaçable dans les tests.
+    free_up_check: fn(&Path) -> Result<(), FreeUpRefusal>,
     message: Option<Message>,
     title: String,
     theme: egui::ThemePreference,
@@ -306,6 +309,7 @@ impl ScanDiskApp {
             trash_request: None,
             free_up_request: None,
             free_up_rx: None,
+            free_up_check: platform::free_up_check,
             message: None,
             title: String::new(),
             theme,
@@ -497,21 +501,32 @@ impl ScanDiskApp {
             if let Ok((path, result)) = rx.try_recv() {
                 self.free_up_rx = None;
                 match result {
-                    Ok((marked, failed)) => {
-                        let failed = if failed > 0 {
-                            format!(
-                                " ({} {})",
-                                format::count(failed),
+                    Ok(count) => {
+                        let mut notes = Vec::new();
+                        if count.failed > 0 {
+                            notes.push(format!(
+                                "{} {}",
+                                format::count(count.failed),
                                 text::GUI_FREE_UP_ITEMS_FAILED
-                            )
-                        } else {
+                            ));
+                        }
+                        if count.skipped > 0 {
+                            notes.push(format!(
+                                "{} {}",
+                                format::count(count.skipped),
+                                text::GUI_FREE_UP_ITEMS_SKIPPED
+                            ));
+                        }
+                        let notes = if notes.is_empty() {
                             String::new()
+                        } else {
+                            format!(" ({})", notes.join(", "))
                         };
                         self.info(format!(
-                            "{} {} : {} {}{failed}. {}",
+                            "{} {} : {} {}{notes}. {}",
                             text::GUI_FREE_UP_DONE,
                             path.display(),
-                            format::count(marked),
+                            format::count(count.marked),
                             text::GUI_FREE_UP_ITEMS,
                             text::GUI_FREE_UP_RESCAN
                         ));
@@ -927,7 +942,17 @@ impl ScanDiskApp {
             ViewAction::Shortcut(id, shortcut) => match shortcut {
                 Shortcut::Uninstall => actions::open_uninstall(),
                 Shortcut::DiskCleanup => actions::open_disk_cleanup(&session.lock().path(id)),
-                Shortcut::FreeUpSpace => self.free_up_request = Some(id),
+                Shortcut::FreeUpSpace => {
+                    let path = session.lock().path(id);
+                    match (self.free_up_check)(&path) {
+                        Ok(()) => self.free_up_request = Some(id),
+                        Err(refusal) => self.error(format!(
+                            "{} {} : {refusal}",
+                            text::GUI_FREE_UP_FAILED,
+                            path.display()
+                        )),
+                    }
+                }
             },
         }
     }
@@ -2771,10 +2796,34 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
+    /// Un dossier qui n'est pas synchronisé (ici, celui de l'analyse) : refus expliqué
+    /// tout de suite, sans confirmation qui promettrait une copie en ligne.
+    #[test]
+    fn free_up_space_is_refused_outside_a_synchronized_folder() {
+        let dir = sample_dir("free-up-refused");
+        let mut h = Harness::new(&dir);
+        let beta = h.id_of("Beta");
+        let ctx = h.ctx.clone();
+        h.app
+            .handle_action(&ctx, ViewAction::Shortcut(beta, Shortcut::FreeUpSpace));
+        assert_eq!(h.app.free_up_request, None, "confirmation proposée");
+        assert!(h.app.free_up_rx.is_none());
+        let message = h.app.message.as_ref().expect("message");
+        assert!(message.error, "{}", message.text);
+        assert!(
+            message.text.starts_with(text::GUI_FREE_UP_FAILED)
+                && message.text.ends_with(text::FREE_UP_NOT_SYNCED),
+            "{}",
+            message.text
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
     #[test]
     fn free_up_space_asks_first_then_reports() {
         let dir = sample_dir("free-up");
         let mut h = Harness::new(&dir);
+        h.app.free_up_check = |_| Ok(());
         let beta = h.id_of("Beta");
         let ctx = h.ctx.clone();
         h.app
@@ -2794,21 +2843,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let message = h.app.message.as_ref().expect("message");
-        if cfg!(windows) {
-            assert!(!message.error, "{}", message.text);
-            assert!(
-                message.text.starts_with(text::GUI_FREE_UP_DONE),
-                "{}",
-                message.text
-            );
-        } else {
-            assert!(message.error);
-            assert!(
-                message.text.starts_with(text::GUI_FREE_UP_FAILED),
-                "{}",
-                message.text
-            );
-        }
+        assert!(message.error, "dossier non synchronisé : {}", message.text);
+        assert!(
+            message.text.starts_with(text::GUI_FREE_UP_FAILED),
+            "{}",
+            message.text
+        );
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
