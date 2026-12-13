@@ -483,7 +483,7 @@ pub fn recycle_bin_contents(_root: &Path) -> std::io::Result<BinContents> {
         .map(|entry| entry.mount_point)
         .collect();
     let uid = rustix::process::getuid().as_raw();
-    Ok(trash_contents(&trash_dirs(&data_home, &mounts, uid)))
+    trash_contents(&trash_dirs(&data_home, &mounts, uid))
 }
 
 /// Corbeilles d'un compte selon la norme freedesktop : `data_home/Trash`, puis sur chaque
@@ -505,30 +505,37 @@ fn trash_dirs(data_home: &Path, mounts: &[PathBuf], uid: u32) -> Vec<PathBuf> {
 }
 
 /// Éléments de `files/` de chaque corbeille, et taille allouée de leurs fichiers (liens
-/// non suivis, liens durs comptés une fois).
-fn trash_contents(dirs: &[PathBuf]) -> BinContents {
+/// non suivis, liens durs comptés une fois). Un élément illisible est une erreur, avec
+/// son chemin : un total partiel ne doit pas être présenté comme celui de la corbeille.
+fn trash_contents(dirs: &[PathBuf]) -> std::io::Result<BinContents> {
+    let unreadable = |path: &Path, error: std::io::Error| {
+        std::io::Error::new(error.kind(), format!("{} : {error}", path.display()))
+    };
+    let list = |path: &Path| -> std::io::Result<Vec<PathBuf>> {
+        std::fs::read_dir(path)
+            .and_then(|entries| {
+                entries
+                    .map(|entry| entry.map(|entry| entry.path()))
+                    .collect()
+            })
+            .map_err(|error| unreadable(path, error))
+    };
     let mut seen = HashSet::new();
     let mut contents = BinContents::default();
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir.join("files")) else {
-            continue;
-        };
-        let mut stack: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        let mut stack = list(&dir.join("files"))?;
         contents.items += stack.len() as u64;
         while let Some(path) = stack.pop() {
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
+            let meta =
+                std::fs::symlink_metadata(&path).map_err(|error| unreadable(&path, error))?;
             if meta.is_dir() {
-                if let Ok(entries) = std::fs::read_dir(&path) {
-                    stack.extend(entries.flatten().map(|entry| entry.path()));
-                }
+                stack.extend(list(&path)?);
             } else if seen.insert((meta.dev(), meta.ino())) {
                 contents.bytes += meta.blocks() * ST_BLOCK_SIZE;
             }
         }
     }
-    contents
+    Ok(contents)
 }
 
 /// Vide la corbeille de l'utilisateur (`gio trash --empty`, norme freedesktop, comme le
@@ -712,7 +719,7 @@ mod tests {
         assert_eq!(dirs, [disk.join(".Trash-1000"), home.join("Trash")]);
         let blocks = |path: PathBuf| std::fs::metadata(path).unwrap().blocks() * ST_BLOCK_SIZE;
         assert_eq!(
-            trash_contents(&dirs),
+            trash_contents(&dirs).unwrap(),
             BinContents {
                 bytes: blocks(home.join("Trash/files/photos/a.jpg"))
                     + blocks(home.join("Trash/files/photos/b.jpg"))
@@ -722,6 +729,29 @@ mod tests {
             }
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Un dossier illisible dans la corbeille (`gio trash --empty` ne le vide pas non plus,
+    /// et échoue) : la mesure échoue avec son chemin, au lieu d'un total partiel.
+    #[test]
+    fn an_unreadable_trash_entry_fails_the_measure() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("scandisk-trash-ko-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sub = base.join("Trash/files/d/sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("x.bin"), vec![1u8; 100_000]).unwrap();
+        std::fs::write(base.join("Trash/files/ok.bin"), vec![1u8; 300]).unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let blocked = std::fs::read_dir(&sub).is_err();
+        let result = trash_contents(&[base.join("Trash")]);
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+        if !blocked {
+            return;
+        }
+        let error = result.expect_err("total partiel présenté comme complet");
+        assert!(error.to_string().contains("sub"), "{error}");
     }
 
     #[test]

@@ -1022,6 +1022,7 @@ impl ScanDiskApp {
                 session.ages.list.forget(id);
                 session.migration.list.forget(id);
                 session.cleanup.list.forget(id);
+                session.cleanup.cancel_empty();
                 session.search.list.forget(id);
                 session.duplicates.forget(id);
                 self.info(format!("{} {}", text::GUI_TRASH_DONE, path.display()));

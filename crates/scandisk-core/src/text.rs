@@ -643,6 +643,7 @@ pub const GUI_CLEAN_ITEMS: &str = "éléments";
 pub const GUI_CLEAN_MEASURING: &str = "Mesure de la corbeille…";
 pub const GUI_CLEAN_ALREADY_EMPTY: &str = "La corbeille de la session est déjà vide.";
 pub const GUI_CLEAN_MEASURE_FAILED: &str = "La corbeille n'a pas pu être mesurée";
+pub const GUI_CLEAN_BIN_CHANGED: &str = "La corbeille a changé depuis la mesure. Voici son nouveau contenu : confirmez de nouveau pour la vider.";
 pub const GUI_CLEAN_EMPTY_YES: &str = "Vider";
 pub const GUI_CLEAN_EMPTY_NO: &str = "Annuler";
 pub const GUI_CLEAN_EMPTYING: &str = "Vidage de la corbeille…";
