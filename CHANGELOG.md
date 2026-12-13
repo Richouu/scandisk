@@ -3,6 +3,11 @@
 Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
 puis une ligne « - » par changement.
 
+## 0.4.2 — 13 décembre 2026
+
+- Windows : quand ScanDisk ne peut pas démarrer son affichage (pas de carte graphique utilisable, pilote défaillant), il réessaie une fois avec l'affichage logiciel de Windows. S'il échoue encore, un message l'explique, au lieu d'une fermeture sans rien dire.
+- Les erreurs qui arrêtent ScanDisk sont notées dans un journal : `crash.log` à côté des préférences, ou `scandisk-crash.log` à côté de l'exécutable en version portable. Le message d'erreur donne son emplacement.
+
 ## 0.4.1 — 13 décembre 2026
 
 - Vider la corbeille : la confirmation annonce le contenu réel (taille et nombre d'éléments) de la corbeille que le système va vider, y compris ce que l'analyse ne montre pas. Sous Windows, c'est la corbeille du lecteur analysé ; sous Linux, celle de la session, dans le dossier personnel et sur les autres disques. Le contenu est mesuré de nouveau au clic sur « Vider » : si la taille ou le nombre d'éléments a changé, le nouveau contenu est présenté et il faut confirmer encore. Sous Linux, une corbeille qui ne peut pas être lue entièrement n'est plus vidée par ScanDisk.

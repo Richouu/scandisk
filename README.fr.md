@@ -4,7 +4,7 @@
 
 Analyse de l'occupation disque pour Linux et Windows, équivalent libre de TreeSize. Priorités, dans l'ordre : exactitude des tailles, rapidité du scan, faible consommation mémoire, puis interface.
 
-Version actuelle : **0.4.1** (nouveautés : `CHANGELOG.md`, ou Réglages › Nouveautés dans ScanDisk). Licence : GPL-3.0-or-later.
+Version actuelle : **0.4.2** (nouveautés : `CHANGELOG.md`, ou Réglages › Nouveautés dans ScanDisk). Licence : GPL-3.0-or-later.
 
 ## Fonctions
 
@@ -31,7 +31,7 @@ Les paquets sont sur la page [Releases](https://github.com/Richouu/scandisk/rele
 ### Arch Linux / CachyOS
 
 ```bash
-sudo pacman -U scandisk-0.4.1-1-x86_64.pkg.tar.zst
+sudo pacman -U scandisk-0.4.2-1-x86_64.pkg.tar.zst
 ```
 
 pacman installe aussi les dépendances manquantes. Pour désinstaller : `sudo pacman -R scandisk`.
@@ -39,22 +39,22 @@ pacman installe aussi les dépendances manquantes. Pour désinstaller : `sudo pa
 ### Fedora
 
 ```bash
-sudo dnf install ./scandisk-0.4.1-1.fc44.x86_64.rpm
+sudo dnf install ./scandisk-0.4.2-1.fc44.x86_64.rpm
 ```
 
 Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 
 ### Windows 10 et 11 (64 bits)
 
-- **Installateur** `scandisk-0.4.1-windows-x64-setup.exe` (Inno Setup) : double-cliquer sur le fichier, puis suivre l'assistant. ScanDisk apparaît alors dans le menu Démarrer, et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
-- **Version portable, archive** : extraire `scandisk-0.4.1-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis ouvrir `scandisk.exe` dans le sous-dossier `scandisk-0.4.1-windows-x64` créé par l'extraction.
-- **Version portable, exécutable seul** : copier `scandisk-0.4.1-portable.exe` dans un dossier accessible en écriture, puis le lancer directement, sans extraction.
+- **Installateur** `scandisk-0.4.2-windows-x64-setup.exe` (Inno Setup) : double-cliquer sur le fichier, puis suivre l'assistant. ScanDisk apparaît alors dans le menu Démarrer, et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
+- **Version portable, archive** : extraire `scandisk-0.4.2-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis ouvrir `scandisk.exe` dans le sous-dossier `scandisk-0.4.2-windows-x64` créé par l'extraction.
+- **Version portable, exécutable seul** : copier `scandisk-0.4.2-portable.exe` dans un dossier accessible en écriture, puis le lancer directement, sans extraction.
 - Dans les deux versions portables, rien n'est installé. Les préférences sont alors gardées à côté de l'exécutable (`scandisk-preferences.json`). Le détail est dans la section Configuration.
 - ScanDisk n'est pas signé numériquement : au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Ne poursuivez que si le fichier vient de la page Releases officielle et que son condensé SHA-256 correspond à celui de `SHA256SUMS` (voir « Vérifier le téléchargement » plus bas). Vérifiez le SHA-256 du fichier téléchargé ; pour la version ZIP, vérifiez l'archive avant de l'extraire. Cliquez alors sur « Informations complémentaires », puis sur « Exécuter quand même ».
 
 ### Linux, version portable
 
-Extraire `scandisk-0.4.1-linux-x64-portable.tar.gz` dans un dossier accessible en écriture. L'archive crée le sous-dossier `scandisk-0.4.1-linux-x64-portable` : entrer dedans (`cd scandisk-0.4.1-linux-x64-portable`), puis lancer `./scandisk` (interface) ou `./scandisk-cli`. Rien à installer. Les préférences sont alors gardées à côté du binaire (`scandisk-preferences.json`). Le détail est dans la section Configuration. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
+Extraire `scandisk-0.4.2-linux-x64-portable.tar.gz` dans un dossier accessible en écriture. L'archive crée le sous-dossier `scandisk-0.4.2-linux-x64-portable` : entrer dedans (`cd scandisk-0.4.2-linux-x64-portable`), puis lancer `./scandisk` (interface) ou `./scandisk-cli`. Rien à installer. Les préférences sont alors gardées à côté du binaire (`scandisk-preferences.json`). Le détail est dans la section Configuration. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
 
 ### Vérifier le téléchargement (facultatif)
 
@@ -101,7 +101,7 @@ Codes de sortie : 0 si tout s'est bien passé, 1 en cas d'erreur (dossier ou cop
 
 ```bash
 sh packaging/source-tarball.sh            # dist/scandisk-<version>.tar.gz
-cp dist/scandisk-0.4.1.tar.gz packaging/arch/
+cp dist/scandisk-0.4.2.tar.gz packaging/arch/
 (cd packaging/arch && makepkg -si)
 ```
 

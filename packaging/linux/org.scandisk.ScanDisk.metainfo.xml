@@ -25,6 +25,13 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.2" date="2026-12-13">
+      <description>
+        <p>Windows : quand l'affichage ne peut pas démarrer, ScanDisk réessaie une fois avec
+          l'affichage logiciel de Windows. S'il échoue encore, un message l'explique et donne
+          l'emplacement du journal d'erreurs, au lieu d'une fermeture sans rien dire.</p>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-13">
       <description>
         <p>Corrections : le vidage de la corbeille annonce son contenu réel et le revérifie au
