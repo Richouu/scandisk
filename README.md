@@ -12,7 +12,7 @@ Version actuelle : **0.4.0** (nouveautés : `CHANGELOG.md`, ou Réglages › Nou
 - Recherche de doublons, par entonnoir : même taille, puis début du fichier, puis hash `blake3`.
 - Rapports PDF (A4) et HTML autonome avec le nom du client, du PC et de la session, et exports CSV et JSON, d'une sélection ou d'une arborescence complète.
 - Analyses enregistrées (`.scandisk`) et comparaison de deux analyses pour voir ce qui a grossi.
-- Nettoyage : ce qui peut partir sans risque (Windows.old, fichiers temporaires, caches, corbeille…), avec un renvoi vers l'outil de Windows ; ScanDisk ne supprime rien lui-même, sauf la corbeille après confirmation. Les rapports commencent par ces recommandations chiffrées.
+- Nettoyage : ce qui peut libérer de la place (fichiers temporaires, caches, corbeille, Windows.old, points de restauration…), avec un renvoi vers l'outil de Windows. Ce sont des pistes à vérifier : supprimer Windows.old ou les points de restauration retire la possibilité de revenir en arrière. ScanDisk ne supprime rien lui-même, sauf la corbeille après confirmation. Les rapports commencent par ces recommandations chiffrées.
 - Migration : problèmes de copie (chemins trop longs, fichiers trop gros pour le FAT32, noms refusés par OneDrive), durée de copie estimée, puis vérification de la copie (`--verify-copy`).
 - Fichiers OneDrive « en ligne uniquement » comptés à part, santé du disque (SMART) dans la barre latérale, « Analyser avec ScanDisk » dans le clic droit de l'Explorateur (version installée), partages `smb://serveur/partage`.
 
@@ -24,7 +24,7 @@ Une analyse enregistrée sert à consulter et comparer, pas à agir : la mise à
 
 ## Installation
 
-Les paquets sont sur la page [Releases](https://github.com/Richouu/scandisk/releases). Téléchargez celui de votre système, puis installez-le.
+Les paquets sont sur la page [Releases](https://github.com/Richouu/scandisk/releases). Téléchargez celui de votre système, puis installez-le. Les commandes ci-dessous se lancent dans un terminal ouvert dans le dossier du téléchargement. Sinon, donnez le chemin complet du fichier.
 
 ### Arch Linux / CachyOS
 
@@ -45,16 +45,19 @@ Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 ### Windows 10 et 11 (64 bits)
 
 - **Installateur** `scandisk-0.4.0-windows-x64-setup.exe` (Inno Setup) : menu Démarrer et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
-- **Version portable** : l'archive `scandisk-0.4.0-windows-x64.zip`, ou l'exécutable seul `scandisk-0.4.0-portable.exe`, à copier où l'on veut, clé USB comprise. Rien n'est écrit sur l'ordinateur du client : les préférences restent à côté de l'exécutable.
+- **Version portable** : extraire d'abord l'archive `scandisk-0.4.0-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis lancer `scandisk.exe` depuis ce dossier. L'exécutable seul `scandisk-0.4.0-portable.exe` se copie de la même façon. Rien n'est installé. Les préférences sont gardées à côté de l'exécutable (`scandisk-preferences.json`). Si le dossier n'est pas accessible en écriture, elles vont dans `%APPDATA%\ScanDisk`, sur l'ordinateur.
 - ScanDisk n'est pas signé numériquement : au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Cliquer sur « Informations complémentaires », puis « Exécuter quand même ».
 
 ### Linux, version portable
 
-Extraire `scandisk-0.4.0-linux-x64-portable.tar.gz`, puis lancer `./scandisk` (interface) ou `./scandisk-cli`. Rien à installer. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
+Extraire `scandisk-0.4.0-linux-x64-portable.tar.gz` dans un dossier accessible en écriture, puis lancer `./scandisk` (interface) ou `./scandisk-cli` depuis ce dossier. Rien à installer. Les préférences sont gardées à côté du binaire (`scandisk-preferences.json`). Si le dossier n'est pas accessible en écriture, elles vont dans `~/.config/scandisk`. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
 
 ### Vérifier le téléchargement (facultatif)
 
-Téléchargez aussi `SHA256SUMS`, puis, dans le même dossier : `sha256sum -c --ignore-missing SHA256SUMS`. Le fichier téléchargé doit être marqué `OK`.
+Téléchargez aussi `SHA256SUMS`.
+
+- **Linux**, dans le dossier du téléchargement : `sha256sum -c --ignore-missing SHA256SUMS`. Le fichier téléchargé doit être marqué `OK`.
+- **Windows**, dans PowerShell, depuis le dossier du téléchargement : `Get-FileHash -Algorithm SHA256 .\nom-du-fichier`. Comparez le condensé affiché avec celui de la ligne du fichier dans `SHA256SUMS` (les majuscules ne comptent pas).
 
 ## Configuration
 
@@ -95,7 +98,7 @@ Codes de sortie : 0 si tout s'est bien passé, 1 en cas d'erreur (dossier ou cop
 ```bash
 sh packaging/source-tarball.sh            # dist/scandisk-<version>.tar.gz
 cp dist/scandisk-0.4.0.tar.gz packaging/arch/
-cd packaging/arch && makepkg -si
+(cd packaging/arch && makepkg -si)
 ```
 
 Pour un paquet diffusable, construire dans un conteneur (le `makepkg.conf` de CachyOS compile en `-C target-cpu=native`, ce qui peut planter ailleurs) :
@@ -135,5 +138,5 @@ cargo run -p scandisk-cli --release -- /
 cargo test --workspace
 cargo clippy --all-targets -- -D warnings
 sh scripts/test-mounts.sh               # montages liés et sous-volumes btrfs
-sh scripts/windows-vm/vm.sh             # batterie de tests dans la VM Windows (QEMU)
+bash scripts/windows-vm/vm.sh test      # batterie de tests dans la VM Windows (QEMU)
 ```
