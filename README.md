@@ -1,30 +1,32 @@
 # ScanDisk
 
-Analyse de l'occupation disque pour Linux et Windows, équivalent libre de TreeSize. Priorités, dans l'ordre : exactitude des tailles, rapidité du scan, faible consommation mémoire, puis interface.
+**English** · [Français](README.fr.md)
 
-Version actuelle : **0.4.1** (nouveautés : `CHANGELOG.md`, ou Réglages › Nouveautés dans ScanDisk). Licence : GPL-3.0-or-later.
+Disk usage analyzer for Linux and Windows, a free alternative to TreeSize. Priorities, in this order: accurate sizes, fast scans, low memory use, then the interface. The interface is in French.
 
-## Fonctions
+Current version: **0.4.1** (what's new: `CHANGELOG.md`, or Réglages › Nouveautés in ScanDisk). License: GPL-3.0-or-later.
 
-- Barre latérale (écrans, lecteurs, analyses récentes) et ligne de résumé avec l'occupation du disque.
-- Arborescence triée par taille (logique et allouée), anneau par dossiers ou par types, carte des tailles.
-- Plus gros fichiers, répartition par type et par âge, filtres par motif, taille et date.
-- Recherche de doublons, par entonnoir : même taille, puis début du fichier, puis hash `blake3`.
-- Rapports PDF (A4) et HTML autonome avec le nom du client, du PC et de la session, et exports CSV et JSON, d'une sélection ou d'une arborescence complète.
-- Analyses enregistrées (`.scandisk`) et comparaison de deux analyses pour voir ce qui a grossi.
-- Nettoyage : ce qui peut libérer de la place (fichiers temporaires, caches, corbeille, Windows.old, points de restauration…), avec un renvoi vers l'outil de Windows. Ce sont des pistes à vérifier : supprimer Windows.old ou les points de restauration retire la possibilité de revenir en arrière. ScanDisk ne supprime rien lui-même, sauf la corbeille après confirmation. Les rapports commencent par ces recommandations chiffrées.
-- Migration : problèmes de copie (chemins trop longs, fichiers trop gros pour le FAT32, noms refusés par OneDrive), durée de copie estimée, puis vérification de la copie (`--verify-copy`).
-- Fichiers OneDrive « en ligne uniquement » comptés à part, santé du disque (SMART) dans la barre latérale, « Analyser avec ScanDisk » dans le clic droit de l'Explorateur (version installée), partages `smb://serveur/partage`.
+## Features
 
-### Règles d'exactitude
+- Sidebar (screens, drives, recent scans) and a summary line with disk usage.
+- Tree sorted by size (logical and allocated), ring chart by folder or by file type, size map.
+- Largest files, breakdown by file type and by age, filters by name pattern, size and date.
+- Duplicate finder that narrows down step by step: same size, then same start of file, then a `blake3` hash.
+- PDF (A4) and self-contained HTML reports with the client, computer and session names, plus CSV and JSON exports, for a selection or a whole tree.
+- Saved scans (`.scandisk`) and comparison of two scans to see what grew.
+- Cleanup: what can free up space (temporary files, caches, Recycle Bin, Windows.old, restore points…). These are leads to check: deleting Windows.old or restore points removes the option to roll back. Follow the suggested action for each item. ScanDisk only deletes files when you confirm that you want to empty the Recycle Bin. Reports start with these recommendations and their sizes.
+- Migration: copy problems (paths too long, files too large for FAT32, names OneDrive refuses), estimated copy time, then checking the copy (`--verify-copy`).
+- OneDrive "online-only" files counted separately, disk health (SMART) in the sidebar, "Analyser avec ScanDisk" (Analyze with ScanDisk) in the Explorer right-click menu (installed version), `smb://server/share` network shares.
 
-Deux tailles par élément (logique et allouée) ; liens durs comptés une seule fois ; liens symboliques, jonctions et points d'analyse jamais suivis par défaut ; parcours limité au même système de fichiers (`/proc`, `/sys`, `/dev`, `/run` et montages réseau toujours ignorés) ; fichiers OneDrive « à la demande » jamais téléchargés ; erreurs d'accès comptées sans interrompre le scan. Unités binaires (Kio, Mio, Gio) par défaut, décimales en option. Les mesures et les choix techniques sont dans [`docs/DECISIONS.md`](docs/DECISIONS.md).
+### Accuracy rules
 
-Une analyse enregistrée sert à consulter et comparer, pas à agir : la mise à la corbeille est refusée depuis une analyse ouverte, seuls les fichiers du disque analysé en direct s'y prêtent. Une analyse rechargée est bornée (8 millions d'éléments, 1 Gio) et l'erreur est signalée avant toute allocation disproportionnée.
+Two sizes per item (logical and allocated); hard links counted once; symbolic links, junctions and reparse points never followed by default; the scan stays on the same file system (`/proc`, `/sys`, `/dev`, `/run` and network mounts are always skipped); OneDrive "on-demand" files never downloaded; access errors counted without stopping the scan. Binary units by default (KiB, MiB, GiB, shown as Kio, Mio, Gio in the French interface), decimal units as an option. Measurements and technical choices are in [`docs/DECISIONS.md`](docs/DECISIONS.md) (in French).
+
+A saved scan is for viewing and comparing, not for acting on: moving items to the Recycle Bin is refused from an opened scan, and only files of a disk scanned live can be moved there. A reloaded scan is capped (8 million items, 1 GiB), and the error is reported before any oversized allocation.
 
 ## Installation
 
-Les paquets sont sur la page [Releases](https://github.com/Richouu/scandisk/releases). Téléchargez celui de votre système, puis installez-le. Les commandes ci-dessous se lancent dans un terminal ouvert dans le dossier du téléchargement. Sinon, donnez le chemin complet du fichier.
+The packages are on the [Releases](https://github.com/Richouu/scandisk/releases) page. Download the one for your system, then install it. Run the commands below in a terminal opened in your download folder, or give the full path of the file.
 
 ### Arch Linux / CachyOS
 
@@ -32,7 +34,7 @@ Les paquets sont sur la page [Releases](https://github.com/Richouu/scandisk/rele
 sudo pacman -U scandisk-0.4.1-1-x86_64.pkg.tar.zst
 ```
 
-pacman installe aussi les dépendances manquantes. Pour désinstaller : `sudo pacman -R scandisk`.
+pacman also installs any missing dependencies. To uninstall: `sudo pacman -R scandisk`.
 
 ### Fedora
 
@@ -40,62 +42,62 @@ pacman installe aussi les dépendances manquantes. Pour désinstaller : `sudo pa
 sudo dnf install ./scandisk-0.4.1-1.fc44.x86_64.rpm
 ```
 
-Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
+Tested on Fedora 44. To uninstall: `sudo dnf remove scandisk`.
 
-### Windows 10 et 11 (64 bits)
+### Windows 10 and 11 (64-bit)
 
-- **Installateur** `scandisk-0.4.1-windows-x64-setup.exe` (Inno Setup) : double-cliquer sur le fichier, puis suivre l'assistant. ScanDisk apparaît alors dans le menu Démarrer, et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
-- **Version portable, archive** : extraire `scandisk-0.4.1-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis ouvrir `scandisk.exe` dans le sous-dossier `scandisk-0.4.1-windows-x64` créé par l'extraction.
-- **Version portable, exécutable seul** : copier `scandisk-0.4.1-portable.exe` dans un dossier accessible en écriture, puis le lancer directement, sans extraction.
-- Dans les deux versions portables, rien n'est installé. Les préférences sont alors gardées à côté de l'exécutable (`scandisk-preferences.json`). Le détail est dans la section Configuration.
-- ScanDisk n'est pas signé numériquement : au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Ne poursuivez que si le fichier vient de la page Releases officielle et que son condensé SHA-256 correspond à celui de `SHA256SUMS` (voir « Vérifier le téléchargement » plus bas). Vérifiez le SHA-256 du fichier téléchargé ; pour la version ZIP, vérifiez l'archive avant de l'extraire. Cliquez alors sur « Informations complémentaires », puis sur « Exécuter quand même ».
+- **Installer** `scandisk-0.4.1-windows-x64-setup.exe` (Inno Setup): double-click the file, then follow the wizard. ScanDisk then appears in the Start menu, and "Analyser avec ScanDisk" in the Explorer right-click menu. The installer adds a marker (`scandisk-installe.txt`) so the installed copy stores its preferences in `%APPDATA%\ScanDisk`.
+- **Portable version, archive**: extract `scandisk-0.4.1-windows-x64.zip` into a folder you can write to (a USB stick works too), then open `scandisk.exe` in the `scandisk-0.4.1-windows-x64` subfolder created by the extraction.
+- **Portable version, single file**: copy `scandisk-0.4.1-portable.exe` into a folder you can write to, then run it directly, with nothing to extract.
+- With either portable version, nothing is installed. The preferences are kept next to the program (`scandisk-preferences.json`). See the Configuration section for details.
+- ScanDisk is not digitally signed: on first launch, Windows may show "Windows protected your PC". Only continue if the file comes from the official Releases page and its SHA-256 checksum matches the one in `SHA256SUMS` (see "Check the download" below). Check the SHA-256 of the file you downloaded; for the ZIP version, check the archive before extracting it. Then click "More info", then "Run anyway".
 
-### Linux, version portable
+### Linux, portable version
 
-Extraire `scandisk-0.4.1-linux-x64-portable.tar.gz` dans un dossier accessible en écriture. L'archive crée le sous-dossier `scandisk-0.4.1-linux-x64-portable` : entrer dedans (`cd scandisk-0.4.1-linux-x64-portable`), puis lancer `./scandisk` (interface) ou `./scandisk-cli`. Rien à installer. Les préférences sont alors gardées à côté du binaire (`scandisk-preferences.json`). Le détail est dans la section Configuration. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
+Extract `scandisk-0.4.1-linux-x64-portable.tar.gz` into a folder you can write to. The archive creates the `scandisk-0.4.1-linux-x64-portable` subfolder: go into it (`cd scandisk-0.4.1-linux-x64-portable`), then run `./scandisk` (interface) or `./scandisk-cli`. Nothing to install. The preferences are kept next to the program (`scandisk-preferences.json`). See the Configuration section for details. Requirements: glibc 2.35 or newer (Debian 12, Ubuntu 22.04, Fedora 36, up-to-date Arch and CachyOS), Wayland or X11, libxkbcommon (and libxkbcommon-x11 on X11), Vulkan or OpenGL.
 
-### Vérifier le téléchargement (facultatif)
+### Check the download
 
-Téléchargez aussi `SHA256SUMS`.
+Required before continuing past the SmartScreen warning on Windows, optional otherwise. Also download `SHA256SUMS`.
 
-- **Linux**, dans le dossier du téléchargement : `sha256sum -c --ignore-missing SHA256SUMS`. Le fichier téléchargé doit être marqué `OK`.
-- **Windows**, dans PowerShell, depuis le dossier du téléchargement : `Get-FileHash -Algorithm SHA256 .\nom-du-fichier`. Comparez le condensé affiché avec celui de la ligne du fichier dans `SHA256SUMS` (les majuscules ne comptent pas).
+- **Linux**, in the download folder: `sha256sum -c --ignore-missing SHA256SUMS`. The downloaded file must be marked `OK`.
+- **Windows**, in PowerShell, from the download folder: `Get-FileHash -Algorithm SHA256 .\file-name`. Compare the checksum shown with the one on the file's line in `SHA256SUMS` (upper or lower case does not matter).
 
 ## Configuration
 
-| Situation | Fichier de préférences |
+| Situation | Preferences file |
 |---|---|
-| Linux | `$XDG_CONFIG_HOME/scandisk/preferences.json`, sinon `~/.config/scandisk/preferences.json` |
-| Windows, copie installée | `%APPDATA%\ScanDisk\preferences.json` |
-| Version portable (aucun marqueur d'installation ; dossier inscriptible, ou `scandisk-preferences.json` déjà présent) | `scandisk-preferences.json` à côté de l'exécutable |
+| Linux | `$XDG_CONFIG_HOME/scandisk/preferences.json`, otherwise `~/.config/scandisk/preferences.json` |
+| Windows, installed copy | `%APPDATA%\ScanDisk\preferences.json` |
+| Portable version (no install marker; writable folder, or `scandisk-preferences.json` already there) | `scandisk-preferences.json` next to the program |
 
-Les versions précédentes signalaient le mode portable par un `portable.txt` et nommaient les préférences `preferences.json`. Si `scandisk-preferences.json` manque et que `portable.txt` est présent, ScanDisk relit ce `preferences.json` à côté de l'exécutable, sans le supprimer.
+Earlier versions marked portable mode with a `portable.txt` file and named the preferences `preferences.json`. If `scandisk-preferences.json` is missing and `portable.txt` is present, ScanDisk reads that `preferences.json` next to the program, without deleting it.
 
-`sh scripts/test-install-user.sh` vérifie `install-user.sh` dans un dossier jetable : marqueur déposé, anciennes préférences copiées, réglages existants jamais écrasés.
+`sh scripts/test-install-user.sh` checks `install-user.sh` in a throwaway folder: marker added, old preferences copied, existing settings never overwritten.
 
-Sous Windows, une copie lancée « en tant qu'administrateur » lit directement la MFT NTFS : un disque entier se scanne en quelques secondes et les dossiers protégés sont comptés. Au lancement, `scandisk.exe` demande lui-même l'élévation à un administrateur (invite du contrôle de compte) ; si l'invite est refusée, il continue sans. Sans élévation, le parcours est classique et les dossiers inaccessibles sont signalés. Un partage réseau (`\\serveur\partage`, `smb://`, lecteur réseau) s'analyse toujours sans élévation, ni invite : la MFT n'y sert à rien, et une session élevée ne voit pas les lecteurs réseau de la session. `--no-mft` force le parcours classique.
+On Windows, a copy run "as administrator" reads the NTFS MFT directly: a whole disk is scanned in a few seconds and protected folders are counted. At launch, `scandisk.exe` asks an administrator for elevation itself (User Account Control prompt); if the prompt is declined, it carries on without it. Without elevation, the scan walks the folders normally and inaccessible folders are reported. A network share (`\\server\share`, `smb://`, network drive) is always scanned without elevation or prompt: the MFT is of no use there, and an elevated session does not see the session's network drives. `--no-mft` forces the normal folder walk.
 
-## Ligne de commande
+## Command line
 
 ```bash
 scandisk-cli / --depth 1 --top 20
-scandisk-cli /home --pdf rapport.pdf --full-tree
-scandisk-cli /srv --duplicates --html rapport.html
-scandisk-cli /data --save avant.scandisk
-scandisk-cli /data --compare avant.scandisk
+scandisk-cli /home --pdf report.pdf --full-tree
+scandisk-cli /srv --duplicates --html report.html
+scandisk-cli /data --save before.scandisk
+scandisk-cli /data --compare before.scandisk
 scandisk-cli smb://nas/photos --top 20
-scandisk-cli /srv/ancien --verify-copy /mnt/nouveau --verify-content
+scandisk-cli /srv/old --verify-copy /mnt/new --verify-content
 ```
 
-Un partage réseau s'analyse par son chemin (`\\serveur\partage` sous Windows, point de montage sous Linux) ou par son adresse `smb://serveur/partage`, avec l'interface comme avec `scandisk-cli`. Sous Windows, l'adresse devient `\\serveur\partage`. Sous Linux, ScanDisk prend le partage déjà ouvert par le gestionnaire de fichiers (gvfs, kio-fuse) ou monté en CIFS ; sinon, il demande de l'ouvrir d'abord, sans le monter lui-même.
+A network share is scanned by its path (`\\server\share` on Windows, its mount point on Linux) or by its `smb://server/share` address, in the interface as with `scandisk-cli`. On Windows, the address becomes `\\server\share`. On Linux, ScanDisk uses the share already opened by the file manager (gvfs, kio-fuse) or mounted as CIFS; otherwise it asks you to open it first, and does not mount it itself.
 
-Options : `--depth`, `--top` (10 par défaut), `--json`, `--csv`, `--html`, `--pdf` (`-` écrit JSON et CSV sur la sortie standard), `--full-tree`, `--with-files`, `--tree-depth`, `--save`, `--compare`, `--cross-mounts`, `--follow-links`, `--decimal`, `--allocated`, `--threads`, `--show-errors`, `--types`, `--ages`, `--duplicates`, `--copy-issues`, `--copy-time`, `--verify-copy`, `--verify-content`, `--cleanup`, `--health`, `--pattern`, `--min-size`, `--older-than`, `--newer-than`, `--no-mft`, `--quiet`. Détail : `scandisk-cli --help`.
+Options: `--depth`, `--top` (10 by default), `--json`, `--csv`, `--html`, `--pdf` (`-` writes JSON and CSV to standard output), `--full-tree`, `--with-files`, `--tree-depth`, `--save`, `--compare`, `--cross-mounts`, `--follow-links`, `--decimal`, `--allocated`, `--threads`, `--show-errors`, `--types`, `--ages`, `--duplicates`, `--copy-issues`, `--copy-time`, `--verify-copy`, `--verify-content`, `--cleanup`, `--health`, `--pattern`, `--min-size`, `--older-than`, `--newer-than`, `--no-mft`, `--quiet`. Details: `scandisk-cli --help`.
 
-Codes de sortie : 0 si tout s'est bien passé, 1 en cas d'erreur (dossier ou copie introuvable, export impossible), 2 quand `--verify-copy` trouve la copie incomplète. Un script de migration peut donc s'arrêter sur un code non nul.
+Exit codes: 0 if everything went well, 1 on error (folder or copy not found, export failed), 2 when `--verify-copy` finds the copy incomplete. A migration script can therefore stop on a non-zero code.
 
-## Construire depuis les sources
+## Building from source
 
-### Paquets Linux
+### Linux packages
 
 ```bash
 sh packaging/source-tarball.sh            # dist/scandisk-<version>.tar.gz
@@ -103,42 +105,42 @@ cp dist/scandisk-0.4.1.tar.gz packaging/arch/
 (cd packaging/arch && makepkg -si)
 ```
 
-Pour un paquet diffusable, construire dans un conteneur (le `makepkg.conf` de CachyOS compile en `-C target-cpu=native`, ce qui peut planter ailleurs) :
+For a package to share with others, build in a container (CachyOS's `makepkg.conf` compiles with `-C target-cpu=native`, which can crash on other processors):
 
 ```bash
 sh packaging/build-in-container.sh arch      # dist/arch/
-sh packaging/build-in-container.sh fedora    # dist/fedora/ (Fedora 44 par défaut)
+sh packaging/build-in-container.sh fedora    # dist/fedora/ (Fedora 44 by default)
 ```
 
-### Installation utilisateur
+### Per-user install
 
 ```bash
 cargo build --release -p scandisk-gui -p scandisk-cli
 sh packaging/linux/install-user.sh
 ```
 
-Le script pose le binaire dans `~/.local/bin/scandisk`, le lanceur, l'icône et le type de fichier `.scandisk` dans le profil de l'utilisateur, puis met à jour les bases du bureau. `packaging/linux/check-install.sh` ne sert pas ici : il vérifie une installation système (chemins `/usr`), depuis le conteneur de paquet.
+The script puts the program in `~/.local/bin/scandisk`, and the launcher, icon and `.scandisk` file type in the user's profile, then updates the desktop databases. `packaging/linux/check-install.sh` is not for this case: it checks a system install (`/usr` paths), from the package container.
 
-Le script dépose le marqueur `scandisk-installe.txt` à côté du binaire. Cette copie utilise `$XDG_CONFIG_HOME/scandisk/preferences.json`, ou `~/.config/scandisk/preferences.json` par défaut. À la mise à jour d'une ancienne installation sans marqueur, le script copie les préférences de `~/.local/bin/scandisk-preferences.json` si la destination n'existe pas, sans supprimer l'original ni écraser les réglages existants. Une copie portable, sans marqueur et dans un dossier inscriptible, garde ses préférences à côté du binaire.
+The script adds the `scandisk-installe.txt` marker next to the program. This copy uses `$XDG_CONFIG_HOME/scandisk/preferences.json`, or `~/.config/scandisk/preferences.json` by default. When updating an older install without a marker, the script copies the preferences from `~/.local/bin/scandisk-preferences.json` if the destination does not exist yet, without deleting the original or overwriting existing settings. A portable copy, with no marker and in a writable folder, keeps its preferences next to the program.
 
-### Tous les livrables
+### All deliverables
 
-- **Sources** : `sh packaging/source-tarball.sh` (et `--vendor` pour les crates, nécessaire hors ligne sous Fedora).
-- **Portable Linux** : `sh packaging/linux/build-portable.sh` — conteneur Debian 12 par podman, pour que le binaire ne demande que la glibc 2.35.
-- **Paquets** : `makepkg` pour Arch, `sh packaging/build-in-container.sh fedora` pour le RPM.
-- **Windows** : `sh packaging/windows/build-windows.sh` (archive `.zip` et exécutable portable), `--installer` pour l'installateur Inno Setup sous Wine. Prérequis : `x86_64-pc-windows-gnu`, `mingw-w64-gcc`, `python3`.
+- **Sources**: `sh packaging/source-tarball.sh` (add `--vendor` for the crates, needed to build offline on Fedora).
+- **Linux portable**: `sh packaging/linux/build-portable.sh`, in a Debian 12 container run by podman, so that the program only needs glibc 2.35.
+- **Packages**: `makepkg` for Arch, `sh packaging/build-in-container.sh fedora` for the RPM.
+- **Windows**: `sh packaging/windows/build-windows.sh` (`.zip` archive and portable program), `--installer` for the Inno Setup installer under Wine. Requirements: `x86_64-pc-windows-gnu`, `mingw-w64-gcc`, `python3`.
 
-Une nouvelle version se déclare dans `Cargo.toml`, `packaging/arch/PKGBUILD`, `packaging/fedora/scandisk.spec` et `packaging/windows/`.
+A new version is declared in `Cargo.toml`, `packaging/arch/PKGBUILD`, `packaging/fedora/scandisk.spec` and `packaging/windows/`.
 
-## Développement
+## Development
 
-Workspace de trois crates : `scandisk-core` (le moteur, sans interface), `scandisk-cli` et `scandisk-gui` (egui).
+A workspace of three crates: `scandisk-core` (the engine, with no interface), `scandisk-cli` and `scandisk-gui` (egui).
 
 ```bash
 cargo run -p scandisk-gui --release
 cargo run -p scandisk-cli --release -- /
 cargo test --workspace
 cargo clippy --all-targets -- -D warnings
-sh scripts/test-mounts.sh               # montages liés et sous-volumes btrfs
-bash scripts/windows-vm/vm.sh test      # batterie de tests dans la VM Windows (QEMU)
+sh scripts/test-mounts.sh               # bind mounts and btrfs subvolumes
+bash scripts/windows-vm/vm.sh test      # test suite in the Windows VM (QEMU)
 ```
