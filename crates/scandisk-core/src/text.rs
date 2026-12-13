@@ -1664,6 +1664,15 @@ pub static DUP_ERR_SIZE_CHANGED: Tr = Tr::new(
 );
 /// Date et heure dans les rapports (format de chrono).
 pub static REPORT_DATE_FORMAT: Tr = Tr::new("%d/%m/%Y à %H:%M", "%d %b %Y, %H:%M");
+/// Date et heure dans les listes et les comparaisons (format de chrono).
+pub static DATE_TIME_FORMAT: Tr = Tr::new("%d/%m/%Y %H:%M", "%d %b %Y %H:%M");
+pub static GUI_MB_PER_S_SUFFIX: Tr = Tr::new(" Mo/s", " MB/s");
+/// Noms des valeurs des options dans l'aide du CLI (`--json <FICHIER>`).
+pub static CLI_VALUE_FILE: Tr = Tr::new("FICHIER", "FILE");
+pub static CLI_VALUE_COPY: Tr = Tr::new("COPIE", "COPY");
+pub static CLI_VALUE_PATTERN: Tr = Tr::new("MOTIF", "PATTERN");
+pub static CLI_VALUE_SIZE: Tr = Tr::new("TAILLE", "SIZE");
+pub static CLI_VALUE_DAYS: Tr = Tr::new("JOURS", "DAYS");
 pub static GUI_FILE_PREFIX_REPORT: Tr = Tr::new("rapport-scandisk", "scandisk-report");
 pub static GUI_FILE_PREFIX_SNAPSHOT: Tr = Tr::new("analyse", "scan");
 pub static GUI_MS_PER_FILE_SUFFIX: Tr = Tr::new(" ms/fichier", " ms/file");

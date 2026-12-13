@@ -487,11 +487,8 @@ impl DuplicatesView {
                     );
                     keep_label.on_hover_text(text::GUI_DUP_KEEP_HINT.get());
                 } else if menu.can_trash(tree, id) {
-                    let trash = ui.interact(
-                        action,
-                        ui.scope_id().with(("corbeille", id)),
-                        Sense::click(),
-                    );
+                    let trash =
+                        ui.interact(action, ui.scope_id().with(("trash", id)), Sense::click());
                     if trash.hovered() {
                         painter.rect_filled(action, 4.0, visuals.widgets.hovered.weak_bg_fill);
                     }

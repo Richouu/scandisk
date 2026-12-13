@@ -45,13 +45,13 @@ struct Args {
     depth: Option<usize>,
     #[arg(long, value_name = "N", default_value_t = 10, help = text::CLI_ARG_TOP.get())]
     top: usize,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_JSON.get())]
+    #[arg(long, value_name = text::CLI_VALUE_FILE.get(), help = text::CLI_ARG_JSON.get())]
     json: Option<PathBuf>,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_CSV.get())]
+    #[arg(long, value_name = text::CLI_VALUE_FILE.get(), help = text::CLI_ARG_CSV.get())]
     csv: Option<PathBuf>,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_HTML.get())]
+    #[arg(long, value_name = text::CLI_VALUE_FILE.get(), help = text::CLI_ARG_HTML.get())]
     html: Option<PathBuf>,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_PDF.get())]
+    #[arg(long, value_name = text::CLI_VALUE_FILE.get(), help = text::CLI_ARG_PDF.get())]
     pdf: Option<PathBuf>,
     #[arg(long, help = text::CLI_ARG_FULL_TREE.get())]
     full_tree: bool,
@@ -59,11 +59,11 @@ struct Args {
     with_files: bool,
     #[arg(long, value_name = "N", help = text::CLI_ARG_TREE_DEPTH.get(), requires = "full_tree")]
     tree_depth: Option<usize>,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_SAVE.get())]
+    #[arg(long, value_name = text::CLI_VALUE_FILE.get(), help = text::CLI_ARG_SAVE.get())]
     save: Option<PathBuf>,
-    #[arg(long, value_name = "FICHIER", help = text::CLI_ARG_COMPARE.get())]
+    #[arg(long, value_name = text::CLI_VALUE_FILE.get(), help = text::CLI_ARG_COMPARE.get())]
     compare: Option<PathBuf>,
-    #[arg(long, value_name = "COPIE", help = text::CLI_ARG_VERIFY_COPY.get())]
+    #[arg(long, value_name = text::CLI_VALUE_COPY.get(), help = text::CLI_ARG_VERIFY_COPY.get())]
     verify_copy: Option<PathBuf>,
     #[arg(long, requires = "verify_copy", help = text::CLI_ARG_VERIFY_CONTENT.get())]
     verify_content: bool,
@@ -95,13 +95,13 @@ struct Args {
     cleanup: bool,
     #[arg(long, help = text::CLI_ARG_HEALTH.get())]
     health: bool,
-    #[arg(long, value_name = "MOTIF", help = text::CLI_ARG_PATTERN.get())]
+    #[arg(long, value_name = text::CLI_VALUE_PATTERN.get(), help = text::CLI_ARG_PATTERN.get())]
     pattern: Option<String>,
-    #[arg(long, value_name = "TAILLE", value_parser = parse_size_arg, help = text::CLI_ARG_MIN_SIZE.get())]
+    #[arg(long, value_name = text::CLI_VALUE_SIZE.get(), value_parser = parse_size_arg, help = text::CLI_ARG_MIN_SIZE.get())]
     min_size: Option<u64>,
-    #[arg(long, value_name = "JOURS", help = text::CLI_ARG_OLDER.get(), conflicts_with = "newer_than")]
+    #[arg(long, value_name = text::CLI_VALUE_DAYS.get(), help = text::CLI_ARG_OLDER.get(), conflicts_with = "newer_than")]
     older_than: Option<u32>,
-    #[arg(long, value_name = "JOURS", help = text::CLI_ARG_NEWER.get())]
+    #[arg(long, value_name = text::CLI_VALUE_DAYS.get(), help = text::CLI_ARG_NEWER.get())]
     newer_than: Option<u32>,
     #[arg(long, help = text::CLI_ARG_NO_MFT.get())]
     no_mft: bool,
@@ -365,25 +365,28 @@ fn print_report(
     )?;
     writeln!(
         out,
-        "{:<16}{} ({} o)",
+        "{:<16}{} ({} {})",
         text::CLI_SUMMARY_SIZE.get(),
         view.size(root.logical),
-        root.logical
+        root.logical,
+        text::UNITS_BINARY.get()[0]
     )?;
     writeln!(
         out,
-        "{:<16}{} ({} o)",
+        "{:<16}{} ({} {})",
         text::CLI_SUMMARY_ALLOCATED.get(),
         view.size(root.allocated),
-        root.allocated
+        root.allocated,
+        text::UNITS_BINARY.get()[0]
     )?;
     if let Some(&online) = online_sizes(tree).first().filter(|&&bytes| bytes > 0) {
         writeln!(
             out,
-            "{:<16}{} ({} o) {}",
+            "{:<16}{} ({} {}) {}",
             text::CLI_SUMMARY_ONLINE.get(),
             view.size(online),
             online,
+            text::UNITS_BINARY.get()[0],
             text::CLI_ONLINE_HINT.get()
         )?;
     }
@@ -573,7 +576,7 @@ fn print_comparison(tree: &Tree, machine: &Machine, old_path: &Path, view: &View
     let date = chrono::DateTime::from_timestamp(meta.scanned_at, 0)
         .map(|d| {
             d.with_timezone(&chrono::Local)
-                .format("%d/%m/%Y %H:%M")
+                .format(text::DATE_TIME_FORMAT.get())
                 .to_string()
         })
         .unwrap_or_default();

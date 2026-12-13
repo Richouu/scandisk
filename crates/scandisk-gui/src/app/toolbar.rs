@@ -233,7 +233,7 @@ impl ScanDiskApp {
                                 egui::DragValue::new(&mut rate.mb_per_s)
                                     .range(CopyRate::MB_PER_S)
                                     .speed(1.0)
-                                    .suffix(" Mo/s"),
+                                    .suffix(text::GUI_MB_PER_S_SUFFIX.get()),
                             );
                         });
                     });

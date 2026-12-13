@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use scandisk_core::text;
 
-/// Date locale « JJ/MM/AAAA HH:MM » à partir de secondes Unix.
+/// Date locale « JJ/MM/AAAA HH:MM » (« 13 Dec 2026 14:30 » en anglais) à partir de
+/// secondes Unix.
 pub fn date(secs: Option<i64>) -> String {
     secs.and_then(|s| chrono::DateTime::from_timestamp(s, 0))
         .map(|utc| {
             utc.with_timezone(&chrono::Local)
-                .format("%d/%m/%Y %H:%M")
+                .format(text::DATE_TIME_FORMAT.get())
                 .to_string()
         })
         .unwrap_or_default()
