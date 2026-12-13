@@ -43,17 +43,44 @@ public static class ScanDiskRef {
     static extern uint GetCompressedFileSizeW(string path, out uint high);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool GetDiskFreeSpaceW(string root, out uint spc, out uint bps, out uint free, out uint total);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(IntPtr handle, int infoClass, out FileStandardInfo info, uint size);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileStandardInfo {
+        public long AllocationSize; public long EndOfFile; public uint NumberOfLinks;
+        public byte DeletePending; public byte Directory;
+    }
     public static ulong Cluster(string root) {
         uint s, b, f, t;
         GetDiskFreeSpaceW(root, out s, out b, out f, out t);
         return (ulong)s * b;
     }
+    // AllocationSize (FileStandardInfo) ; ulong.MaxValue si le fichier ne s'ouvre pas.
+    static ulong AllocationSize(string path) {
+        // FILE_READ_ATTRIBUTES, partage complet, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS.
+        IntPtr handle = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        if (handle == new IntPtr(-1)) return ulong.MaxValue;
+        FileStandardInfo info;
+        bool ok = GetFileInformationByHandleEx(handle, 1, out info, (uint)Marshal.SizeOf(typeof(FileStandardInfo)));
+        CloseHandle(handle);
+        return ok ? (ulong)info.AllocationSize : ulong.MaxValue;
+    }
+    // Taille sur le disque arrondie au cluster ; un fichier sous un cluster est résident dans
+    // la MFT, et Windows lui compte son AllocationSize (taille arrondie à 8 octets).
     // Renvoie ulong.MaxValue si l'API échoue (ex. alias d'exécution d'applications).
     public static ulong Allocated(string path, ulong cluster) {
         uint high;
         uint low = GetCompressedFileSizeW(path, out high);
         if (low == 0xFFFFFFFF && Marshal.GetLastWin32Error() != 0) return ulong.MaxValue;
         ulong size = ((ulong)high << 32) | low;
+        if (size > 0 && size < cluster) {
+            ulong resident = AllocationSize(path);
+            if (resident < cluster) return resident;
+        }
         return (size + cluster - 1) / cluster * cluster;
     }
 }
@@ -124,12 +151,24 @@ function New-RandomFile([string]$Path, [int]$Bytes) {
 Log '--- Tests cargo (unitaires + intégration) ---'
 $env:TEMP = "$Work\tmp"
 $env:TMP = "$Work\tmp"
+# Les tests d'intégration lancent le CLI au chemin fixé à la compilation, sur la machine de
+# construction : vm.sh le note dans bin\tests\cargo-bin-exe.txt, et le CLI est copié au
+# même chemin sur C: (un chemin « /… » désigne la racine du lecteur courant).
+$binExe = "$Work\bin\tests\cargo-bin-exe.txt"
+if (Test-Path $binExe) {
+    $expected = (Get-Content $binExe -TotalCount 1).Trim()
+    if ($expected.StartsWith('/')) { $expected = 'C:' + $expected.Replace('/', '\') }
+    New-Item -ItemType Directory -Force (Split-Path $expected) | Out-Null
+    Copy-Item $Cli $expected
+}
+Push-Location $Work
 foreach ($exe in Get-ChildItem "$Work\bin\tests\*.exe") {
     $out = & $exe.FullName 2>&1 | Out-String
     $summary = ($out -split "`n" | Where-Object { $_ -match 'test result' }) -join ' '
     Check "cargo $($exe.BaseName)" ($LASTEXITCODE -eq 0) $summary.Trim()
     if ($LASTEXITCODE -ne 0) { Log $out }
 }
+Pop-Location
 Log ''
 
 # --- 2. Cas réels ---------------------------------------------------------------------
@@ -296,8 +335,7 @@ Log ''
 
 # --- 3 bis. Lecture directe de la MFT (session administrateur) ---------------------------
 # Mêmes dossiers lus des deux façons : fichiers, dossiers et taille logique doivent être
-# identiques ; la taille allouée diffère seulement pour les petits fichiers résidents
-# dans la MFT (0 octet alloué en lecture directe, un cluster en parcours classique).
+# identiques. La taille allouée n'est pas comparée ici (voir la section 5).
 Log '--- Lecture directe de la MFT ---'
 function Get-Totals([string]$Path, [string[]]$Extra) {
     $json = "$Work\tmp\totals-$([guid]::NewGuid()).json"

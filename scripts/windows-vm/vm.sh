@@ -72,10 +72,16 @@ build() {
         cargo test --target "$TARGET" --workspace --no-run --message-format=json 2>/dev/null) |
         python3 -I -c '
 import json, sys
-for line in sys.stdin:
-    m = json.loads(line)
-    if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"]["test"]:
-        print(m["executable"])' > "$VM_DIR/testbins.txt"
+# Binaires de test, et chemin du CLI lancé par les tests (fixé à la compilation).
+with open(sys.argv[1], "w") as cli:
+    for line in sys.stdin:
+        m = json.loads(line)
+        if m.get("reason") != "compiler-artifact" or not m.get("executable"):
+            continue
+        if m["profile"]["test"]:
+            print(m["executable"])
+        elif m["target"]["name"] == "scandisk-cli":
+            cli.write(m["executable"] + "\n")' "$VM_DIR/cargo-bin-exe.txt" > "$VM_DIR/testbins.txt"
 }
 
 # Remplit le dossier de préparation puis le copie sur la clé USB (VM éteinte).
@@ -83,6 +89,7 @@ stage_usb() {
     rm -rf "$STAGE" && mkdir -p "$STAGE/bin/tests"
     cp "$PROJECT/target/$TARGET/release/scandisk-cli.exe" "$PROJECT/target/$TARGET/release/scandisk.exe" "$STAGE/bin/"
     while read -r exe; do cp "$exe" "$STAGE/bin/tests/"; done < "$VM_DIR/testbins.txt"
+    cp "$VM_DIR/cargo-bin-exe.txt" "$STAGE/bin/tests/"
     to_crlf "$SCRIPT_DIR/logon.cmd" "$STAGE/logon.cmd"
     { printf '\xef\xbb\xbf'; sed 's/\r$//; s/$/\r/' "$SCRIPT_DIR/run-tests.ps1"; } > "$STAGE/run-tests.ps1"
     [[ -f $VM_DIR/autounattend.xml ]] && cp "$VM_DIR/autounattend.xml" "$STAGE/autounattend.xml"
