@@ -44,9 +44,11 @@ Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 
 ### Windows 10 et 11 (64 bits)
 
-- **Installateur** `scandisk-0.4.1-windows-x64-setup.exe` (Inno Setup) : menu Démarrer et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
-- **Version portable** : extraire d'abord l'archive `scandisk-0.4.1-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis lancer `scandisk.exe` depuis ce dossier. L'exécutable seul `scandisk-0.4.1-portable.exe` se copie de la même façon. Rien n'est installé. Les préférences sont alors gardées à côté de l'exécutable (`scandisk-preferences.json`). Le détail est dans la section Configuration.
-- ScanDisk n'est pas signé numériquement : au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Cliquer sur « Informations complémentaires », puis « Exécuter quand même ».
+- **Installateur** `scandisk-0.4.1-windows-x64-setup.exe` (Inno Setup) : double-cliquer sur le fichier, puis suivre l'assistant. ScanDisk apparaît alors dans le menu Démarrer, et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
+- **Version portable, archive** : extraire `scandisk-0.4.1-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis ouvrir `scandisk.exe` dans le sous-dossier `scandisk-0.4.1-windows-x64` créé par l'extraction.
+- **Version portable, exécutable seul** : copier `scandisk-0.4.1-portable.exe` dans un dossier accessible en écriture, puis le lancer directement, sans extraction.
+- Dans les deux versions portables, rien n'est installé. Les préférences sont alors gardées à côté de l'exécutable (`scandisk-preferences.json`). Le détail est dans la section Configuration.
+- ScanDisk n'est pas signé numériquement : au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Ne poursuivez que si le fichier vient de la page Releases officielle et que son condensé SHA-256 correspond à celui de `SHA256SUMS` (voir « Vérifier le téléchargement » plus bas). Cliquez alors sur « Informations complémentaires », puis sur « Exécuter quand même ».
 
 ### Linux, version portable
 
