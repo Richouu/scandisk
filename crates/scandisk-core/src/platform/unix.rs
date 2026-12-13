@@ -483,25 +483,50 @@ pub fn recycle_bin_contents(_root: &Path) -> std::io::Result<BinContents> {
         .map(|entry| entry.mount_point)
         .collect();
     let uid = rustix::process::getuid().as_raw();
-    trash_contents(&trash_dirs(&data_home, &mounts, uid))
+    trash_contents(&trash_dirs(&data_home, &mounts, uid)?)
 }
 
 /// Corbeilles d'un compte selon la norme freedesktop : `data_home/Trash`, puis sur chaque
 /// volume `.Trash/UID` (si `.Trash` est un vrai dossier) et `.Trash-UID`. Seules celles
 /// qui existent, sans lien symbolique.
-fn trash_dirs(data_home: &Path, mounts: &[PathBuf], uid: u32) -> Vec<PathBuf> {
-    let real_dir = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
-    let mut dirs = vec![data_home.join("Trash")];
-    for mount in mounts {
-        if real_dir(&mount.join(".Trash")) {
-            dirs.push(mount.join(".Trash").join(uid.to_string()));
+///
+/// Une absence n'est pas une erreur. Une erreur d'accès en est une, avec son chemin : la
+/// corbeille ne peut pas être mesurée. Seule exception, un volume dont le point de montage
+/// n'est pas traversable par le compte (`/root`, `/boot`, `/sys/kernel/debug`…) : ni
+/// ScanDisk ni `gio trash --empty` n'atteignent sa corbeille, elle n'est pas comptée.
+fn trash_dirs(data_home: &Path, mounts: &[PathBuf], uid: u32) -> std::io::Result<Vec<PathBuf>> {
+    let real_dir = |path: &Path, unreachable_is_absent: bool| -> std::io::Result<bool> {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) => Ok(meta.is_dir()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error)
+                if unreachable_is_absent
+                    && error.kind() == std::io::ErrorKind::PermissionDenied =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(std::io::Error::new(
+                error.kind(),
+                format!("{} : {error}", path.display()),
+            )),
         }
-        dirs.push(mount.join(format!(".Trash-{uid}")));
+    };
+    let mut dirs = vec![(data_home.join("Trash"), false)];
+    for mount in mounts {
+        if real_dir(&mount.join(".Trash"), true)? {
+            dirs.push((mount.join(".Trash").join(uid.to_string()), false));
+        }
+        dirs.push((mount.join(format!(".Trash-{uid}")), true));
     }
     dirs.sort();
-    dirs.dedup();
-    dirs.retain(|dir| real_dir(dir) && real_dir(&dir.join("files")));
-    dirs
+    dirs.dedup_by(|a, b| a.0 == b.0);
+    let mut found = Vec::new();
+    for (dir, on_volume) in dirs {
+        if real_dir(&dir, on_volume)? && real_dir(&dir.join("files"), false)? {
+            found.push(dir);
+        }
+    }
+    Ok(found)
 }
 
 /// Éléments de `files/` de chaque corbeille, et taille allouée de leurs fichiers (liens
@@ -715,7 +740,7 @@ mod tests {
         write(other.join("cible.bin"), 50_000);
         std::fs::create_dir_all(base.join("lien")).unwrap();
         symlink(&other, base.join("lien/.Trash-1000")).unwrap();
-        let dirs = trash_dirs(&home, &[disk.clone(), base.join("lien")], 1000);
+        let dirs = trash_dirs(&home, &[disk.clone(), base.join("lien")], 1000).unwrap();
         assert_eq!(dirs, [disk.join(".Trash-1000"), home.join("Trash")]);
         let blocks = |path: PathBuf| std::fs::metadata(path).unwrap().blocks() * ST_BLOCK_SIZE;
         assert_eq!(
@@ -752,6 +777,46 @@ mod tests {
         }
         let error = result.expect_err("total partiel présenté comme complet");
         assert!(error.to_string().contains("sub"), "{error}");
+    }
+
+    /// La corbeille du dossier personnel existe mais son `files/` ne peut pas être
+    /// examiné : c'est une erreur, pas une corbeille absente (et donc vide).
+    #[test]
+    fn an_unreachable_home_trash_fails_the_measure() {
+        use std::os::unix::fs::PermissionsExt;
+        let base =
+            std::env::temp_dir().join(format!("scandisk-trash-acces-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let trash = base.join("home/Trash");
+        std::fs::create_dir_all(trash.join("files")).unwrap();
+        std::fs::write(trash.join("files/f.bin"), vec![1u8; 1000]).unwrap();
+        std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let blocked = std::fs::symlink_metadata(trash.join("files")).is_err();
+        let result = trash_dirs(&base.join("home"), &[], 1000);
+        std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+        if !blocked {
+            return;
+        }
+        let error = result.expect_err("corbeille inaccessible prise pour une absence");
+        assert!(error.to_string().contains("files"), "{error}");
+    }
+
+    /// Les volumes que le compte ne peut pas traverser (`/root`, `/boot`…) ne bloquent pas
+    /// la mesure : leur corbeille n'est atteignable ni par ScanDisk ni par `gio`.
+    #[test]
+    fn unreachable_volumes_do_not_block_the_measure() {
+        let base = std::env::temp_dir().join(format!("scandisk-trash-vol-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("Trash/files")).unwrap();
+        let mounts: Vec<PathBuf> =
+            parse_mount_entries(&std::fs::read("/proc/self/mountinfo").unwrap())
+                .into_iter()
+                .map(|entry| entry.mount_point)
+                .collect();
+        let uid = rustix::process::getuid().as_raw();
+        let result = trash_dirs(&base, &mounts, uid);
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(result.is_ok(), "{result:?}");
     }
 
     #[test]
