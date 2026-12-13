@@ -159,6 +159,9 @@ const LOCAL_FS: &[&str] = &[
 
 /// Une ligne utile de `mountinfo`.
 struct MountEntry {
+    /// Dossier du système de fichiers monté à cet endroit : `/` pour un montage entier,
+    /// un sous-dossier pour un montage lié (`mount --bind`).
+    root: PathBuf,
     mount_point: PathBuf,
     fs_type: String,
     source: String,
@@ -177,6 +180,7 @@ fn parse_mount_entries(content: &[u8]) -> Vec<MountEntry> {
             String::from_utf8_lossy(fields.get(i).copied().unwrap_or_default()).into_owned()
         };
         entries.push(MountEntry {
+            root: unescape_mount_path(fields.get(3).copied().unwrap_or_default()),
             mount_point: unescape_mount_path(mount_point),
             fs_type: text(sep + 1),
             source: unescape_mount_path(fields.get(sep + 2).copied().unwrap_or_default())
@@ -428,10 +432,11 @@ fn find_smb_share(
             }
         }
     }
-    // Montage CIFS : source « //serveur/partage ».
+    // Montage CIFS : source « //serveur/partage », et le partage entier (racine `/`), pas
+    // un sous-dossier remonté ailleurs par un montage lié.
     mounts
         .iter()
-        .filter(|m| NETWORK_FS.contains(&m.fs_type.as_str()))
+        .filter(|m| NETWORK_FS.contains(&m.fs_type.as_str()) && m.root == Path::new("/"))
         .find(|m| {
             m.source
                 .strip_prefix("//")
@@ -770,6 +775,7 @@ mod tests {
             std::fs::create_dir_all(dir).expect("création");
         }
         let cifs = MountEntry {
+            root: PathBuf::from("/"),
             mount_point: PathBuf::from("/mnt/compta"),
             fs_type: "cifs".into(),
             source: "//NAS3/Compta".into(),
@@ -783,6 +789,23 @@ mod tests {
         assert_eq!(find("nas.local", "autre"), None, "partage non ouvert");
         assert_eq!(find("inconnu", "photos"), None);
         let _ = std::fs::remove_dir_all(&run_user);
+    }
+
+    /// Un sous-dossier du partage remonté par un montage lié porte la même source que le
+    /// partage : il ne doit pas passer pour le partage entier.
+    #[test]
+    fn a_bind_mounted_subfolder_is_not_the_whole_share() {
+        let run_user = Path::new("/nonexistent-run-user");
+        let bind =
+            b"40 30 0:51 /Factures /mnt/factures rw,relatime - cifs //NAS3/Compta rw,vers=3.1.1\n";
+        let whole = b"38 30 0:51 / /mnt/compta rw,relatime - cifs //NAS3/Compta rw,vers=3.1.1\n";
+        let only_bind = parse_mount_entries(bind);
+        assert_eq!(find_smb_share(run_user, &only_bind, "nas3", "compta"), None);
+        let both = parse_mount_entries(&[&bind[..], &whole[..]].concat());
+        assert_eq!(
+            find_smb_share(run_user, &both, "nas3", "compta"),
+            Some(PathBuf::from("/mnt/compta"))
+        );
     }
 
     const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\n\
