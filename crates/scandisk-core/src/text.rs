@@ -187,6 +187,10 @@ pub static CLI_ARG_ERRORS: Tr = Tr::new(
     "List items that could not be accessed",
 );
 pub static CLI_ARG_QUIET: Tr = Tr::new("Ne pas afficher la progression", "Do not show progress");
+pub static CLI_ARG_LANG: Tr = Tr::new(
+    "Langue de l'affichage, fr ou en (par défaut, celle du système). Les codes de sortie et le JSON sont les mêmes dans les deux langues",
+    "Display language, fr or en (default: the system language). Exit codes and JSON are the same in both languages",
+);
 
 pub static CLI_HEADER_SIZE: Tr = Tr::new("Taille", "Size");
 pub static CLI_HEADER_ALLOCATED: Tr = Tr::new("Allouée", "Allocated");

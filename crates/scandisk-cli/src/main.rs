@@ -1,6 +1,7 @@
 //! ScanDisk en ligne de commande : scan d'un dossier, résumé, arborescence, plus gros
 //! fichiers et export JSON/CSV. Pratique en SSH ou sur un serveur sans interface.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -27,7 +28,9 @@ use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::units::{decimal_point, format_delta, format_percent, parse_size};
 use scandisk_core::{
     CancelToken, Machine, NodeId, ProgressSnapshot, ScanEvent, ScanOptions, SizeKind, Tree,
-    UnitSystem, format_size, platform, spawn_scan,
+    UnitSystem, format_size,
+    lang::{self, Lang},
+    platform, spawn_scan,
     text::{self, COLON, SEMICOLON},
 };
 
@@ -107,6 +110,28 @@ struct Args {
     no_mft: bool,
     #[arg(long, short, help = text::CLI_ARG_QUIET.get())]
     quiet: bool,
+    #[arg(long, value_name = "fr|en", value_parser = ["fr", "en"], help = text::CLI_ARG_LANG.get())]
+    lang: Option<String>,
+}
+
+/// Langue demandée par `--lang fr|en` (ou `--lang=en`), lue avant clap pour que l'aide
+/// et les erreurs d'arguments soient déjà dans cette langue. `None` sans option valable.
+fn language_arg(args: &[OsString]) -> Option<Lang> {
+    let mut args = args.iter().skip(1).map(|arg| arg.to_str().unwrap_or(""));
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        let value = match arg.strip_prefix("--lang") {
+            Some("") => args.next(),
+            Some(rest) => rest.strip_prefix('='),
+            None => None,
+        };
+        if let Some(lang) = value.and_then(Lang::from_code) {
+            return Some(lang);
+        }
+    }
+    None
 }
 
 /// Réglages d'affichage dérivés des arguments.
@@ -170,7 +195,9 @@ fn io_error_text(kind: io::ErrorKind) -> Option<&'static str> {
 const EXIT_COPY_INCOMPLETE: u8 = 2;
 
 fn run() -> Result<ExitCode> {
-    let args = Args::parse_from(platform::command_line(std::env::args_os()));
+    let raw = platform::command_line(std::env::args_os());
+    lang::set(language_arg(&raw).unwrap_or_else(lang::system));
+    let args = Args::parse_from(raw);
     let view = View {
         units: if args.decimal {
             UnitSystem::Decimal
@@ -1019,6 +1046,39 @@ fn print_top(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_option() {
+        let args = |list: &[&str]| -> Vec<OsString> { list.iter().map(OsString::from).collect() };
+        assert_eq!(
+            language_arg(&args(&["scandisk-cli", "--lang", "en", "."])),
+            Some(Lang::En)
+        );
+        assert_eq!(
+            language_arg(&args(&["scandisk-cli", ".", "--lang=fr"])),
+            Some(Lang::Fr)
+        );
+        assert_eq!(
+            language_arg(&args(&["scandisk-cli", "--lang", "de", "."])),
+            None
+        );
+        assert_eq!(
+            language_arg(&args(&["scandisk-cli", "--", "--lang", "en"])),
+            None
+        );
+        assert_eq!(
+            language_arg(&args(&["scandisk-cli", "--language", "en"])),
+            None
+        );
+        assert_eq!(
+            language_arg(&args(&["--lang", "en"])),
+            None,
+            "nom du programme ignoré"
+        );
+        let parsed = Args::try_parse_from(args(&["scandisk-cli", "--lang", "en", "."])).unwrap();
+        assert_eq!(parsed.lang.as_deref(), Some("en"));
+        assert!(Args::try_parse_from(args(&["scandisk-cli", "--lang", "de", "."])).is_err());
+    }
 
     /// Avant : « Error: Impossible de lire /x : No such file or directory (os error 2) »,
     /// puis « Caused by: » et la même cause répétée.
