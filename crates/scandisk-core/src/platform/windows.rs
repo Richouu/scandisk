@@ -11,12 +11,13 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, E_UNEXPECTED, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE, GetLastError,
-    HANDLE, INVALID_HANDLE_VALUE, NO_ERROR,
+    CloseHandle, E_UNEXPECTED, ERROR_ACCESS_DENIED, ERROR_MORE_DATA, GENERIC_READ, GENERIC_WRITE,
+    GetLastError, HANDLE, INVALID_HANDLE_VALUE, NO_ERROR,
 };
 use windows_sys::Win32::Storage::CloudFilters::{
-    CF_PLACEHOLDER_STATE_PLACEHOLDER, CF_SYNC_ROOT_BASIC_INFO, CF_SYNC_ROOT_INFO_BASIC,
-    CfGetPlaceholderStateFromAttributeTag, CfGetSyncRootInfoByPath,
+    CF_PLACEHOLDER_INFO_BASIC, CF_PLACEHOLDER_STATE_PLACEHOLDER, CF_SYNC_ROOT_BASIC_INFO,
+    CF_SYNC_ROOT_INFO_BASIC, CfGetPlaceholderInfo, CfGetPlaceholderStateFromAttributeTag,
+    CfGetSyncRootInfoByPath,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_PINNED,
@@ -994,10 +995,36 @@ fn is_placeholder(path: &Path) -> bool {
         )
     };
     // SAFETY: fonction pure sur deux entiers.
-    ok != 0
+    let tagged = ok != 0
         && unsafe { CfGetPlaceholderStateFromAttributeTag(tag.FileAttributes, tag.ReparseTag) }
             & CF_PLACEHOLDER_STATE_PLACEHOLDER
-            != 0
+            != 0;
+    // Par défaut, Windows déguise les placeholders aux yeux des processus (pas de point
+    // d'analyse visible) : seul le filtre Cloud Files sait les reconnaître.
+    tagged || filter_knows_placeholder(&handle)
+}
+
+/// Le filtre Cloud Files connaît-il cette poignée comme un placeholder
+/// (`CfGetPlaceholderInfo`, qui échoue avec `ERROR_NOT_A_CLOUD_FILE` sinon) ?
+fn filter_knows_placeholder(handle: &OwnedHandle) -> bool {
+    // Assez pour l'identité de fichier la plus longue (4 Kio) ; aligné sur 8 octets.
+    let mut info = vec![0u64; 520];
+    let Ok(size) = u32::try_from(info.len() * std::mem::size_of::<u64>()) else {
+        return false;
+    };
+    let mut returned = 0u32;
+    // SAFETY: poignée valide ; `info` est une sortie locale, alignée, de la taille annoncée.
+    let result = unsafe {
+        CfGetPlaceholderInfo(
+            handle.0,
+            CF_PLACEHOLDER_INFO_BASIC,
+            info.as_mut_ptr().cast(),
+            size,
+            &mut returned,
+        )
+    };
+    let more_data = i32::from_ne_bytes((0x8007_0000_u32 | ERROR_MORE_DATA).to_ne_bytes());
+    result >= 0 || result == more_data
 }
 
 // --- Droits administrateur ------------------------------------------------------------
