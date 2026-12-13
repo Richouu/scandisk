@@ -13,6 +13,11 @@ target=x86_64-pc-windows-gnu
 name="scandisk-$version-windows-x64"
 stage="$root/dist/$name"
 
+# Chemins de construction remplacés par des noms neutres dans les messages d'erreur embarqués
+# (dossier des sources, cache des crates). Variable encodée : le chemin peut contenir des espaces.
+sep=$(printf '\037')
+CARGO_ENCODED_RUSTFLAGS="${RUSTFLAGS:+$(printf %s "$RUSTFLAGS" | tr -s ' ' "$sep")$sep}--remap-path-prefix=$root=scandisk-$version$sep--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo"
+export CARGO_ENCODED_RUSTFLAGS
 (cd "$root" && CARGO_PROFILE_RELEASE_STRIP=symbols \
     cargo build --release --locked -p scandisk-gui -p scandisk-cli --target "$target")
 

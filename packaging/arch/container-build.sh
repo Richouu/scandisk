@@ -6,12 +6,14 @@
 # moment de pacman -U, pour que check-install.sh vérifie aussi le PKGBUILD.
 set -eu
 pacman -Syu --noconfirm --needed base-devel rust namcap glib2 desktop-file-utils >/dev/null
-useradd -m builder
-mkdir /home/builder/b
-cp /src/packaging/arch/PKGBUILD /src/dist/scandisk-*[0-9].tar.gz /home/builder/b/
-chown -R builder /home/builder/b
+# Dossier personnel /build : son chemin, embarqué dans le paquet (.BUILDINFO, cache des
+# crates), ne dit rien de la machine.
+useradd -m -d /build builder
+mkdir /build/b
+cp /src/packaging/arch/PKGBUILD /src/dist/scandisk-*[0-9].tar.gz /build/b/
+chown -R builder /build/b
 su builder -c 'cd ~/b && makepkg --noconfirm --nodeps > makepkg.log 2>&1 || { tail -60 makepkg.log; exit 1; }'
-pkg=$(ls /home/builder/b/scandisk-*-x86_64.pkg.tar.zst)
+pkg=$(ls /build/b/scandisk-*-x86_64.pkg.tar.zst)
 cp "$pkg" /out/
 echo "--- namcap"; namcap "$pkg" | grep -v 'Dependency included, but may not be needed' || true
 pacman -U --noconfirm "$pkg" >/dev/null

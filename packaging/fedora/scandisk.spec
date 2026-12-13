@@ -94,7 +94,6 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 
 %files
 %license LICENSE LICENSE.dependencies
-%doc docs/DECISIONS.md
 %{_bindir}/scandisk
 %{_bindir}/scandisk-cli
 %{_datadir}/applications/org.scandisk.ScanDisk.desktop
