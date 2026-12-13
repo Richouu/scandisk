@@ -5,7 +5,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use scandisk_core::platform::FileId;
-use scandisk_core::{NodeFlags, NodeId, Tree, platform, text};
+use scandisk_core::{
+    CancelToken, NodeFlags, NodeId, Progress, ScanOptions, Tree, platform, scan, text,
+};
 
 /// Ouvre le gestionnaire de fichiers sur l'élément, sélectionné si possible.
 ///
@@ -179,6 +181,39 @@ pub fn trash_target(tree: &Tree, id: NodeId) -> Result<TrashTarget, &'static str
     Ok(TrashTarget { path, id: entry })
 }
 
+/// À l'ouverture de la confirmation : la cible est vérifiée comme au clic
+/// ([`trash_target`]), et un dossier est de plus réanalysé avec les options de
+/// l'analyse : il doit avoir la taille et les nombres de fichiers et de dossiers que
+/// l'arbre affiche. Un dossier remplacé depuis l'analyse est ainsi refusé, et il faut
+/// relancer l'analyse. Son identité est relevée ensuite, pour le clic.
+pub fn open_target(
+    tree: &Tree,
+    id: NodeId,
+    options: &ScanOptions,
+) -> Result<TrashTarget, &'static str> {
+    let target = trash_target(tree, id)?;
+    let node = tree.get(id);
+    if node.is_dir() && !node.flags.contains(NodeFlags::LINK) {
+        let options = ScanOptions {
+            fast_ntfs: false,
+            ..options.clone()
+        };
+        let fresh = scan(
+            &target.path,
+            &options,
+            &CancelToken::default(),
+            &Progress::default(),
+        )
+        .map_err(|_| text::GUI_TRASH_CHANGED)?
+        .tree;
+        let now = fresh.get(NodeId::ROOT);
+        if (now.logical, now.files, now.dirs) != (node.logical, node.files, node.dirs) {
+            return Err(text::GUI_TRASH_CHANGED);
+        }
+    }
+    Ok(target)
+}
+
 /// Au clic final : la cible est revérifiée, et doit être le même élément (même chemin,
 /// même identité) que celui vérifié à l'ouverture de la confirmation.
 pub fn confirm_target(
@@ -201,7 +236,7 @@ pub fn trash(path: &Path) -> Result<(), String> {
 
 #[cfg(all(test, not(windows)))]
 mod tests {
-    use super::{confirm_target, file_uri, trash_target};
+    use super::{confirm_target, file_uri, open_target, trash_target};
     use scandisk_core::{CancelToken, NodeId, Progress, ScanOptions, scan, text};
     use std::fs;
     use std::path::Path;
@@ -310,6 +345,39 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         assert_eq!(photos_now, Err(text::GUI_TRASH_CHANGED));
         assert_eq!(p_now, Err(text::GUI_TRASH_CHANGED));
+    }
+
+    /// Avant l'ouverture de la confirmation, le dossier est remplacé par un autre dossier
+    /// de même nom : la confirmation est refusée, il faut relancer l'analyse.
+    #[test]
+    fn a_replaced_folder_is_refused_when_the_confirmation_opens() {
+        let base = std::env::temp_dir().join(format!("scandisk-remplace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("analyse/photos")).expect("création");
+        fs::create_dir_all(base.join("autre")).expect("création");
+        fs::write(base.join("analyse/photos/a.jpg"), b"0123456789").expect("écriture");
+        fs::write(base.join("analyse/photos/b.jpg"), b"0123456789").expect("écriture");
+        fs::write(base.join("autre/c.jpg"), b"012").expect("écriture");
+        let options = ScanOptions::default();
+        let tree = scan(
+            &base.join("analyse"),
+            &options,
+            &CancelToken::default(),
+            &Progress::default(),
+        )
+        .expect("analyse")
+        .tree;
+        let photos = tree
+            .descendants(NodeId::ROOT)
+            .find(|&id| tree.get(id).name() == "photos")
+            .expect("nœud");
+        assert!(open_target(&tree, photos, &options).is_ok());
+
+        fs::rename(base.join("analyse/photos"), base.join("ancien")).expect("déplacement");
+        fs::rename(base.join("autre"), base.join("analyse/photos")).expect("remplacement");
+        let opened = open_target(&tree, photos, &options);
+        let _ = fs::remove_dir_all(&base);
+        assert_eq!(opened, Err(text::GUI_TRASH_CHANGED));
     }
 
     /// Entre l'ouverture de la confirmation et le clic, le fichier est remplacé par un

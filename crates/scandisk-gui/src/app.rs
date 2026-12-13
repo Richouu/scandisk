@@ -924,7 +924,7 @@ impl ScanDiskApp {
             ViewAction::Rescan(id) => self.start_rescan(id),
             ViewAction::Trash(id) => {
                 if session.menu_state().can_trash(&session.lock(), id) {
-                    let checked = actions::trash_target(&session.lock(), id);
+                    let checked = actions::open_target(&session.lock(), id, &self.options);
                     match checked {
                         Ok(target) => {
                             self.trash_seen = Some(target);
