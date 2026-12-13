@@ -48,7 +48,7 @@ Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 - **Version portable, archive** : extraire `scandisk-0.4.1-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis ouvrir `scandisk.exe` dans le sous-dossier `scandisk-0.4.1-windows-x64` créé par l'extraction.
 - **Version portable, exécutable seul** : copier `scandisk-0.4.1-portable.exe` dans un dossier accessible en écriture, puis le lancer directement, sans extraction.
 - Dans les deux versions portables, rien n'est installé. Les préférences sont alors gardées à côté de l'exécutable (`scandisk-preferences.json`). Le détail est dans la section Configuration.
-- ScanDisk n'est pas signé numériquement : au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Ne poursuivez que si le fichier vient de la page Releases officielle et que son condensé SHA-256 correspond à celui de `SHA256SUMS` (voir « Vérifier le téléchargement » plus bas). Cliquez alors sur « Informations complémentaires », puis sur « Exécuter quand même ».
+- ScanDisk n'est pas signé numériquement : au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Ne poursuivez que si le fichier vient de la page Releases officielle et que son condensé SHA-256 correspond à celui de `SHA256SUMS` (voir « Vérifier le téléchargement » plus bas). Vérifiez le SHA-256 du fichier téléchargé ; pour la version ZIP, vérifiez l'archive avant de l'extraire. Cliquez alors sur « Informations complémentaires », puis sur « Exécuter quand même ».
 
 ### Linux, version portable
 
