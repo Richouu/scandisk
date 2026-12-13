@@ -11,7 +11,7 @@ mkdir -p "$dist"
 # Sources publiques seulement : une copie de travail qui contient encore des notes internes
 # (fichier Markdown inattendu à la racine, codes de suivi : trois majuscules, un tiret, un
 # numéro) est refusée. Construire depuis l'export publié.
-internal=$(cd "$root" && ls -1 -- *.md 2> /dev/null | grep -vxE '(README|CHANGELOG)\.md' || true)
+internal=$(cd "$root" && ls -1 -- *.md 2> /dev/null | grep -vxE '(README|README\.fr|CHANGELOG)\.md' || true)
 codes=$(grep -rIoE --exclude-dir=target --exclude-dir=dist --exclude-dir=.git \
     '\b[A-Z]{3}-[0-9]{1,3}\b' "$root" \
     | grep -vE ':(UTF|GPL|PDF|BSL|OFL|BSD|SHA|MPL|MIT|ISO|IEC|CRC|AES|RFC)-[0-9]+$' || true)
