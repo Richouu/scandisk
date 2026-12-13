@@ -50,7 +50,7 @@ Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 
 ### Linux, version portable
 
-Extraire `scandisk-0.4.1-linux-x64-portable.tar.gz` dans un dossier accessible en écriture, puis lancer `./scandisk` (interface) ou `./scandisk-cli` depuis ce dossier. Rien à installer. Les préférences sont alors gardées à côté du binaire (`scandisk-preferences.json`). Le détail est dans la section Configuration. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
+Extraire `scandisk-0.4.1-linux-x64-portable.tar.gz` dans un dossier accessible en écriture. L'archive crée le sous-dossier `scandisk-0.4.1-linux-x64-portable` : entrer dedans (`cd scandisk-0.4.1-linux-x64-portable`), puis lancer `./scandisk` (interface) ou `./scandisk-cli`. Rien à installer. Les préférences sont alors gardées à côté du binaire (`scandisk-preferences.json`). Le détail est dans la section Configuration. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
 
 ### Vérifier le téléchargement (facultatif)
 

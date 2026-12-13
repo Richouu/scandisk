@@ -627,13 +627,17 @@ pub const GUI_CLEAN_WAIT: &str = "Ce qui peut partir sera chiffré à la fin de 
 pub const GUI_CLEAN_NONE: &str = "Rien à libérer ici";
 pub const GUI_CLEAN_NONE_DETAIL: &str = "Aucun emplacement connu (fichiers temporaires, caches, corbeille, Windows.old…) dans le dossier analysé. Analysez le disque entier pour tout trouver.";
 pub const GUI_CLEAN_TOTAL: &str = "peuvent être libérés : des pistes à vérifier";
-pub const GUI_CLEAN_INTRO: &str = "ScanDisk chiffre et explique ; il ne supprime rien lui-même, sauf la corbeille si vous le demandez. Le Nettoyage de disque de Windows se charge du reste.";
+pub const GUI_CLEAN_INTRO: &str = "ScanDisk chiffre et explique ; il ne supprime rien lui-même, sauf la corbeille si vous le demandez. Suivez l'action indiquée pour chaque piste.";
 pub const GUI_CLEAN_OPEN_CLEANMGR: &str = "Ouvrir le Nettoyage de disque";
 pub const GUI_CLEAN_OPEN_PROTECTION: &str = "Ouvrir la Protection du système";
 pub const GUI_CLEAN_COL_WHAT: &str = "Ce qui peut partir";
 pub const GUI_CLEAN_COL_SIZE: &str = "Dossiers";
 pub const GUI_CLEAN_EMPTY: &str = "Vider la corbeille…";
-pub const GUI_CLEAN_EMPTY_CONFIRM: &str = "Vider définitivement toute la corbeille de la session";
+#[cfg(not(windows))]
+pub const GUI_CLEAN_EMPTY_CONFIRM: &str =
+    "Vider définitivement la corbeille de la session (dossier personnel et autres disques)";
+#[cfg(windows)]
+pub const GUI_CLEAN_EMPTY_CONFIRM: &str = "Vider définitivement la corbeille de ce lecteur";
 #[cfg(not(windows))]
 pub const GUI_CLEAN_EMPTY_SCOPE: &str = "La corbeille est vidée en entier, sur tous les disques, y compris ce qui n'apparaît pas dans cette analyse.";
 #[cfg(windows)]
@@ -644,7 +648,7 @@ pub const GUI_CLEAN_ITEMS: &str = "éléments";
 pub const GUI_CLEAN_MEASURING: &str = "Mesure de la corbeille…";
 pub const GUI_CLEAN_ALREADY_EMPTY: &str = "La corbeille de la session est déjà vide.";
 pub const GUI_CLEAN_MEASURE_FAILED: &str = "La corbeille n'a pas pu être mesurée";
-pub const GUI_CLEAN_BIN_CHANGED: &str = "La corbeille a changé depuis la mesure. Voici son nouveau contenu : confirmez de nouveau pour la vider.";
+pub const GUI_CLEAN_BIN_CHANGED: &str = "La taille ou le nombre d'éléments de la corbeille a changé depuis la mesure. Voici son nouveau contenu : confirmez de nouveau pour la vider.";
 pub const GUI_CLEAN_EMPTY_YES: &str = "Vider";
 pub const GUI_CLEAN_EMPTY_NO: &str = "Annuler";
 pub const GUI_CLEAN_EMPTYING: &str = "Vidage de la corbeille…";

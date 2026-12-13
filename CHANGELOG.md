@@ -5,10 +5,10 @@ puis une ligne « - » par changement.
 
 ## 0.4.1 — 13 décembre 2026
 
-- Vider la corbeille : la confirmation annonce le contenu réel de toute la corbeille (taille et nombre d'éléments), y compris ce que l'analyse ne montre pas. Le contenu est mesuré de nouveau au clic sur « Vider » : s'il a changé, le nouveau total est présenté et il faut confirmer encore. Sous Linux, une corbeille qui ne peut pas être lue entièrement n'est plus vidée par ScanDisk.
-- Mise à la corbeille : refusée pour un élément vu à travers un lien suivi, qui viserait un fichier hors de l'analyse. Juste avant d'agir, ScanDisk revérifie le dossier analysé, les dossiers parents et l'élément lui-même. S'il a changé depuis l'analyse ou depuis la confirmation, la mise à la corbeille est refusée.
+- Vider la corbeille : la confirmation annonce le contenu réel (taille et nombre d'éléments) de la corbeille que le système va vider, y compris ce que l'analyse ne montre pas. Sous Windows, c'est la corbeille du lecteur analysé ; sous Linux, celle de la session, dans le dossier personnel et sur les autres disques. Le contenu est mesuré de nouveau au clic sur « Vider » : si la taille ou le nombre d'éléments a changé, le nouveau contenu est présenté et il faut confirmer encore. Sous Linux, une corbeille qui ne peut pas être lue entièrement n'est plus vidée par ScanDisk.
+- Mise à la corbeille : refusée pour un élément vu à travers un lien suivi, qui viserait un fichier hors de l'analyse. À l'ouverture de la confirmation, un dossier est analysé de nouveau. Juste avant d'agir, ScanDisk revérifie le dossier analysé, les dossiers parents et l'élément lui-même. Si ScanDisk détecte un changement depuis l'analyse ou depuis la confirmation, la mise à la corbeille est refusée.
 - `smb://serveur/partage` sous Linux : un sous-dossier du partage monté ailleurs n'est plus pris pour le partage entier.
-- « Libérer de l'espace » (OneDrive) : seulement dans un dossier vraiment synchronisé, et seulement pour les fichiers gardés en ligne. Un ancien dossier OneDrive, après la dissociation du compte, est refusé avec une explication.
+- « Libérer de l'espace » (OneDrive) : seuls les éléments reconnus par Windows comme synchronisés peuvent être rendus disponibles uniquement en ligne ; les fichiers purement locaux sont laissés en place. Un dossier hors synchronisation, comme un ancien dossier OneDrive après la dissociation du compte, est refusé avec une explication.
 - Nettoyage, `--cleanup` et rapports : des pistes à vérifier, et non plus de la place à libérer « sans risque ». Une mise en garde accompagne Windows.old et les points de restauration : les supprimer empêche de revenir en arrière.
 
 ## 0.4.0 — 3 décembre 2026
