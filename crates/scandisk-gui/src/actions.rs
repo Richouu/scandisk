@@ -2,7 +2,9 @@
 //! l'envoyer à la corbeille (jamais de suppression définitive).
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use scandisk_core::{NodeFlags, NodeId, Tree, platform, text};
 
 /// Ouvre le gestionnaire de fichiers sur l'élément, sélectionné si possible.
 ///
@@ -119,6 +121,48 @@ fn file_uri(path: &Path) -> String {
     uri
 }
 
+/// Chemin à mettre à la corbeille, revérifié sur le disque juste avant d'agir. La
+/// corbeille du système résout les dossiers parents du chemin : aucun dossier entre la
+/// racine et l'élément ne doit donc être un lien ou une jonction (suivi pendant l'analyse,
+/// ou devenu lien depuis), et l'élément doit avoir le type, la taille et la date de
+/// l'analyse. Sinon, la raison du refus.
+pub fn trash_target(tree: &Tree, id: NodeId) -> Result<PathBuf, &'static str> {
+    if id == NodeId::ROOT || tree.under_link(id) {
+        return Err(text::GUI_TRASH_UNDER_LINK);
+    }
+    let path = tree.path(id);
+    let relative = path
+        .strip_prefix(tree.root_path())
+        .map_err(|_| text::GUI_TRASH_CHANGED)?;
+    let mut dir = tree.root_path().to_path_buf();
+    let mut parents: Vec<_> = relative.components().collect();
+    parents.pop();
+    for component in parents {
+        dir.push(component);
+        let real_dir = std::fs::symlink_metadata(&dir)
+            .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink());
+        if !real_dir {
+            return Err(text::GUI_TRASH_CHANGED);
+        }
+    }
+    let node = tree.get(id);
+    let meta = std::fs::symlink_metadata(&path).map_err(|_| text::GUI_TRASH_CHANGED)?;
+    let link = node.flags.contains(NodeFlags::LINK);
+    let file = !link && !node.is_dir();
+    let unchanged = meta.file_type().is_symlink() == link
+        && (link || meta.is_dir() == node.is_dir())
+        && (!file || meta.len() == node.logical)
+        && (!file
+            || node
+                .modified_secs()
+                .is_none_or(|secs| platform::modified_secs(&meta) == Some(secs)));
+    if unchanged {
+        Ok(path)
+    } else {
+        Err(text::GUI_TRASH_CHANGED)
+    }
+}
+
 /// Envoie un fichier ou un dossier à la corbeille du système.
 pub fn trash(path: &Path) -> Result<(), String> {
     trash::delete(path).map_err(|e| e.to_string())
@@ -126,8 +170,64 @@ pub fn trash(path: &Path) -> Result<(), String> {
 
 #[cfg(all(test, not(windows)))]
 mod tests {
-    use super::file_uri;
+    use super::{file_uri, trash_target};
+    use scandisk_core::{CancelToken, NodeId, Progress, ScanOptions, scan, text};
+    use std::fs;
     use std::path::Path;
+
+    /// La cible est revérifiée au moment d'agir : un dossier parent devenu lien (la
+    /// corbeille le résoudrait et viserait un autre fichier), un fichier modifié ou
+    /// disparu depuis l'analyse sont refusés. Aucun fichier n'est mis à la corbeille.
+    #[test]
+    fn trash_target_is_checked_against_the_scan() {
+        let base = std::env::temp_dir().join(format!("scandisk-cible-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("analyse/dossier")).expect("création");
+        fs::create_dir_all(base.join("ailleurs")).expect("création");
+        fs::write(base.join("analyse/dossier/f.txt"), b"0123456789").expect("écriture");
+        fs::write(base.join("analyse/g.txt"), b"abc").expect("écriture");
+        let tree = scan(
+            &base.join("analyse"),
+            &ScanOptions::default(),
+            &CancelToken::default(),
+            &Progress::default(),
+        )
+        .expect("analyse")
+        .tree;
+        let id_of = |name: &str| {
+            tree.descendants(NodeId::ROOT)
+                .find(|&id| tree.get(id).name() == name)
+                .expect("nœud")
+        };
+        let f = id_of("f.txt");
+        let g = id_of("g.txt");
+        assert_eq!(
+            trash_target(&tree, f),
+            Ok(base.join("analyse/dossier/f.txt"))
+        );
+        assert_eq!(
+            trash_target(&tree, NodeId::ROOT),
+            Err(text::GUI_TRASH_UNDER_LINK)
+        );
+
+        // Le dossier est remplacé par un lien vers un autre dossier, avec un fichier de
+        // même nom et de même taille.
+        fs::rename(
+            base.join("analyse/dossier/f.txt"),
+            base.join("ailleurs/f.txt"),
+        )
+        .expect("déplacement");
+        fs::remove_dir(base.join("analyse/dossier")).expect("suppression");
+        std::os::unix::fs::symlink("../ailleurs", base.join("analyse/dossier")).expect("lien");
+        assert_eq!(trash_target(&tree, f), Err(text::GUI_TRASH_CHANGED));
+
+        fs::write(base.join("analyse/g.txt"), b"abcdef").expect("écriture");
+        assert_eq!(trash_target(&tree, g), Err(text::GUI_TRASH_CHANGED));
+        fs::remove_file(base.join("analyse/g.txt")).expect("suppression");
+        assert_eq!(trash_target(&tree, g), Err(text::GUI_TRASH_CHANGED));
+        assert!(base.join("ailleurs/f.txt").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn uri_encoding() {

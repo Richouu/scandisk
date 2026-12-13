@@ -166,7 +166,7 @@ impl FileList {
         }
         response.context_menu(|ui| {
             self.selected = Some(id);
-            context_menu(ui, id, false, false, &path, menu, actions);
+            context_menu(ui, id, false, false, tree, menu, actions);
         });
     }
 }

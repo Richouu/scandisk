@@ -477,7 +477,7 @@ impl DuplicatesView {
                         visuals.weak_text_color(),
                     );
                     keep_label.on_hover_text(text::GUI_DUP_KEEP_HINT);
-                } else if menu.can_trash(id) {
+                } else if menu.can_trash(tree, id) {
                     let trash = ui.interact(
                         action,
                         ui.scope_id().with(("corbeille", id)),
@@ -518,7 +518,7 @@ impl DuplicatesView {
                 }
                 response.context_menu(|ui| {
                     self.selected = Some(id);
-                    context_menu(ui, id, false, false, &path, menu, actions);
+                    context_menu(ui, id, false, false, tree, menu, actions);
                 });
             }
         }

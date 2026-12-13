@@ -905,7 +905,7 @@ impl ScanDiskApp {
             }
             ViewAction::Rescan(id) => self.start_rescan(id),
             ViewAction::Trash(id) => {
-                if session.menu_state().can_trash(id) {
+                if session.menu_state().can_trash(&session.lock(), id) {
                     self.trash_request = Some(id);
                 }
             }
@@ -950,11 +950,23 @@ impl ScanDiskApp {
         let Some(session) = self
             .session
             .as_mut()
-            .filter(|s| s.menu_state().can_trash(id))
+            .filter(|s| s.menu_state().can_trash(&s.lock(), id))
         else {
             return;
         };
-        let path = session.lock().path(id);
+        let checked = actions::trash_target(&session.lock(), id);
+        let path = match checked {
+            Ok(path) => path,
+            Err(reason) => {
+                let path = session.lock().path(id);
+                self.error(format!(
+                    "{} {} : {reason}",
+                    text::GUI_TRASH_FAILED,
+                    path.display()
+                ));
+                return;
+            }
+        };
         match actions::trash(&path) {
             Ok(()) => {
                 session.lock().detach(id);
@@ -1092,7 +1104,7 @@ impl ScanDiskApp {
         let Some(session) = self
             .session
             .as_ref()
-            .filter(|s| s.menu_state().can_trash(id))
+            .filter(|s| s.menu_state().can_trash(&s.lock(), id))
         else {
             self.trash_request = None;
             return;
@@ -3165,6 +3177,43 @@ mod tests {
         h.frame(vec![]);
         assert_eq!(h.ctx.zoom_factor(), 1.0);
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Analyse qui suit les liens : un fichier affiché sous un lien de dossier est ailleurs
+    /// sur le disque. La corbeille du système résoudrait le lien et le déplacerait : la
+    /// mise à la corbeille n'est pas proposée. Rien n'est envoyé à la corbeille ici.
+    #[cfg(unix)]
+    #[test]
+    fn files_seen_through_a_followed_link_cannot_be_trashed() {
+        let base = std::env::temp_dir().join(format!("scandisk-ui-lien-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("analyse/local")).expect("création");
+        fs::create_dir_all(base.join("ailleurs")).expect("création");
+        fs::write(base.join("ailleurs/dehors.txt"), b"hors de l'analyse").expect("écriture");
+        fs::write(base.join("analyse/local/dedans.txt"), b"dans l'analyse").expect("écriture");
+        std::os::unix::fs::symlink("../ailleurs", base.join("analyse/lien")).expect("lien");
+        let ctx = egui::Context::default();
+        let prefs = Prefs {
+            follow_links: true,
+            ..Prefs::default()
+        };
+        let mut h = Harness {
+            app: ScanDiskApp::with_prefs(Some(base.join("analyse")), Tab::Tree, &ctx, prefs, false),
+            ctx,
+            time: 0.0,
+            size: Vec2::new(1200.0, 800.0),
+        };
+        h.wait_idle();
+        let ctx = h.ctx.clone();
+        let outside = h.id_of("dehors.txt");
+        h.app.handle_action(&ctx, ViewAction::Trash(outside));
+        assert_eq!(h.app.trash_request, None, "fichier vu à travers le lien");
+        let inside = h.id_of("dedans.txt");
+        h.app.handle_action(&ctx, ViewAction::Trash(inside));
+        assert_eq!(h.app.trash_request, Some(inside), "fichier de l'analyse");
+        h.app.trash_request = None;
+        assert!(base.join("ailleurs/dehors.txt").exists());
+        fs::remove_dir_all(&base).expect("nettoyage");
     }
 
     #[test]

@@ -2,7 +2,6 @@
 //! (et triées), et seules les lignes visibles à l'écran sont dessinées.
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
@@ -91,8 +90,10 @@ impl MenuState {
         matches!(self, Self::Scanning)
     }
 
-    pub(crate) fn can_trash(self, id: NodeId) -> bool {
-        matches!(self, Self::Local) && id != NodeId::ROOT
+    /// Mise à la corbeille proposée : analyse en direct, ni la racine, ni un élément vu à
+    /// travers un lien suivi (il est ailleurs sur le disque).
+    pub(crate) fn can_trash(self, tree: &Tree, id: NodeId) -> bool {
+        matches!(self, Self::Local) && id != NodeId::ROOT && !tree.under_link(id)
     }
 
     /// Analyse en direct (ni rouverte, ni en cours) : on peut agir sur le disque.
@@ -617,15 +618,7 @@ impl TreeView {
         };
         response.context_menu(|ui| {
             self.selected = Some(row.id);
-            context_menu(
-                ui,
-                row.id,
-                node.is_dir(),
-                true,
-                &tree.path(row.id),
-                menu,
-                actions,
-            );
+            context_menu(ui, row.id, node.is_dir(), true, tree, menu, actions);
         });
     }
 
@@ -677,10 +670,11 @@ pub(crate) fn context_menu(
     id: NodeId,
     is_dir: bool,
     in_tree: bool,
-    path: &Path,
+    tree: &Tree,
     menu: MenuState,
     actions: &mut Vec<ViewAction>,
 ) {
+    let path = &tree.path(id);
     if !in_tree && icons::button(ui, Icon::Tree, text::GUI_MENU_SHOW_IN_TREE).clicked() {
         actions.push(ViewAction::ShowInTree(id));
         ui.close();
@@ -731,7 +725,7 @@ pub(crate) fn context_menu(
         }
     }
     ui.separator();
-    let can_trash = menu.can_trash(id);
+    let can_trash = menu.can_trash(tree, id);
     if icons::button_enabled(ui, can_trash, Icon::Trash, text::GUI_MENU_TRASH).clicked() {
         actions.push(ViewAction::Trash(id));
         ui.close();

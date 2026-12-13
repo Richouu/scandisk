@@ -251,6 +251,19 @@ impl Tree {
         path
     }
 
+    /// Vrai si un dossier parent de `id` (sous la racine) est un lien suivi : son chemin
+    /// passe par ce lien et désigne en réalité un élément situé hors de l'arbre analysé.
+    pub fn under_link(&self, id: NodeId) -> bool {
+        let mut current = self.get(id).parent();
+        while let Some(parent) = current.filter(|&p| p != NodeId::ROOT) {
+            if self.get(parent).flags.contains(NodeFlags::LINK) {
+                return true;
+            }
+            current = self.get(parent).parent();
+        }
+        false
+    }
+
     /// Profondeur d'un nœud (0 pour la racine).
     pub fn depth(&self, id: NodeId) -> usize {
         let mut depth = 0;
