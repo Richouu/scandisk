@@ -12,7 +12,7 @@ use crate::filter::{age_stats, now_secs};
 use crate::model::NodeId;
 use crate::pdf::{Document, Font, PAGE_HEIGHT, PAGE_WIDTH, Rgb, fit, text_width};
 use crate::report::{ReportInput, age_rgb, listing_rows, local_date};
-use crate::text;
+use crate::text::{self, COLON};
 use crate::units::{format_count, format_percent, format_size};
 
 const LEFT: f32 = 40.0;
@@ -186,7 +186,7 @@ fn summary(layout: &mut Layout, input: &ReportInput<'_>, path: &str) {
     doc.text(LEFT, layout.y, 8.5, Font::Regular, WEAK, &date);
     layout.y += 12.0;
     if let Some(client) = input.client {
-        let client = format!("{} : {client}", text::REPORT_CLIENT.get());
+        let client = format!("{}{COLON}{client}", text::REPORT_CLIENT.get());
         let client = fit(&client, RIGHT - LEFT, 9.0, Font::Bold);
         doc.text(LEFT, layout.y, 9.0, Font::Bold, INK, &client);
         layout.y += 12.0;

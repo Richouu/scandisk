@@ -5,8 +5,9 @@ use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
 use scandisk_core::analysis::largest_files_where;
 use scandisk_core::categories::TypeTotal;
 use scandisk_core::filter::{AgeBucket, age_stats, now_secs};
+use scandisk_core::text::{self, COLON};
 use scandisk_core::units::format_percent;
-use scandisk_core::{NodeId, Tree, format_size, text};
+use scandisk_core::{NodeId, Tree, format_size};
 
 use crate::file_list::{FileList, header, row_background};
 use crate::format;
@@ -99,7 +100,7 @@ impl AgeView {
                     let label = self.selected.map(AgeBucket::label).unwrap_or_default();
                     ui.label(
                         egui::RichText::new(format!(
-                            "{} : {label} ({})",
+                            "{}{COLON}{label} ({})",
                             text::GUI_TYPES_FILES_TITLE.get(),
                             format::count(files.len() as u64)
                         ))

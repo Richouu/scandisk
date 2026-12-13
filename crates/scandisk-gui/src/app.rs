@@ -20,7 +20,8 @@ use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::{
     Machine, NodeId, ProgressSnapshot, ScanEvent, ScanHandle, ScanOptions, ScanSummary, Tree,
-    UnitSystem, format_size, spawn_scan, text,
+    UnitSystem, format_size, spawn_scan,
+    text::{self, COLON},
 };
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
@@ -347,7 +348,7 @@ impl ScanDiskApp {
             // Une adresse smb:// devient le chemin du partage (déjà ouvert sous Linux).
             match platform::resolve_arg(&arg) {
                 Ok(path) => app.start_scan(&path),
-                Err(err) => app.error(format!("{} : {err}", text::GUI_SCAN_FAILED.get())),
+                Err(err) => app.error(format!("{}{COLON}{err}", text::GUI_SCAN_FAILED.get())),
             }
         }
         // L'onglet demandé vaut pour une analyse rouverte comme pour une nouvelle.
@@ -437,7 +438,7 @@ impl ScanDiskApp {
                 self.free_up_request = None;
                 self.message = None;
             }
-            Err(err) => self.error(format!("{} : {err}", text::GUI_SCAN_FAILED.get())),
+            Err(err) => self.error(format!("{}{COLON}{err}", text::GUI_SCAN_FAILED.get())),
         }
     }
 
@@ -457,7 +458,7 @@ impl ScanDiskApp {
                     progress: ProgressSnapshot::default(),
                 });
             }
-            Err(err) => self.error(format!("{} : {err}", text::GUI_SCAN_FAILED.get())),
+            Err(err) => self.error(format!("{}{COLON}{err}", text::GUI_SCAN_FAILED.get())),
         }
     }
 
@@ -530,7 +531,7 @@ impl ScanDiskApp {
                             format!(" ({})", notes.join(", "))
                         };
                         self.info(format!(
-                            "{} {} : {} {}{notes}. {}",
+                            "{} {}{COLON}{} {}{notes}. {}",
                             text::GUI_FREE_UP_DONE.get(),
                             path.display(),
                             format::count(count.marked),
@@ -539,7 +540,7 @@ impl ScanDiskApp {
                         ));
                     }
                     Err(err) => self.error(format!(
-                        "{} {} : {err}",
+                        "{} {}{COLON}{err}",
                         text::GUI_FREE_UP_FAILED.get(),
                         path.display()
                     )),
@@ -734,7 +735,13 @@ impl ScanDiskApp {
             };
             let result = write_export(kind, &tree, &path, options, duplicates.as_ref())
                 .map(|()| path.clone())
-                .map_err(|e| format!("{} {} : {e}", text::GUI_EXPORT_FAILED.get(), path.display()));
+                .map_err(|e| {
+                    format!(
+                        "{} {}{COLON}{e}",
+                        text::GUI_EXPORT_FAILED.get(),
+                        path.display()
+                    )
+                });
             let _ = tx.send(result);
         });
         self.export_rx = Some(rx);
@@ -795,7 +802,7 @@ impl ScanDiskApp {
             Err(e) => {
                 self.remember_scan(&path, false);
                 self.error(format!(
-                    "{} {} : {e}",
+                    "{} {}{COLON}{e}",
                     text::GUI_OPEN_FAILED.get(),
                     path.display()
                 ));
@@ -841,7 +848,7 @@ impl ScanDiskApp {
             Ok(loaded) => loaded,
             Err(e) => {
                 self.error(format!(
-                    "{} {} : {e}",
+                    "{} {}{COLON}{e}",
                     text::GUI_OPEN_FAILED.get(),
                     path.display()
                 ));
@@ -901,7 +908,7 @@ impl ScanDiskApp {
                     .migration
                     .start_check(&tree, self.options.clone(), ctx);
             }
-            Err(err) => self.error(format!("{} : {err}", text::GUI_CHECK_FAILED.get())),
+            Err(err) => self.error(format!("{}{COLON}{err}", text::GUI_CHECK_FAILED.get())),
         }
     }
 
@@ -941,7 +948,7 @@ impl ScanDiskApp {
                         Err(reason) => {
                             let path = session.lock().path(id);
                             self.error(format!(
-                                "{} {} : {reason}",
+                                "{} {}{COLON}{reason}",
                                 text::GUI_TRASH_FAILED.get(),
                                 path.display()
                             ));
@@ -972,7 +979,7 @@ impl ScanDiskApp {
                     match (self.free_up_check)(&path) {
                         Ok(()) => self.free_up_request = Some(id),
                         Err(refusal) => self.error(format!(
-                            "{} {} : {refusal}",
+                            "{} {}{COLON}{refusal}",
                             text::GUI_FREE_UP_FAILED.get(),
                             path.display()
                         )),
@@ -1014,7 +1021,7 @@ impl ScanDiskApp {
             Err(reason) => {
                 let path = session.lock().path(id);
                 self.error(format!(
-                    "{} {} : {reason}",
+                    "{} {}{COLON}{reason}",
                     text::GUI_TRASH_FAILED.get(),
                     path.display()
                 ));
@@ -1036,7 +1043,7 @@ impl ScanDiskApp {
                 self.info(format!("{} {}", text::GUI_TRASH_DONE.get(), path.display()));
             }
             Err(err) => self.error(format!(
-                "{} {} : {err}",
+                "{} {}{COLON}{err}",
                 text::GUI_TRASH_FAILED.get(),
                 path.display()
             )),
@@ -2037,7 +2044,7 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
             Segment::Free => text::GUI_SUM_FREE_LEGEND.get(),
         };
         response.on_hover_text(format!(
-            "{name} : {} ({})",
+            "{name}{COLON}{} ({})",
             format_size(size, units),
             scandisk_core::units::format_percent(size, total)
         ));
@@ -2073,7 +2080,7 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let state = if disk.network {
                     format!(
-                        "{} {} : {} {}",
+                        "{} {}{COLON}{} {}",
                         text::GUI_SUM_SHARE.get(),
                         disk.mount.display(),
                         format_size(disk.space.free, units),
@@ -2081,7 +2088,7 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
                     )
                 } else {
                     format!(
-                        "{} {} : {} {} {}",
+                        "{} {}{COLON}{} {} {}",
                         text::GUI_SUM_DISK.get(),
                         disk.mount.display(),
                         format_size(disk.used(), units),

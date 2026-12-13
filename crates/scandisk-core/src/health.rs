@@ -49,7 +49,11 @@ impl DiskHealth {
     pub fn summary(&self) -> String {
         let mut parts = vec![self.verdict.label().to_owned()];
         if let Some(wear) = self.wear {
-            parts.push(format!("{} {wear} %", text::HEALTH_WEAR.get()));
+            parts.push(format!(
+                "{} {wear}{}",
+                text::HEALTH_WEAR.get(),
+                text::PERCENT_SIGN.get()
+            ));
         }
         if let Some(hours) = self.hours {
             parts.push(format!(

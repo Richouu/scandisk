@@ -6,8 +6,9 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Vec2};
 use scandisk_core::compare::{ChangeKind, DiffNode};
+use scandisk_core::text::{self, COLON};
 use scandisk_core::units::format_delta;
-use scandisk_core::{Machine, NodeId, Tree, format_size, text};
+use scandisk_core::{Machine, NodeId, Tree, format_size};
 
 use crate::file_list::{header, row_background};
 use crate::format;
@@ -132,7 +133,7 @@ impl ChangesView {
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(format!(
-                    "{} {date} : {}",
+                    "{} {date}{COLON}{}",
                     text::GUI_CHANGES_TITLE.get(),
                     format_delta(diff.delta(), opts.units)
                 ))

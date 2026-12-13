@@ -12,7 +12,7 @@ use crate::filter::{AgeBucket, age_stats, now_secs};
 use crate::machine::Machine;
 use crate::model::{NodeId, Tree};
 use crate::platform::Space;
-use crate::text;
+use crate::text::{self, COLON};
 use crate::units::{UnitSystem, format_count, format_percent, format_size};
 
 /// Nombre de lignes de chaque section.
@@ -250,14 +250,14 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     if let Some(client) = input.client {
         writeln!(
             w,
-            "<div class=\"machine\">{} : <b>{}</b></div>",
+            "<div class=\"machine\">{}{COLON}<b>{}</b></div>",
             text::REPORT_CLIENT.get(),
             escape(client)
         )?;
     }
     writeln!(
         w,
-        "<div class=\"machine\">{} : <b>{}</b> · {} : <b>{}</b></div></header>",
+        "<div class=\"machine\">{}{COLON}<b>{}</b> · {}{COLON}<b>{}</b></div></header>",
         text::MACHINE_COMPUTER.get(),
         escape(input.machine.computer_label()),
         text::MACHINE_SESSION.get(),

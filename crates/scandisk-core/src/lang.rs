@@ -155,6 +155,11 @@ impl Tr {
             Lang::En => self.en,
         }
     }
+
+    /// Texte à trou : `{}` est remplacé par `value`, à la place que lui donne chaque langue.
+    pub fn fill(&self, value: impl fmt::Display) -> String {
+        self.get().replacen("{}", &value.to_string(), 1)
+    }
 }
 
 impl Deref for Tr {
@@ -216,6 +221,7 @@ mod tests {
             assert_eq!(current(), Lang::En);
             assert_eq!(&*SAMPLE, "Folder");
             assert_eq!(TrList::new(&["o"], &["B"]).get(), ["B"]);
+            assert_eq!(Tr::new("il y a {} j", "{} d ago").fill(3), "3 d ago");
         }
         assert_eq!(current(), Lang::Fr, "langue rétablie à la fin de la garde");
     }

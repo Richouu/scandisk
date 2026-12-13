@@ -14,6 +14,7 @@ use super::{
 };
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
+use crate::text::COLON;
 
 /// Taille d'un bloc pour `st_blocks` (toujours 512 octets, quelle que soit la taille de
 /// bloc du système de fichiers).
@@ -518,7 +519,7 @@ fn trash_dirs(data_home: &Path, mounts: &[PathBuf], uid: u32) -> std::io::Result
             }
             Err(error) => Err(std::io::Error::new(
                 error.kind(),
-                format!("{} : {error}", path.display()),
+                format!("{}{COLON}{error}", path.display()),
             )),
         }
     };
@@ -548,7 +549,7 @@ fn trash_dirs(data_home: &Path, mounts: &[PathBuf], uid: u32) -> std::io::Result
 /// son chemin : un total partiel ne doit pas être présenté comme celui de la corbeille.
 fn trash_contents(dirs: &[PathBuf]) -> std::io::Result<BinContents> {
     let unreadable = |path: &Path, error: std::io::Error| {
-        std::io::Error::new(error.kind(), format!("{} : {error}", path.display()))
+        std::io::Error::new(error.kind(), format!("{}{COLON}{error}", path.display()))
     };
     let list = |path: &Path| -> std::io::Result<Vec<PathBuf>> {
         std::fs::read_dir(path)
@@ -588,12 +589,12 @@ fn top_level(dirs: &[PathBuf]) -> std::io::Result<u64> {
     for dir in dirs {
         let files = dir.join("files");
         let read = std::fs::read_dir(&files).map_err(|error| {
-            std::io::Error::new(error.kind(), format!("{} : {error}", files.display()))
+            std::io::Error::new(error.kind(), format!("{}{COLON}{error}", files.display()))
         })?;
         for entry in read {
             let path = entry?.path();
             let meta = std::fs::symlink_metadata(&path).map_err(|error| {
-                std::io::Error::new(error.kind(), format!("{} : {error}", path.display()))
+                std::io::Error::new(error.kind(), format!("{}{COLON}{error}", path.display()))
             })?;
             entries.push((path, meta.dev(), meta.ino()));
         }

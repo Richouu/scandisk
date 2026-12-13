@@ -28,7 +28,7 @@ impl UnitSystem {
     }
 }
 
-/// Formate une taille avec une décimale et la virgule française : « 1,5 Gio ».
+/// Formate une taille avec une décimale : « 1,5 Gio » en français, « 1.5 GiB » en anglais.
 /// Les tailles inférieures à une unité s'affichent en octets entiers : « 512 o ».
 pub fn format_size(bytes: u64, system: UnitSystem) -> String {
     let units = system.units();
@@ -47,16 +47,23 @@ pub fn format_size(bytes: u64, system: UnitSystem) -> String {
         value /= base;
         unit += 1;
     }
-    format!("{value:.1} {}", units[unit]).replacen('.', ",", 1)
+    format!("{} {}", decimal_point(format!("{value:.1}")), units[unit])
 }
 
-/// Entier avec séparateur de milliers français : « 1 234 567 ».
+/// Nombre déjà formaté avec un point décimal (`format!("{x:.1}")`), écrit avec le
+/// séparateur décimal de la langue : « 1,5 » en français, « 1.5 » en anglais.
+pub fn decimal_point(number: String) -> String {
+    number.replacen('.', text::DECIMAL_POINT.get(), 1)
+}
+
+/// Entier avec séparateur de milliers : « 1 234 567 » en français, « 1,234,567 » en anglais.
 pub fn format_count(n: u64) -> String {
     let digits = n.to_string();
+    let separator = text::THOUSANDS_SEPARATOR.get();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(' ');
+            out.push_str(separator);
         }
         out.push(c);
     }
@@ -74,14 +81,18 @@ pub fn format_delta(delta: i128, system: UnitSystem) -> String {
     format!("{sign}{}", format_size(magnitude, system))
 }
 
-/// Formate un pourcentage avec une décimale : « 42,5 % ».
+/// Formate un pourcentage avec une décimale : « 42,5 % », « 42.5% ».
 pub fn format_percent(part: u64, whole: u64) -> String {
     let pct = if whole == 0 {
         0.0
     } else {
         part as f64 * 100.0 / whole as f64
     };
-    format!("{pct:.1} %").replacen('.', ",", 1)
+    format!(
+        "{}{}",
+        decimal_point(format!("{pct:.1}")),
+        text::PERCENT_SIGN.get()
+    )
 }
 
 /// Lit une taille saisie : nombre (virgule ou point) suivi d'une unité facultative.
@@ -118,6 +129,21 @@ pub fn parse_size(input: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_follow_the_language() {
+        let _en = crate::lang::scoped(crate::lang::Lang::En);
+        assert_eq!(format_size(1536, UnitSystem::Binary), "1.5 KiB");
+        assert_eq!(format_size(1_500_000, UnitSystem::Decimal), "1.5 MB");
+        assert_eq!(format_size(512, UnitSystem::Binary), "512 B");
+        assert_eq!(format_count(1_234_567), "1,234,567");
+        assert_eq!(format_percent(1, 8), "12.5%");
+        assert_eq!(format_delta(-1536, UnitSystem::Binary), "−1.5 KiB");
+        let _fr = crate::lang::scoped(crate::lang::Lang::Fr);
+        assert_eq!(format_size(1536, UnitSystem::Binary), "1,5 Kio");
+        assert_eq!(format_count(1_234_567), "1 234 567");
+        assert_eq!(format_percent(1, 8), "12,5 %");
+    }
 
     #[test]
     fn binary_units() {

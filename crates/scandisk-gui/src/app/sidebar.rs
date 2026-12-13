@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Sense, Vec2, pos2};
 use scandisk_core::health::{Health, Verdict};
 use scandisk_core::platform::Volume;
-use scandisk_core::{UnitSystem, format_size, text};
+use scandisk_core::text::{self, COLON};
+use scandisk_core::{UnitSystem, format_size};
 
 use super::{ExportKind, ScanDiskApp, Tab};
 use crate::home;
@@ -233,7 +234,7 @@ fn drive(
             painter.text(
                 pos2(rect.left() + TEXT_LEFT + 12.0, y),
                 Align2::LEFT_CENTER,
-                format!("{} : {label}", text::GUI_SIDE_HEALTH.get()),
+                format!("{}{COLON}{label}", text::GUI_SIDE_HEALTH.get()),
                 FontId::proportional(style::SMALL_SIZE),
                 if health.is_ok() { ink } else { color },
             );
@@ -255,7 +256,11 @@ fn drive_tooltip(volume: &Volume, health: Option<&Health>) -> String {
     let mut tip = volume.mount_point.to_string_lossy().into_owned();
     match health {
         Some(Ok(h)) => {
-            tip.push_str(&format!("\n{} : {}", text::HEALTH_TITLE.get(), h.summary()));
+            tip.push_str(&format!(
+                "\n{}{COLON}{}",
+                text::HEALTH_TITLE.get(),
+                h.summary()
+            ));
             if !h.model.is_empty() {
                 tip.push_str(&format!("\n{}", h.model));
             }
@@ -266,7 +271,7 @@ fn drive_tooltip(volume: &Volume, health: Option<&Health>) -> String {
             }
         }
         Some(Err(unavailable)) => tip.push_str(&format!(
-            "\n{} : {} ({})",
+            "\n{}{COLON}{} ({})",
             text::HEALTH_TITLE.get(),
             text::HEALTH_UNAVAILABLE.get(),
             unavailable.reason()

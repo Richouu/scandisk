@@ -8,7 +8,8 @@ use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Vec2};
 use scandisk_core::analysis::{SizeKind, sorted_children};
 use scandisk_core::categories::{Category, type_stats};
 use scandisk_core::filter::now_secs;
-use scandisk_core::{NodeId, Tree, format_size, text};
+use scandisk_core::text::{self, COLON};
+use scandisk_core::{NodeId, Tree, format_size};
 
 use super::{ExportKind, ScanDiskApp, chart_folder, session_errors};
 use crate::icons::{self, Icon};
@@ -250,7 +251,9 @@ impl ScanDiskApp {
                 ui.set_width(half);
                 field_label(ui, text::GUI_GROUP_SCOPE.get());
                 let selection = match &folder_name {
-                    Some(name) => format!("{} : {name}", text::GUI_EXPORT_SCOPE_SELECTION.get()),
+                    Some(name) => {
+                        format!("{}{COLON}{name}", text::GUI_EXPORT_SCOPE_SELECTION.get())
+                    }
                     None => text::GUI_EXPORT_SCOPE_SELECTION.get().to_string(),
                 };
                 let current = if self.export_selection {

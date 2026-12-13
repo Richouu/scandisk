@@ -109,7 +109,7 @@ pub fn icon_toggle(ui: &mut egui::Ui, selected: bool, icon: Icon, hint: &str) ->
     .on_hover_text(hint)
 }
 
-const ATOM: &str = "icône";
+const ATOM: &str = "icon";
 
 fn atoms(text: impl Into<WidgetText>) -> (Atom<'static>, WidgetText) {
     (

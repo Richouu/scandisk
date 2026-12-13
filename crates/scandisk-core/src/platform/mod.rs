@@ -28,7 +28,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::text;
+use crate::text::{self, COLON};
 
 /// Identité stable d'un fichier sur la machine : `(dev, ino)` sous Unix,
 /// `(numéro de série du volume, index de fichier)` sous Windows.
@@ -247,10 +247,10 @@ pub fn resolve_arg(arg: &Path) -> io::Result<PathBuf> {
         return Ok(arg.to_path_buf());
     };
     let url = SmbUrl::parse(text)
-        .ok_or_else(|| io::Error::other(format!("{text} : {}", text::SMB_INCOMPLETE.get())))?;
+        .ok_or_else(|| io::Error::other(format!("{text}{COLON}{}", text::SMB_INCOMPLETE.get())))?;
     let share = smb_share_path(&url.server, &url.share).ok_or_else(|| {
         io::Error::other(format!(
-            "smb://{}/{} : {}",
+            "smb://{}/{}{COLON}{}",
             url.server,
             url.share,
             text::SMB_NOT_OPEN.get()

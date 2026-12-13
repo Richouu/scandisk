@@ -392,6 +392,20 @@ fn exports_are_well_formed() {
 }
 
 #[test]
+fn csv_export_in_english_uses_commas() {
+    let tmp = TempDir::new();
+    write_file(&tmp.path().join("x/y.bin"), 2048);
+    let out = run_default(tmp.path());
+    let _en = scandisk_core::lang::scoped(scandisk_core::lang::Lang::En);
+    let mut csv = Vec::new();
+    export::write_csv(&out.tree, &Default::default(), None, &mut csv).unwrap();
+    let text = String::from_utf8(csv).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].starts_with("Path,Type,"), "{}", lines[0]);
+    assert!(lines[2].contains(",Folder,1,2048,"), "{}", lines[2]);
+}
+
+#[test]
 fn type_statistics_match_folder_totals() {
     use scandisk_core::SizeKind;
     use scandisk_core::categories::{Category, TypeFilter, largest_files_of_type, type_stats};

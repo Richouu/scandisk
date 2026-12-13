@@ -50,7 +50,7 @@ pub struct SnapshotMeta {
 /// Échec du chargement d'une analyse.
 #[derive(Debug, thiserror::Error)]
 pub enum SnapshotError {
-    #[error("{} : {source}", text::SNAP_ERR_IO.get())]
+    #[error("{}{}{source}", text::SNAP_ERR_IO.get(), text::COLON.get())]
     Io {
         #[from]
         source: io::Error,
@@ -59,7 +59,7 @@ pub enum SnapshotError {
     NotASnapshot,
     #[error("{} ({found})", text::SNAP_ERR_VERSION.get())]
     Version { found: u16 },
-    #[error("{} : {reason}", text::SNAP_ERR_CORRUPT.get())]
+    #[error("{}{}{reason}", text::SNAP_ERR_CORRUPT.get(), text::COLON.get())]
     Corrupt { reason: &'static str },
     #[error("{}", text::SNAP_ERR_LIMIT.get())]
     Limit,

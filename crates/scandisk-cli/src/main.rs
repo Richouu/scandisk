@@ -24,10 +24,11 @@ use scandisk_core::filter::{DateFilter, FileFilter, NamePattern, age_stats, now_
 use scandisk_core::pdf_report::write_pdf;
 use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
-use scandisk_core::units::{format_delta, format_percent, parse_size};
+use scandisk_core::units::{decimal_point, format_delta, format_percent, parse_size};
 use scandisk_core::{
     CancelToken, Machine, NodeId, ProgressSnapshot, ScanEvent, ScanOptions, SizeKind, Tree,
-    UnitSystem, format_size, platform, spawn_scan, text,
+    UnitSystem, format_size, platform, spawn_scan,
+    text::{self, COLON, SEMICOLON},
 };
 
 /// Intervalle de rafraîchissement de la ligne de progression.
@@ -140,7 +141,7 @@ fn error_message(error: &anyhow::Error) -> String {
             continue;
         }
         if !message.is_empty() {
-            message.push_str(" : ");
+            message.push_str(COLON.get());
         }
         message.push_str(&text);
     }
@@ -400,7 +401,7 @@ fn print_report(
             Ok(health) if health.model.is_empty() => health.summary(),
             Ok(health) => format!("{} ({})", health.summary(), health.model),
             Err(unavailable) => format!(
-                "{} : {}",
+                "{}{COLON}{}",
                 text::HEALTH_UNAVAILABLE.get(),
                 unavailable.reason()
             ),
@@ -416,7 +417,7 @@ fn print_report(
         out,
         "{:<16}{} s ({:.0} {}{method})",
         text::CLI_SUMMARY_DURATION.get(),
-        format!("{secs:.2}").replace('.', ","),
+        decimal_point(format!("{secs:.2}")),
         progress.items_per_sec(),
         text::CLI_ITEMS_PER_SEC.get()
     )?;
@@ -578,7 +579,7 @@ fn print_comparison(tree: &Tree, machine: &Machine, old_path: &Path, view: &View
         .unwrap_or_default();
     writeln!(
         out,
-        "\n{} {date} : {} ({} → {})",
+        "\n{} {date}{COLON}{} ({} → {})",
         text::CLI_COMPARE_TITLE.get(),
         format_delta(diff.delta(), view.units),
         view.size(diff.old),
@@ -762,7 +763,7 @@ fn print_duplicates(
         while show && !worker.is_finished() {
             let p = progress.snapshot();
             eprint!(
-                "\r\x1b[2K{} : {}/{} · {}",
+                "\r\x1b[2K{}{COLON}{}/{} · {}",
                 p.stage.label(),
                 p.done,
                 p.total,
@@ -778,7 +779,7 @@ fn print_duplicates(
     }
     writeln!(
         out,
-        "\n{} : {} {}, {} {} ({} {}, {} {} ; {} s)",
+        "\n{}{COLON}{} {}, {} {} ({} {}, {} {}{SEMICOLON}{} s)",
         text::CLI_DUP_TITLE.get(),
         report.groups.len(),
         text::CLI_DUP_GROUPS.get(),
@@ -788,7 +789,7 @@ fn print_duplicates(
         text::CLI_DUP_READ.get(),
         report.read_full,
         text::CLI_DUP_READ_FULL.get(),
-        format!("{:.1}", start.elapsed().as_secs_f64()).replace('.', ",")
+        decimal_point(format!("{:.1}", start.elapsed().as_secs_f64()))
     )?;
     if report.errors > 0 {
         writeln!(out, "  {} {}", report.errors, text::CLI_DUP_SKIPPED.get())?;
@@ -863,7 +864,7 @@ fn print_copy_issues(out: &mut impl Write, tree: &Tree, view: &View) -> io::Resu
     let issues = copy_issues::find(tree, NodeId::ROOT);
     write!(out, "\n{}", text::CLI_COPY_TITLE.get())?;
     if issues.is_empty() {
-        writeln!(out, " : {}", text::CLI_COPY_NONE.get())?;
+        writeln!(out, "{COLON}{}", text::CLI_COPY_NONE.get())?;
         return Ok(());
     }
     writeln!(out)?;
@@ -902,12 +903,12 @@ fn print_cleanup(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<(
     let found = cleanup::find(tree);
     write!(out, "\n{}", text::CLI_CLEANUP_TITLE.get())?;
     if found.is_empty() {
-        writeln!(out, " : {}", text::CLI_COPY_NONE.get())?;
+        writeln!(out, "{COLON}{}", text::CLI_COPY_NONE.get())?;
         return Ok(());
     }
     writeln!(
         out,
-        " : {} {}",
+        "{COLON}{} {}",
         view.size(cleanup::total(&found)),
         text::GUI_CLEAN_TOTAL.get()
     )?;
@@ -961,7 +962,7 @@ fn print_copy_time(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result
     ] {
         writeln!(
             out,
-            "  {label} ({} {}, {} {}) : {}",
+            "  {label} ({} {}, {} {}){COLON}{}",
             copy_estimate::format_number(rate.mb_per_s),
             text::GUI_ESTIMATE_MB_S.get(),
             copy_estimate::format_number(rate.ms_per_file),

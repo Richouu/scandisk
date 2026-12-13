@@ -9,7 +9,8 @@ use crossbeam_channel::Receiver;
 use eframe::egui::{self, Rect, Vec2};
 use scandisk_core::cleanup::{self, Category, Found, Remedy};
 use scandisk_core::platform::{self, BinContents};
-use scandisk_core::{Tree, format_size, text};
+use scandisk_core::text::{self, COLON, QUESTION_MARK};
+use scandisk_core::{Tree, format_size};
 
 use crate::actions;
 use crate::file_list::{FileList, header};
@@ -128,7 +129,7 @@ impl CleanupView {
             Err(error) => {
                 ui.label(
                     egui::RichText::new(format!(
-                        "{} : {error}",
+                        "{}{COLON}{error}",
                         text::GUI_CLEAN_EMPTY_FAILED.get()
                     ))
                     .color(ui.visuals().error_fg_color),
@@ -246,7 +247,7 @@ impl CleanupView {
     ) {
         ui.label(
             egui::RichText::new(format!(
-                "{} : {} · {} {}",
+                "{}{COLON}{} · {} {}",
                 entry.category.label(),
                 format_size(entry.allocated, opts.units),
                 format::count(entry.files),
@@ -322,7 +323,7 @@ impl CleanupView {
             if let Some(error) = &self.measure_failed {
                 ui.label(
                     egui::RichText::new(format!(
-                        "{} : {error}",
+                        "{}{COLON}{error}",
                         text::GUI_CLEAN_MEASURE_FAILED.get()
                     ))
                     .color(ui.visuals().error_fg_color),
@@ -351,7 +352,7 @@ impl CleanupView {
             );
         }
         let question = format!(
-            "{} : {} ({} {}) ?",
+            "{}{COLON}{} ({} {}){QUESTION_MARK}",
             text::GUI_CLEAN_EMPTY_CONFIRM.get(),
             format_size(contents.bytes, opts.units),
             format::count(contents.items),

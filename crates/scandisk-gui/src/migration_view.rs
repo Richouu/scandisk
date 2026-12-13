@@ -16,7 +16,8 @@ use scandisk_core::copy_check::{self, CopyCheck, Entry, Mismatch};
 use scandisk_core::copy_estimate::{self, CopyRate, Volume};
 use scandisk_core::copy_issues::{self, CopyIssues};
 use scandisk_core::{
-    CancelToken, NodeId, Progress, ScanOptions, SizeKind, Tree, format_size, scan, text,
+    CancelToken, NodeId, Progress, ScanOptions, SizeKind, Tree, format_size, scan,
+    text::{self, COLON},
 };
 
 use crate::file_list::{FileList, header, row_background};
@@ -404,7 +405,7 @@ impl MigrationView {
         let chosen = self.chosen(tree);
         ui.add_space(4.0);
         ui.label(format!(
-            "{} : {} · {} {} · {} {}",
+            "{}{COLON}{} · {} {} · {} {}",
             text::GUI_ESTIMATE_SELECTION.get(),
             format_size(chosen.bytes, opts.units),
             format::count(chosen.files),
@@ -418,11 +419,12 @@ impl MigrationView {
         ] {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!(
-                    "{label} ({} {}, {} {}) :",
+                    "{label} ({} {}, {} {}){}",
                     copy_estimate::format_number(rate.mb_per_s),
                     text::GUI_ESTIMATE_MB_S.get(),
                     copy_estimate::format_number(rate.ms_per_file),
                     text::GUI_ESTIMATE_MS_FILE.get(),
+                    COLON.get().trim_end(),
                 ));
                 ui.label(
                     egui::RichText::new(copy_estimate::format_copy_time(rate.duration(chosen)))
@@ -491,14 +493,14 @@ impl MigrationView {
             let status = if total == 0 {
                 let p = job.scan.snapshot();
                 format!(
-                    "{} : {} {}",
+                    "{}{COLON}{} {}",
                     text::GUI_CHECK_SCANNING.get(),
                     format::count(p.files + p.dirs),
                     text::GUI_CHECK_ITEMS.get()
                 )
             } else {
                 format!(
-                    "{} : {} / {}",
+                    "{}{COLON}{} / {}",
                     text::GUI_CHECK_READING.get(),
                     format::count(job.done.load(Ordering::Relaxed)),
                     format::count(total)
@@ -519,7 +521,7 @@ impl MigrationView {
             Ok(check) => check.clone(),
             Err(error) => {
                 ui.label(
-                    egui::RichText::new(format!("{} : {error}", text::GUI_CHECK_FAILED.get()))
+                    egui::RichText::new(format!("{}{COLON}{error}", text::GUI_CHECK_FAILED.get()))
                         .color(ui.visuals().error_fg_color),
                 );
                 return;

@@ -10,7 +10,8 @@ use std::sync::OnceLock;
 
 use serde::Serialize;
 
-use crate::{platform, text};
+use crate::platform;
+use crate::text::{self, COLON};
 
 /// Poste et session d'une analyse. `None` : information inconnue (analyse enregistrée
 /// par une ancienne version, ou illisible sur le système).
@@ -81,7 +82,7 @@ impl Machine {
     /// « Ordinateur : PC-COMPTA · Session : camille (Camille Martin) ».
     pub fn summary(&self) -> String {
         format!(
-            "{} : {} · {} : {}",
+            "{}{COLON}{} · {}{COLON}{}",
             text::MACHINE_COMPUTER.get(),
             self.computer_label(),
             text::MACHINE_SESSION.get(),

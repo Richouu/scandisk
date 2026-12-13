@@ -144,7 +144,8 @@ impl Serialize for JsonChildren<'_> {
     }
 }
 
-/// Écrit l'arbre en CSV (séparateur « ; », lisible directement par Excel en français).
+/// Écrit l'arbre en CSV, avec le séparateur qu'Excel attend dans la langue de
+/// l'interface : « ; » en français, « , » en anglais.
 /// Parcours en profondeur, enfants triés par taille décroissante. Chaque ligne se termine
 /// par l'ordinateur et la session de l'analyse : des CSV de plusieurs postes mis bout à
 /// bout restent attribuables.
@@ -155,7 +156,7 @@ pub fn write_csv<W: Write>(
     writer: W,
 ) -> csv::Result<()> {
     let mut out = csv::WriterBuilder::new()
-        .delimiter(b';')
+        .delimiter(text::CSV_SEPARATOR.get().as_bytes()[0])
         .from_writer(writer);
     out.write_record(text::CSV_HEADERS.get())?;
     let origin = [

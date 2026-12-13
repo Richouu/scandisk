@@ -30,23 +30,9 @@ pub fn relative_date(secs: Option<i64>, now: i64) -> String {
     match days {
         0 => text::GUI_DATE_TODAY.get().to_owned(),
         1 => text::GUI_DATE_YESTERDAY.get().to_owned(),
-        2..=6 => format!(
-            "{} {days} {}",
-            text::GUI_DATE_AGO.get(),
-            text::GUI_DATE_DAYS.get()
-        ),
-        7..=34 => format!(
-            "{} {} {}",
-            text::GUI_DATE_AGO.get(),
-            days / 7,
-            text::GUI_DATE_WEEKS.get()
-        ),
-        35..=364 => format!(
-            "{} {} {}",
-            text::GUI_DATE_AGO.get(),
-            (days / 30).max(1),
-            text::GUI_DATE_MONTHS.get()
-        ),
+        2..=6 => text::GUI_DATE_DAYS_AGO.fill(days),
+        7..=34 => text::GUI_DATE_WEEKS_AGO.fill(days / 7),
+        35..=364 => text::GUI_DATE_MONTHS_AGO.fill((days / 30).max(1)),
         _ if days < 0 => date(secs),
         _ => format!(
             "{} {} {}",
@@ -57,7 +43,7 @@ pub fn relative_date(secs: Option<i64>, now: i64) -> String {
     }
 }
 
-/// Entier avec séparateur de milliers français : « 1 234 567 ».
+/// Entier avec séparateur de milliers : « 1 234 567 », « 1,234,567 ».
 pub fn count(n: u64) -> String {
     scandisk_core::units::format_count(n)
 }
@@ -66,7 +52,10 @@ pub fn count(n: u64) -> String {
 pub fn duration(d: Duration) -> String {
     let secs = d.as_secs_f64();
     if secs < 60.0 {
-        format!("{secs:.1} s").replacen('.', ",", 1)
+        format!(
+            "{} s",
+            scandisk_core::units::decimal_point(format!("{secs:.1}"))
+        )
     } else {
         let total = d.as_secs();
         format!("{} min {:02} s", total / 60, total % 60)

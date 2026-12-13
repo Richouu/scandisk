@@ -110,7 +110,11 @@ fn begin_with(
         return None;
     };
     Some(News {
-        intro: Some(format!("{} {seen} :", text::GUI_NEWS_SINCE.get())),
+        intro: Some(format!(
+            "{} {seen}{}",
+            text::GUI_NEWS_SINCE.get(),
+            text::COLON.get().trim_end()
+        )),
         releases,
         announcement: true,
     })

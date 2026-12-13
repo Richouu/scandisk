@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use crate::model::{NodeId, Tree};
-use crate::text;
+use crate::text::{self, COLON};
 use crate::units::{UnitSystem, format_size};
 
 /// Catégorie de place à libérer.
@@ -256,7 +256,7 @@ pub fn headline(found: &[Found], units: UnitSystem) -> String {
         .map(|f| format!("{} {}", f.category.label(), format_size(f.allocated, units)))
         .collect();
     let mut line = format!(
-        "{} {}, {} : {}.",
+        "{} {}, {}{COLON}{}.",
         text::REPORT_RECO_CAN_FREE.get(),
         format_size(total(found), units),
         text::REPORT_RECO_TO_CHECK.get(),
