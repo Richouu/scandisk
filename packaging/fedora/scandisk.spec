@@ -59,6 +59,11 @@ analyses. Les rapports s'exportent en HTML, CSV ou JSON.
 
 %prep
 %autosetup -n %{name}-%{version} -a 1
+# Sources publiques seulement (voir packaging/source-tarball.sh) : pas de note interne à la racine.
+if ls -1 -- *.md | grep -vxE '(README|CHANGELOG)\.md'; then
+    echo "notes internes dans les sources" >&2
+    exit 1
+fi
 mkdir -p .cargo
 cat > .cargo/config.toml << 'TOML'
 [source.crates-io]
