@@ -722,8 +722,12 @@ impl ScanDiskApp {
         let client = Some(self.report_client.trim())
             .filter(|c| !c.is_empty())
             .map(str::to_owned);
+        // Langue figée au départ : un changement de langue pendant l'écriture ne mélange
+        // pas les libellés du fichier.
+        let language = scandisk_core::lang::current();
         let (tx, rx) = crossbeam_channel::bounded(1);
         std::thread::spawn(move || {
+            let _language = scandisk_core::lang::scoped(language);
             let options = ExportOptions {
                 scanned_at,
                 machine,
@@ -2979,6 +2983,37 @@ mod tests {
         h.frame(vec![]);
         assert!(h.session().loaded_from.is_some());
         assert_eq!(h.total(Some("big.bin")), 5000);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+        fs::remove_dir_all(&out).expect("nettoyage");
+    }
+
+    #[test]
+    fn an_export_keeps_the_language_it_started_in() {
+        use scandisk_core::lang::{Lang, scoped};
+        let dir = sample_dir("export-lang");
+        let out =
+            std::env::temp_dir().join(format!("scandisk-ui-lang-exports-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(&out).expect("création");
+        let mut h = Harness::new(&dir);
+        for (lang, name, header) in [
+            (Lang::En, "en.csv", "Path,Type,"),
+            (Lang::Fr, "fr.csv", "Chemin;Type;"),
+        ] {
+            // Langue de ce thread seulement : le thread d'écriture ne la voit que si
+            // l'export la lui transmet.
+            let _lang = scoped(lang);
+            h.app.export_to(ExportKind::Csv, out.join(name), None);
+            for _ in 0..500 {
+                h.frame(vec![]);
+                if h.app.export_rx.is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let written = fs::read_to_string(out.join(name)).expect("export absent");
+            assert!(written.starts_with(header), "{name} : {written}");
+        }
         fs::remove_dir_all(&dir).expect("nettoyage");
         fs::remove_dir_all(&out).expect("nettoyage");
     }
