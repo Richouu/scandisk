@@ -989,6 +989,12 @@ pub static GUI_VERSION: Tr = Tr::new("Version", "Version");
 pub static GUI_GROUP_SIZES: Tr = Tr::new("Tailles", "Sizes");
 pub static GUI_GROUP_SCOPE: Tr = Tr::new("Portée", "Scope");
 pub static GUI_GROUP_THEME: Tr = Tr::new("Thème", "Theme");
+pub static GUI_GROUP_LANGUAGE: Tr = Tr::new("Langue", "Language");
+pub static GUI_RB_LANG_SYSTEM: Tr = Tr::new("Système", "System");
+pub static GUI_RB_LANG_SYSTEM_HINT: Tr = Tr::new(
+    "Langue de Windows ou de la session : français si elle est française, sinon anglais",
+    "Language of Windows or of the session: French if it is French, English otherwise",
+);
 pub static GUI_GROUP_SCAN_OPTIONS: Tr = Tr::new(
     "Analyse (appliqué au prochain scan)",
     "Scan (applies to the next scan)",

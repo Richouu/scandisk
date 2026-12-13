@@ -79,8 +79,16 @@ pub fn current() -> Lang {
 }
 
 /// Change la langue de toute l'application ; les textes suivants la suivent aussitôt.
+/// Dans un thread dont la langue est remplacée ([`scoped`]), seul ce remplacement change :
+/// un test peut ainsi changer de langue sans toucher aux tests qui tournent à côté.
 pub fn set(lang: Lang) {
-    CURRENT.store(lang.index(), Ordering::Relaxed);
+    OVERRIDE.with(|cell| {
+        if cell.get().is_some() {
+            cell.set(Some(lang));
+        } else {
+            CURRENT.store(lang.index(), Ordering::Relaxed);
+        }
+    });
 }
 
 /// Remplace la langue pour ce thread seulement, jusqu'à la fin de la garde renvoyée.
@@ -224,6 +232,19 @@ mod tests {
             assert_eq!(Tr::new("il y a {} j", "{} d ago").fill(3), "3 d ago");
         }
         assert_eq!(current(), Lang::Fr, "langue rétablie à la fin de la garde");
+    }
+
+    #[test]
+    fn setting_inside_a_scope_changes_only_this_thread() {
+        let _fr = scoped(Lang::Fr);
+        set(Lang::En);
+        assert_eq!(current(), Lang::En);
+        let elsewhere = std::thread::spawn(current).join().unwrap();
+        assert_eq!(
+            elsewhere,
+            Lang::Fr,
+            "les autres threads gardent la langue commune"
+        );
     }
 
     #[test]

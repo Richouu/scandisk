@@ -42,7 +42,7 @@ use crate::help;
 use crate::home::{self, HomeAction};
 use crate::icons::{self, Icon};
 use crate::migration_view::MigrationView;
-use crate::prefs::{Prefs, ThemeChoice};
+use crate::prefs::{LanguageChoice, Prefs, ThemeChoice};
 use crate::search_view::SearchView;
 use crate::style;
 use crate::treemap_view::{TreemapEvent, TreemapView};
@@ -51,6 +51,7 @@ use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction}
 use crate::window;
 use scandisk_core::chart::DiskShare;
 use scandisk_core::cleanup::Shortcut;
+use scandisk_core::units::localize_size_input;
 
 /// Délai avant d'enregistrer des préférences modifiées.
 const PREFS_DELAY: Duration = Duration::from_secs(1);
@@ -141,7 +142,10 @@ impl Session {
             migration: MigrationView::default(),
             cleanup: CleanupView::default(),
             search: SearchView::default(),
-            duplicates: DuplicatesView::with_min_size(prefs.duplicates_min_size.clone()),
+            duplicates: DuplicatesView::with_min_size(localize_size_input(
+                &prefs.duplicates_min_size,
+                scandisk_core::lang::current(),
+            )),
             treemap: TreemapView::default(),
             chart: ChartView::with_mode(if prefs.chart_types {
                 ChartMode::Types
@@ -1071,6 +1075,26 @@ impl ScanDiskApp {
     }
 
     /// Unités ou taille de référence changées : vues à recalculer.
+    /// Langue choisie dans Réglages, appliquée tout de suite : les vues recalculent leurs
+    /// libellés, et les tailles saisies (doublons, recherche) passent aux unités de la
+    /// nouvelle langue. Le choix est enregistré, même « Système ».
+    pub(crate) fn set_language(&mut self, choice: LanguageChoice) {
+        let before = scandisk_core::lang::current();
+        self.prefs.language = Some(choice);
+        self.prefs_dirty_since.get_or_insert_with(Instant::now);
+        let after = choice.resolve();
+        scandisk_core::lang::set(after);
+        if after == before {
+            return;
+        }
+        self.display_changed();
+        if let Some(s) = self.session.as_mut() {
+            for input in [&mut s.duplicates.min_size, &mut s.search.min_size] {
+                *input = localize_size_input(input, before);
+            }
+        }
+    }
+
     fn display_changed(&mut self) {
         if let Some(s) = self.session.as_mut() {
             s.view.invalidate();
@@ -2154,6 +2178,31 @@ mod tests {
             output.textures_delta.clear();
         }
 
+        /// Textes dessinés par une image (sans fenêtre : formes produites par egui).
+        fn shown_texts(&mut self) -> Vec<String> {
+            fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+                match shape {
+                    egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                    _ => {}
+                }
+            }
+            self.time += 0.05;
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let mut output = self.ctx.run_ui(raw, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            let mut texts = Vec::new();
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut texts);
+            }
+            texts
+        }
+
         fn click(&mut self, pos: Pos2, button: PointerButton) {
             let press = |pressed| Event::PointerButton {
                 pos,
@@ -2985,6 +3034,75 @@ mod tests {
         assert_eq!(h.total(Some("big.bin")), 5000);
         fs::remove_dir_all(&dir).expect("nettoyage");
         fs::remove_dir_all(&out).expect("nettoyage");
+    }
+
+    /// Changement de langue à chaud : chaque écran passe en anglais sans reste de français,
+    /// puis revient en français. La langue ne change que pour ce thread (`scoped`).
+    #[test]
+    fn switching_language_updates_every_screen() {
+        use scandisk_core::lang::{Lang, scoped};
+        let _fr = scoped(Lang::Fr);
+        let dir = sample_dir("langue");
+        let mut h = Harness::new(&dir);
+        let tabs = [
+            Tab::Tree,
+            Tab::Types,
+            Tab::Ages,
+            Tab::Search,
+            Tab::Duplicates,
+            Tab::Migration,
+            Tab::Cleanup,
+            Tab::Changes,
+            Tab::Reports,
+        ];
+        let screens = |h: &mut Harness| -> Vec<(Tab, Vec<String>)> {
+            tabs.iter()
+                .map(|&tab| {
+                    h.app.session.as_mut().expect("session").tab = tab;
+                    h.frame(vec![]);
+                    (tab, h.shown_texts())
+                })
+                .collect()
+        };
+        let french = |text: &str| {
+            text.chars().any(|c| "àâçéèêëîïôûùüœÀÉÈ«»".contains(c))
+                || text.split(|c: char| !c.is_alphanumeric()).any(|w| {
+                    [
+                        "de", "des", "du", "le", "la", "les", "fichiers", "dossiers", "Taille",
+                        "o", "Kio", "Mio", "Gio", "Ko", "Mo", "Go",
+                    ]
+                    .contains(&w)
+                })
+                || text
+                    .as_bytes()
+                    .windows(3)
+                    .any(|w| w[0].is_ascii_digit() && w[1] == b',' && w[2].is_ascii_digit())
+        };
+        let before = screens(&mut h);
+        assert!(
+            before
+                .iter()
+                .any(|(_, texts)| texts.iter().any(|t| french(t))),
+            "témoin : de l'interface en français"
+        );
+        h.app.set_language(LanguageChoice::En);
+        assert_eq!(scandisk_core::lang::current(), Lang::En);
+        assert_eq!(h.app.prefs.language, Some(LanguageChoice::En));
+        assert!(h.app.prefs_dirty_since.is_some(), "choix enregistré");
+        assert_eq!(h.session().duplicates.min_size, "1 MiB");
+        for (tab, texts) in screens(&mut h) {
+            let left: Vec<&String> = texts.iter().filter(|t| french(t)).collect();
+            assert!(left.is_empty(), "{tab:?} : reste en français {left:?}");
+            assert!(!texts.is_empty(), "{tab:?} : rien d'affiché");
+        }
+        h.app.set_language(LanguageChoice::Fr);
+        assert_eq!(h.session().duplicates.min_size, "1 Mio");
+        let back = screens(&mut h);
+        assert!(
+            back.iter()
+                .any(|(_, texts)| texts.iter().any(|t| french(t)))
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
     #[test]

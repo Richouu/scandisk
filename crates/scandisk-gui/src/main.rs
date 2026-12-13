@@ -115,6 +115,7 @@ fn start(rendering: Rendering) -> eframe::Result {
     };
     let existing_user = prefs::stored();
     let prefs = prefs::Prefs::load();
+    scandisk_core::lang::set(prefs.ui_language());
     let (size, position) = window::initial(&prefs);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(text::GUI_APP_TITLE.get())

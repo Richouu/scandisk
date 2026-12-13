@@ -21,7 +21,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use scandisk_core::copy_estimate::CopyRate;
-use serde::{Deserialize, Serialize};
+use scandisk_core::lang::{self, Lang};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Nom du fichier de préférences.
 const FILE_NAME: &str = "preferences.json";
@@ -35,9 +36,47 @@ pub enum ThemeChoice {
     Dark,
 }
 
+/// Langue choisie dans Réglages : celle du système, ou une langue imposée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LanguageChoice {
+    System,
+    Fr,
+    En,
+}
+
+impl LanguageChoice {
+    pub const ALL: [LanguageChoice; 3] = [
+        LanguageChoice::System,
+        LanguageChoice::Fr,
+        LanguageChoice::En,
+    ];
+
+    pub fn resolve(self) -> Lang {
+        match self {
+            LanguageChoice::System => lang::system(),
+            LanguageChoice::Fr => Lang::Fr,
+            LanguageChoice::En => Lang::En,
+        }
+    }
+}
+
+/// Langue des préférences : une valeur inconnue (fichier retouché, version future) est
+/// ignorée sans faire perdre les autres préférences.
+fn lenient_language<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<LanguageChoice>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    /// Langue choisie dans Réglages ; absente tant que personne n'a choisi (langue du
+    /// système).
+    #[serde(deserialize_with = "lenient_language")]
+    pub language: Option<LanguageChoice>,
     pub theme: ThemeChoice,
     pub zoom: f32,
     /// Unités décimales (Ko, Mo…) plutôt que binaires (Kio, Mio…).
@@ -81,6 +120,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Prefs {
         Prefs {
+            language: None,
             theme: ThemeChoice::System,
             zoom: 1.0,
             decimal_units: false,
@@ -111,6 +151,12 @@ impl Default for Prefs {
 pub const RECENT_SCANS: usize = 5;
 
 impl Prefs {
+    /// Langue de l'interface : le choix fait dans Réglages, sinon celle du système.
+    pub fn ui_language(&self) -> Lang {
+        self.language
+            .map_or_else(lang::system, LanguageChoice::resolve)
+    }
+
     /// Place `path` en tête des analyses récentes (sans doublon, au plus [`RECENT_SCANS`]).
     pub fn remember_scan(&mut self, path: &Path) {
         push_recent(&mut self.recent_scans, path);
@@ -389,6 +435,35 @@ mod tests {
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, ["f", "e", "d", "b", "c"]);
+    }
+
+    #[test]
+    fn language_choice_is_saved_and_unknown_values_are_ignored() {
+        let path = temp_file("langue");
+        std::fs::create_dir_all(path.parent().expect("dossier")).expect("création");
+        let prefs = Prefs {
+            language: Some(LanguageChoice::En),
+            zoom: 1.5,
+            ..Prefs::default()
+        };
+        prefs.save_to(&path).expect("écriture");
+        let saved = std::fs::read_to_string(&path).expect("lecture");
+        assert!(saved.contains(r#""language": "en""#), "{saved}");
+        let read = Prefs::load_from(&path);
+        assert_eq!(read.language, Some(LanguageChoice::En));
+        assert_eq!(read.ui_language(), Lang::En);
+        std::fs::write(&path, r#"{"language": "de", "zoom": 1.5}"#).expect("écriture");
+        let read = Prefs::load_from(&path);
+        assert_eq!(read.language, None, "langue inconnue ignorée");
+        assert_eq!(read.zoom, 1.5, "les autres préférences restent");
+        std::fs::write(&path, r#"{"zoom": 1.5}"#).expect("écriture");
+        assert_eq!(
+            Prefs::load_from(&path).language,
+            None,
+            "préférences d'avant la 0.5.0"
+        );
+        assert_eq!(LanguageChoice::Fr.resolve(), Lang::Fr);
+        std::fs::remove_dir_all(path.parent().expect("dossier")).expect("nettoyage");
     }
 
     #[test]

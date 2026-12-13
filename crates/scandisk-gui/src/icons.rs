@@ -55,6 +55,7 @@ pub enum Icon {
     Info,
     Settings,
     Check,
+    Globe,
     Category(Category),
 }
 
@@ -365,6 +366,19 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             }
         }
         Icon::Check => pen.line(&[pos2(2.5, 8.5), pos2(6.0, 12.0), pos2(13.5, 4.0)]),
+        Icon::Globe => {
+            pen.circle(pos2(8.0, 8.0), 6.5);
+            pen.line(&[pos2(1.5, 8.0), pos2(14.5, 8.0)]);
+            let meridian: Vec<_> = (0..=16)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (i as f32 / 16.0 - 0.5);
+                    pos2(8.0 + 3.0 * a.cos(), 8.0 + 6.5 * a.sin())
+                })
+                .collect();
+            pen.line(&meridian);
+            let other: Vec<_> = meridian.iter().map(|p| pos2(16.0 - p.x, p.y)).collect();
+            pen.line(&other);
+        }
         Icon::Category(category) => pen.category(category),
     }
 }
@@ -645,6 +659,7 @@ mod tests {
             Icon::Info,
             Icon::Settings,
             Icon::Check,
+            Icon::Globe,
         ];
         icons.extend(Category::ALL.iter().map(|&c| category(c)));
         for side in [12.0, 16.0, 32.0] {

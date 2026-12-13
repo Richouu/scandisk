@@ -3,10 +3,12 @@
 
 use eframe::egui::{self, PopupCloseBehavior};
 use scandisk_core::copy_estimate::CopyRate;
+use scandisk_core::lang::Lang;
 use scandisk_core::{SizeKind, UnitSystem, text};
 
 use super::{ScanDiskApp, Tab, sidebar, zoom_controls};
 use crate::icons::{self, Icon};
+use crate::prefs::LanguageChoice;
 
 /// Largeur du menu des réglages.
 const SETTINGS_WIDTH: f32 = 300.0;
@@ -129,6 +131,26 @@ impl ScanDiskApp {
             .width(SETTINGS_WIDTH)
             .show(|ui| {
                 ui.set_width(SETTINGS_WIDTH);
+                section(ui, text::GUI_GROUP_LANGUAGE.get());
+                ui.horizontal(|ui| {
+                    let chosen = self.prefs.language.unwrap_or(LanguageChoice::System);
+                    for choice in LanguageChoice::ALL {
+                        let (icon, label) = match choice {
+                            LanguageChoice::System => {
+                                (Icon::Monitor, text::GUI_RB_LANG_SYSTEM.get())
+                            }
+                            LanguageChoice::Fr => (Icon::Globe, Lang::Fr.native_name()),
+                            LanguageChoice::En => (Icon::Globe, Lang::En.native_name()),
+                        };
+                        let mut response = icons::selectable(ui, chosen == choice, icon, label);
+                        if choice == LanguageChoice::System {
+                            response = response.on_hover_text(text::GUI_RB_LANG_SYSTEM_HINT.get());
+                        }
+                        if response.clicked() {
+                            self.set_language(choice);
+                        }
+                    }
+                });
                 section(ui, text::GUI_GROUP_THEME.get());
                 ui.horizontal(|ui| {
                     for (pref, icon, label) in [
