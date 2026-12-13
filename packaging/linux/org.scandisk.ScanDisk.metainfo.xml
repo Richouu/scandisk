@@ -27,9 +27,16 @@
   <releases>
     <release version="0.4.2" date="2026-12-13">
       <description>
-        <p>Windows : quand l'affichage ne peut pas démarrer, ScanDisk réessaie une fois avec
-          l'affichage logiciel de Windows. S'il échoue encore, un message l'explique et donne
-          l'emplacement du journal d'erreurs, au lieu d'une fermeture sans rien dire.</p>
+        <p>On Windows, if ScanDisk cannot open its window because of a graphics problem, it
+          tries once more using the processor instead of the graphics card. Errors that stop
+          ScanDisk are reported (in a dialog box on Windows, in the terminal on Linux) and
+          written to a log file; on Windows, the message says where to find the log if it
+          could be created.</p>
+        <p xml:lang="fr">Sous Windows, si ScanDisk ne parvient pas à ouvrir sa fenêtre à cause
+          d'un problème graphique, il réessaie une fois en utilisant le processeur plutôt que
+          la carte graphique. Les erreurs qui arrêtent ScanDisk sont signalées (boîte de
+          dialogue sous Windows, terminal sous Linux) et notées dans un journal ; sous Windows,
+          le message indique où trouver le journal s'il a pu être créé.</p>
       </description>
     </release>
     <release version="0.4.1" date="2026-12-13">

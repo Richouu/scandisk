@@ -106,8 +106,8 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 
 %changelog
 * Sun Dec 13 2026 ScanDisk <scandisk@localhost> - 0.4.2-1
-- Windows : un échec au démarrage est annoncé par un message et noté dans un journal
-- Windows : second essai avec l'affichage logiciel quand la carte graphique est inutilisable
+- Windows : second essai avec le processeur plutôt que la carte graphique si la fenêtre ne s'ouvre pas
+- Erreurs d'arrêt signalées (boîte de dialogue sous Windows, terminal sous Linux) et notées dans un journal
 
 * Sun Dec 13 2026 ScanDisk <scandisk@localhost> - 0.4.1-1
 - Vidage de la corbeille : contenu réel annoncé, revérifié au clic

@@ -5,8 +5,8 @@ puis une ligne « - » par changement.
 
 ## 0.4.2 — 13 décembre 2026
 
-- Windows : quand ScanDisk ne peut pas démarrer son affichage (pas de carte graphique utilisable, pilote défaillant), il réessaie une fois avec l'affichage logiciel de Windows. S'il échoue encore, un message l'explique, au lieu d'une fermeture sans rien dire.
-- Les erreurs qui arrêtent ScanDisk sont notées dans un journal : `crash.log` à côté des préférences, ou `scandisk-crash.log` à côté de l'exécutable en version portable. Le message d'erreur donne son emplacement.
+- Sous Windows, si ScanDisk ne parvient pas à ouvrir sa fenêtre à cause d'un problème graphique, il réessaie une fois en utilisant le processeur plutôt que la carte graphique. S'il échoue encore, une boîte de dialogue l'explique, au lieu d'une fermeture sans rien dire.
+- Les erreurs qui arrêtent ScanDisk sont signalées dans une boîte de dialogue sous Windows et dans le terminal sous Linux, et notées dans un journal : `crash.log` à côté des préférences, ou `scandisk-crash.log` à côté de l'exécutable en version portable. Sous Windows, le message indique où trouver le journal s'il a pu être créé.
 
 ## 0.4.1 — 13 décembre 2026
 
