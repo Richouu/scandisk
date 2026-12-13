@@ -24,37 +24,37 @@ Une analyse enregistrée sert à consulter et comparer, pas à agir : la mise à
 
 ## Installation
 
-### Version portable (aucune installation)
+Les paquets sont sur la page [Releases](https://github.com/Richouu/scandisk/releases). Téléchargez celui de votre système, puis installez-le.
 
-- **Linux x86-64** : extraire `scandisk-<version>-linux-x64-portable.tar.gz`, lancer `./scandisk` (interface) ou `./scandisk-cli`. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
-- **Windows 10/11** : `scandisk-<version>-windows-x64.zip`, ou l'exécutable seul `scandisk-<version>-portable.exe`, à copier où l'on veut, clé USB comprise. Rien n'est écrit sur l'ordinateur du client : les préférences restent à côté de l'exécutable.
-- **Installateur Windows** : `scandisk-<version>-windows-x64-setup.exe` (Inno Setup). Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
-
-### Paquets Linux
+### Arch Linux / CachyOS
 
 ```bash
-sh packaging/source-tarball.sh            # dist/scandisk-<version>.tar.gz
-cp dist/scandisk-0.4.0.tar.gz packaging/arch/
-cd packaging/arch && makepkg -si
+sudo pacman -U scandisk-0.4.0-1-x86_64.pkg.tar.zst
 ```
 
-Pour un paquet diffusable, construire dans un conteneur (le `makepkg.conf` de CachyOS compile en `-C target-cpu=native`, ce qui peut planter ailleurs) :
+pacman installe aussi les dépendances manquantes. Pour désinstaller : `sudo pacman -R scandisk`.
+
+### Fedora
 
 ```bash
-sh packaging/build-in-container.sh arch      # dist/arch/
-sh packaging/build-in-container.sh fedora    # dist/fedora/ (Fedora 44 par défaut)
+sudo dnf install ./scandisk-0.4.0-1.fc44.x86_64.rpm
 ```
 
-### Installation utilisateur, depuis les sources
+Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 
-```bash
-cargo build --release -p scandisk-gui -p scandisk-cli
-sh packaging/linux/install-user.sh
-```
+### Windows 10 et 11 (64 bits)
 
-Le script pose le binaire dans `~/.local/bin/scandisk`, le lanceur, l'icône et le type de fichier `.scandisk` dans le profil de l'utilisateur, puis met à jour les bases du bureau. `packaging/linux/check-install.sh` ne sert pas ici : il vérifie une installation système (chemins `/usr`), depuis le conteneur de paquet.
+- **Installateur** `scandisk-0.4.0-windows-x64-setup.exe` (Inno Setup) : menu Démarrer et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
+- **Version portable** : l'archive `scandisk-0.4.0-windows-x64.zip`, ou l'exécutable seul `scandisk-0.4.0-portable.exe`, à copier où l'on veut, clé USB comprise. Rien n'est écrit sur l'ordinateur du client : les préférences restent à côté de l'exécutable.
+- ScanDisk n'est pas signé numériquement : au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Cliquer sur « Informations complémentaires », puis « Exécuter quand même ».
 
-Le script dépose le marqueur `scandisk-installe.txt` à côté du binaire. Cette copie utilise `$XDG_CONFIG_HOME/scandisk/preferences.json`, ou `~/.config/scandisk/preferences.json` par défaut. À la mise à jour d'une ancienne installation sans marqueur, le script copie les préférences de `~/.local/bin/scandisk-preferences.json` si la destination n'existe pas, sans supprimer l'original ni écraser les réglages existants. Une copie portable, sans marqueur et dans un dossier inscriptible, garde ses préférences à côté du binaire.
+### Linux, version portable
+
+Extraire `scandisk-0.4.0-linux-x64-portable.tar.gz`, puis lancer `./scandisk` (interface) ou `./scandisk-cli`. Rien à installer. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
+
+### Vérifier le téléchargement (facultatif)
+
+Téléchargez aussi `SHA256SUMS`, puis, dans le même dossier : `sha256sum -c --ignore-missing SHA256SUMS`. Le fichier téléchargé doit être marqué `OK`.
 
 ## Configuration
 
@@ -88,6 +88,43 @@ Options : `--depth`, `--top` (10 par défaut), `--json`, `--csv`, `--html`, `--p
 
 Codes de sortie : 0 si tout s'est bien passé, 1 en cas d'erreur (dossier ou copie introuvable, export impossible), 2 quand `--verify-copy` trouve la copie incomplète. Un script de migration peut donc s'arrêter sur un code non nul.
 
+## Construire depuis les sources
+
+### Paquets Linux
+
+```bash
+sh packaging/source-tarball.sh            # dist/scandisk-<version>.tar.gz
+cp dist/scandisk-0.4.0.tar.gz packaging/arch/
+cd packaging/arch && makepkg -si
+```
+
+Pour un paquet diffusable, construire dans un conteneur (le `makepkg.conf` de CachyOS compile en `-C target-cpu=native`, ce qui peut planter ailleurs) :
+
+```bash
+sh packaging/build-in-container.sh arch      # dist/arch/
+sh packaging/build-in-container.sh fedora    # dist/fedora/ (Fedora 44 par défaut)
+```
+
+### Installation utilisateur
+
+```bash
+cargo build --release -p scandisk-gui -p scandisk-cli
+sh packaging/linux/install-user.sh
+```
+
+Le script pose le binaire dans `~/.local/bin/scandisk`, le lanceur, l'icône et le type de fichier `.scandisk` dans le profil de l'utilisateur, puis met à jour les bases du bureau. `packaging/linux/check-install.sh` ne sert pas ici : il vérifie une installation système (chemins `/usr`), depuis le conteneur de paquet.
+
+Le script dépose le marqueur `scandisk-installe.txt` à côté du binaire. Cette copie utilise `$XDG_CONFIG_HOME/scandisk/preferences.json`, ou `~/.config/scandisk/preferences.json` par défaut. À la mise à jour d'une ancienne installation sans marqueur, le script copie les préférences de `~/.local/bin/scandisk-preferences.json` si la destination n'existe pas, sans supprimer l'original ni écraser les réglages existants. Une copie portable, sans marqueur et dans un dossier inscriptible, garde ses préférences à côté du binaire.
+
+### Tous les livrables
+
+- **Sources** : `sh packaging/source-tarball.sh` (et `--vendor` pour les crates, nécessaire hors ligne sous Fedora).
+- **Portable Linux** : `sh packaging/linux/build-portable.sh` — conteneur Debian 12 par podman, pour que le binaire ne demande que la glibc 2.35.
+- **Paquets** : `makepkg` pour Arch, `sh packaging/build-in-container.sh fedora` pour le RPM.
+- **Windows** : `sh packaging/windows/build-windows.sh` (archive `.zip` et exécutable portable), `--installer` pour l'installateur Inno Setup sous Wine. Prérequis : `x86_64-pc-windows-gnu`, `mingw-w64-gcc`, `python3`.
+
+Une nouvelle version se déclare dans `Cargo.toml`, `packaging/arch/PKGBUILD`, `packaging/fedora/scandisk.spec` et `packaging/windows/`.
+
 ## Développement
 
 Workspace de trois crates : `scandisk-core` (le moteur, sans interface), `scandisk-cli` et `scandisk-gui` (egui).
@@ -100,12 +137,3 @@ cargo clippy --all-targets -- -D warnings
 sh scripts/test-mounts.sh               # montages liés et sous-volumes btrfs
 sh scripts/windows-vm/vm.sh             # batterie de tests dans la VM Windows (QEMU)
 ```
-
-### Construire les livrables
-
-- **Sources** : `sh packaging/source-tarball.sh` (et `--vendor` pour les crates, nécessaire hors ligne sous Fedora).
-- **Portable Linux** : `sh packaging/linux/build-portable.sh` — conteneur Debian 12 par podman, pour que le binaire ne demande que la glibc 2.35.
-- **Paquets** : `makepkg` pour Arch, `sh packaging/build-in-container.sh fedora` pour le RPM.
-- **Windows** : `sh packaging/windows/build-windows.sh` (archive `.zip` et exécutable portable), `--installer` pour l'installateur Inno Setup sous Wine. Prérequis : `x86_64-pc-windows-gnu`, `mingw-w64-gcc`, `python3`.
-
-Une nouvelle version se déclare dans `Cargo.toml`, `packaging/arch/PKGBUILD`, `packaging/fedora/scandisk.spec` et `packaging/windows/`.
