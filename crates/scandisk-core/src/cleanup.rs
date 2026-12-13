@@ -593,6 +593,7 @@ pub(crate) mod tests {
             r"D:\Photos\Temp",
             r"\\nas\partage\Program Files",
             "/srv/moi/.cache",
+            "/root/.cache",
         ] {
             assert_eq!(of(none), None, "{none}");
         }
