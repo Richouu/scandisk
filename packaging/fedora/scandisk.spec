@@ -106,7 +106,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 
 %changelog
 * Sun Dec 13 2026 ScanDisk <scandisk@localhost> - 0.4.2-1
-- Windows : second essai avec le processeur plutôt que la carte graphique si la fenêtre ne s'ouvre pas
+- Windows : second essai avec le processeur plutôt que la carte graphique si la fenêtre ne s'ouvre pas à cause d'un problème graphique
 - Erreurs d'arrêt signalées (boîte de dialogue sous Windows, terminal sous Linux) et notées dans un journal
 
 * Sun Dec 13 2026 ScanDisk <scandisk@localhost> - 0.4.1-1
