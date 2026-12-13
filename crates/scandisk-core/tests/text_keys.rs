@@ -245,8 +245,10 @@ fn entries(src: &str) -> Vec<Entry> {
     out
 }
 
+/// Embarqué à la compilation : le test tourne aussi là où les sources sont absentes
+/// (machine de test Windows, qui ne reçoit que les exécutables).
 fn text_rs() -> String {
-    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/text.rs")).expect("text.rs")
+    include_str!("../src/text.rs").to_owned()
 }
 
 fn count(text: &str, pattern: &str) -> usize {
@@ -353,9 +355,12 @@ fn code_without_tests(src: &str) -> &str {
         if head.starts_with("#[cfg(")
             && head.contains("test")
             && !head.contains("not(test")
-            && lines
-                .peek()
-                .is_some_and(|next| next.trim_start().starts_with("mod "))
+            && lines.peek().is_some_and(|next| {
+                let next = next.trim_start();
+                ["mod ", "pub mod ", "pub(crate) mod "]
+                    .iter()
+                    .any(|start| next.starts_with(start))
+            })
         {
             return &src[..offset];
         }
@@ -364,9 +369,118 @@ fn code_without_tests(src: &str) -> &str {
     src
 }
 
+/// Mots français courants, sans accent, qui trahissent un texte écrit en dur ; en
+/// majuscules, les noms de valeurs de l'aide du CLI.
+const FRENCH_WORDS: &[&str] = &[
+    "de",
+    "des",
+    "du",
+    "le",
+    "la",
+    "les",
+    "un",
+    "une",
+    "et",
+    "est",
+    "pas",
+    "sur",
+    "dans",
+    "pour",
+    "avec",
+    "aux",
+    "au",
+    "ou",
+    "ce",
+    "cette",
+    "ces",
+    "sans",
+    "aucun",
+    "aucune",
+    "fichier",
+    "fichiers",
+    "dossier",
+    "dossiers",
+    "taille",
+    "analyse",
+    "disque",
+    "copie",
+    "corbeille",
+    "erreur",
+    "introuvable",
+    "octet",
+    "octets",
+    "lecteur",
+    "chemin",
+    "FICHIER",
+    "DOSSIER",
+    "TAILLE",
+    "COPIE",
+    "MOTIF",
+    "JOURS",
+];
+
+/// Premier mot français d'un littéral, ou l'unité « o » après un nombre (« 12 o »,
+/// « {} o »). Un mot collé à « - », « _ », « . », « / » ou « \\ » fait partie d'un nom
+/// (option, fichier, chemin) et n'est pas retenu.
+fn french_word(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let joined = |c: Option<&char>| c.is_some_and(|c| matches!(c, '-' | '_' | '.' | '/' | '\\'));
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_alphabetic() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && chars[i].is_alphanumeric() {
+            i += 1;
+        }
+        let word: String = chars[start..i].iter().collect();
+        let before = start.checked_sub(1).and_then(|j| chars.get(j));
+        if joined(before) || joined(chars.get(i)) {
+            continue;
+        }
+        if FRENCH_WORDS.contains(&word.as_str()) {
+            return Some(word);
+        }
+        let number_before = chars[..start]
+            .iter()
+            .rev()
+            .find(|c| **c != ' ')
+            .is_some_and(|c| c.is_ascii_digit() || *c == '}');
+        if word == "o" && number_before {
+            return Some(word);
+        }
+    }
+    None
+}
+
+#[test]
+fn french_words_are_found() {
+    for (text, word) in [
+        ("{:<16}{} ({} o)", Some("o")),
+        ("12 o", Some("o")),
+        ("Taille du dossier", Some("du")),
+        ("--json <FICHIER>", Some("FICHIER")),
+        ("{}{COLON}{err}", None),
+        ("scandisk-preferences.json", None),
+        ("Folder size", None),
+        ("--le-flag", None),
+        ("trash", None),
+    ] {
+        assert_eq!(french_word(text).as_deref(), word, "{text}");
+    }
+}
+
 #[test]
 fn no_french_text_outside_text_rs() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    if !crates.join("scandisk-core/src/text.rs").is_file() {
+        eprintln!(
+            "SKIP   sources absentes (exécutable copié hors du dépôt) : contrôle fait sur l'hôte"
+        );
+        return;
+    }
     let mut files = Vec::new();
     for krate in fs::read_dir(&crates).expect("crates") {
         let src = krate.expect("crate").path().join("src");
@@ -391,6 +505,8 @@ fn no_french_text_outside_text_rs() {
             if let Token::Str(text) = token {
                 if text.chars().any(|c| FRENCH_ONLY.contains(&c)) {
                     found.push(format!("{rel} : {text:?}"));
+                } else if let Some(word) = french_word(&text) {
+                    found.push(format!("{rel} : « {word} » dans {text:?}"));
                 }
             }
         }
