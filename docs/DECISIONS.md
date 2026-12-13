@@ -63,7 +63,7 @@ Format : date — décision — raison — alternatives écartées.
 - Chemins longs : préfixe `\\?\` (et `\\?\UNC\`) ajouté pour les appels FFI ; la bibliothèque standard le gère pour ses propres appels.
 
 ### Limite connue sous Linux : compression btrfs invisible
-- Sur btrfs avec `compress=zstd` (ton cas), `st_blocks` renvoie la taille **non compressée**. La taille allouée affichée est donc celle que donne `du`, pas l'occupation réelle après compression.
+- Sur btrfs avec `compress=zstd`, `st_blocks` renvoie la taille **non compressée**. La taille allouée affichée est donc celle que donne `du`, pas l'occupation réelle après compression.
 - La mesure exacte demanderait les ioctl `FIEMAP` / btrfs (ce que fait `compsize`). C'est à évaluer en phase 7, et c'est plus coûteux.
 
 ### Dépendances
@@ -118,7 +118,7 @@ Format : date — décision — raison — alternatives écartées.
 ### Volumes
 - Linux : `mountinfo`, en ne gardant que les systèmes de fichiers réels ou réseau, hors pseudo-systèmes (`/run` est masqué, sauf `/run/media`).
   - Le type « amovible » vient de sysfs : drapeau `removable` du disque, ou bus USB ou MMC.
-  - La première version supposait « sous `/mnt`, donc amovible », ce qui classait à tort un NVMe interne monté sur `/mnt/nvme`.
+  - La première version supposait « sous `/mnt`, donc amovible », ce qui classait à tort un NVMe interne monté sur `/mnt/data`.
 - Windows : `GetLogicalDriveStringsW`, `GetDriveTypeW`, `GetDiskFreeSpaceExW` et `GetVolumeInformationW`. Les lecteurs optiques vides sont masqués.
 - La liste est construite dans un thread, car un montage réseau injoignable peut bloquer `statvfs` ou `GetDiskFreeSpaceExW`.
 
@@ -549,7 +549,7 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 
 ## Benchmarks
 
-Machine : processeur x86-64 à 8 cœurs (16 threads), NVMe, btrfs avec compression.
+Machine : ordinateur de bureau, processeur 8 cœurs / 16 threads, SSD NVMe, Linux, btrfs avec compression.
 Toutes les mesures sont faites **cache chaud** : vider le cache demande les droits root, à refaire avec `sync; echo 3 | sudo tee /proc/sys/vm/drop_caches`.
 
 | Cible | Entrées | ScanDisk (8 threads) | ScanDisk (1 thread) | `du -sx` |
