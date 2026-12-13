@@ -998,7 +998,7 @@ impl ScanDiskApp {
             return;
         };
         let checked = match &seen {
-            Some(seen) => actions::confirm_target(&session.lock(), id, seen),
+            Some(seen) => actions::confirm_target(&session.lock(), id, seen, &self.options),
             None => Err(text::GUI_TRASH_CHANGED),
         };
         let path = match checked {

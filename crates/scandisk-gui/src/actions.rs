@@ -214,14 +214,16 @@ pub fn open_target(
     Ok(target)
 }
 
-/// Au clic final : la cible est revérifiée, et doit être le même élément (même chemin,
-/// même identité) que celui vérifié à l'ouverture de la confirmation.
+/// Au clic final : la cible est revérifiée comme à l'ouverture de la confirmation (un
+/// dossier est donc réanalysé de nouveau), et doit être le même élément (même chemin,
+/// même identité) que celui vérifié alors.
 pub fn confirm_target(
     tree: &Tree,
     id: NodeId,
     seen: &TrashTarget,
+    options: &ScanOptions,
 ) -> Result<PathBuf, &'static str> {
-    let now = trash_target(tree, id)?;
+    let now = open_target(tree, id, options)?;
     if now == *seen {
         Ok(now.path)
     } else {
@@ -380,6 +382,34 @@ mod tests {
         assert_eq!(opened, Err(text::GUI_TRASH_CHANGED));
     }
 
+    /// Entre l'ouverture de la confirmation et le clic, un fichier arrive dans le dossier
+    /// (même dossier, même identité) : le clic est refusé.
+    #[test]
+    fn a_folder_changed_before_the_click_is_refused() {
+        let base = std::env::temp_dir().join(format!("scandisk-clic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("photos")).expect("création");
+        fs::write(base.join("photos/a.jpg"), b"0123456789").expect("écriture");
+        let options = ScanOptions::default();
+        let tree = scan(
+            &base,
+            &options,
+            &CancelToken::default(),
+            &Progress::default(),
+        )
+        .expect("analyse")
+        .tree;
+        let photos = tree
+            .descendants(NodeId::ROOT)
+            .find(|&id| tree.get(id).name() == "photos")
+            .expect("nœud");
+        let seen = open_target(&tree, photos, &options).expect("cible");
+        fs::write(base.join("photos/nouveau.jpg"), b"012").expect("écriture");
+        let clicked = confirm_target(&tree, photos, &seen, &options);
+        let _ = fs::remove_dir_all(&base);
+        assert_eq!(clicked, Err(text::GUI_TRASH_CHANGED));
+    }
+
     /// Entre l'ouverture de la confirmation et le clic, le fichier est remplacé par un
     /// autre de même taille et de même date : le clic est refusé.
     #[test]
@@ -401,9 +431,12 @@ mod tests {
             .find(|&id| tree.get(id).name() == "g.txt")
             .expect("nœud");
         let seen = trash_target(&tree, g).expect("cible");
-        assert_eq!(confirm_target(&tree, g, &seen), Ok(base.join("g.txt")));
+        assert_eq!(
+            confirm_target(&tree, g, &seen, &ScanOptions::default()),
+            Ok(base.join("g.txt"))
+        );
         same_looking_copy(&base.join("g.txt"), &base.join("g.txt")).expect("copie");
-        let now = confirm_target(&tree, g, &seen);
+        let now = confirm_target(&tree, g, &seen, &ScanOptions::default());
         let _ = fs::remove_dir_all(&base);
         assert_eq!(now, Err(text::GUI_TRASH_CHANGED));
     }
