@@ -577,7 +577,7 @@ pub const COPY_TIME_UNDER_A_MINUTE: &str = "moins d'une minute";
 // --- Nettoyage : ce qui peut partir (D1) ---------------------------------------------------
 
 pub const CLEAN_TEMP: &str = "Fichiers temporaires";
-pub const CLEAN_TEMP_HINT: &str = "Fichiers laissés par Windows et les programmes (dossiers Temp). Le Nettoyage de disque les supprime sans risque ; les fichiers encore ouverts restent en place.";
+pub const CLEAN_TEMP_HINT: &str = "Fichiers laissés par Windows et les programmes (dossiers Temp). Le Nettoyage de disque supprime les fichiers temporaires qui ne sont plus utilisés ; les fichiers encore ouverts restent en place.";
 pub const CLEAN_BROWSERS: &str = "Caches des navigateurs";
 pub const CLEAN_BROWSERS_HINT: &str = "Copies de pages web gardées par Chrome, Edge, Brave et Firefox. Elles se vident dans chaque navigateur : Paramètres › Confidentialité › Effacer les données de navigation › Images et fichiers en cache. Les mots de passe et l'historique ne sont pas touchés.";
 pub const CLEAN_TEAMS: &str = "Cache de Teams";
