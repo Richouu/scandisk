@@ -1,4 +1,4 @@
-//! Écran « Nettoyage » : ce qui peut partir sans risque (D1), par catégorie, avec le
+//! Écran « Nettoyage » : ce qui peut libérer de la place (D1), par catégorie, avec le
 //! total, une explication et l'outil du système qui s'en charge. ScanDisk ne supprime
 //! rien lui-même, à part la corbeille, après confirmation.
 
@@ -159,6 +159,9 @@ impl CleanupView {
             }
         });
         ui.label(egui::RichText::new(text::GUI_CLEAN_INTRO).weak());
+        if let Some(caveat) = cleanup::caveat(&found) {
+            ui.label(egui::RichText::new(caveat).color(ui.visuals().warn_fg_color));
+        }
         ui.add_space(6.0);
 
         let total_width = ui.available_width();

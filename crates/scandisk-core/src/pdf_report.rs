@@ -471,7 +471,7 @@ fn wrap(text: &str, max: f32, size: f32, font: Font) -> Vec<String> {
     lines
 }
 
-/// Recommandations chiffrées (D3) : ce qui peut partir sans risque, et les doublons.
+/// Recommandations chiffrées (D3) : ce qui peut libérer de la place, et les doublons.
 fn recommendations_section(layout: &mut Layout, input: &ReportInput<'_>) {
     let found = cleanup::find(input.tree);
     let wasted = input.duplicates.map_or(0, DuplicateReport::wasted);

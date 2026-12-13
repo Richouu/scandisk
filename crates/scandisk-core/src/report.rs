@@ -654,13 +654,14 @@ mod tests {
             reco < html.find(text::REPORT_FOLDERS).expect("dossiers"),
             "en tête"
         );
-        assert!(html.contains(&format!(
-            "{} 33,0 Ko {} : {} 22,0 Ko, {} 11,0 Ko.",
+        assert!(html.contains(&escape(&format!(
+            "{} 33,0 Ko, {} : {} 22,0 Ko, {} 11,0 Ko. {}",
             text::REPORT_RECO_CAN_FREE,
-            text::REPORT_RECO_SAFELY,
+            text::REPORT_RECO_TO_CHECK,
             text::CLEAN_WINDOWS_OLD,
-            text::CLEAN_TEMP
-        )));
+            text::CLEAN_TEMP,
+            text::CLEAN_NO_GOING_BACK
+        ))));
         assert!(html.contains(&escape(text::CLEAN_WINDOWS_OLD_ACTION)));
         let mut pdf = Vec::new();
         crate::pdf_report::write_pdf(&input, &mut pdf).expect("PDF");

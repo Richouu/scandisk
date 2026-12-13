@@ -1,4 +1,4 @@
-//! « Ce qui peut partir » (D1) : ce qu'on peut libérer sans risque, retrouvé dans
+//! « Ce qui peut partir » (D1) : ce qu'on peut libérer, des pistes à vérifier, retrouvé dans
 //! l'analyse à des emplacements connus (fichiers temporaires, caches, corbeille,
 //! Windows.old…). ScanDisk ne supprime rien lui-même, à part la corbeille : il chiffre,
 //! puis renvoie vers l'outil du système (Nettoyage de disque sous Windows).
@@ -247,20 +247,35 @@ pub fn find(tree: &Tree) -> Vec<Found> {
     found
 }
 
-/// Phrase de tête des recommandations d'un rapport : « Vous pouvez libérer 38 Gio sans
-/// risque : Ancienne installation de Windows 22 Gio, Fichiers temporaires 11 Gio… ».
+/// Phrase de tête des recommandations d'un rapport : « Vous pouvez libérer jusqu'à
+/// 38 Gio, à vérifier avant de supprimer : Ancienne installation de Windows 22 Gio,
+/// Fichiers temporaires 11 Gio… », suivie de la mise en garde de [`caveat`].
 pub fn headline(found: &[Found], units: UnitSystem) -> String {
     let parts: Vec<String> = found
         .iter()
         .map(|f| format!("{} {}", f.category.label(), format_size(f.allocated, units)))
         .collect();
-    format!(
-        "{} {} {} : {}.",
+    let mut line = format!(
+        "{} {}, {} : {}.",
         text::REPORT_RECO_CAN_FREE,
         format_size(total(found), units),
-        text::REPORT_RECO_SAFELY,
+        text::REPORT_RECO_TO_CHECK,
         parts.join(", ")
-    )
+    );
+    if let Some(caveat) = caveat(found) {
+        line.push(' ');
+        line.push_str(caveat);
+    }
+    line
+}
+
+/// Mise en garde quand une piste retire une possibilité de retour en arrière : l'ancienne
+/// installation de Windows ou les points de restauration.
+pub fn caveat(found: &[Found]) -> Option<&'static str> {
+    found
+        .iter()
+        .any(|f| matches!(f.category, Category::WindowsOld | Category::RestorePoints))
+        .then_some(text::CLEAN_NO_GOING_BACK)
 }
 
 /// Total de ce qui peut partir.
@@ -488,6 +503,21 @@ pub(crate) mod tests {
             "{headline}"
         );
         assert!(headline.contains("Corbeille 400 o"), "{headline}");
+    }
+
+    /// Windows.old et les points de restauration sont des pistes à vérifier, pas une
+    /// place à libérer « sans risque » : leur suppression empêche de revenir en arrière.
+    #[test]
+    fn going_back_is_lost_with_windows_old() {
+        let disk = tree(r"C:\", &[("Windows.old/Windows/w", 5000)]);
+        let found = find(&disk);
+        let headline = headline(&found, UnitSystem::Decimal);
+        assert!(!headline.contains("sans risque"), "{headline}");
+        assert!(headline.ends_with(text::CLEAN_NO_GOING_BACK), "{headline}");
+        assert_eq!(caveat(&found), Some(text::CLEAN_NO_GOING_BACK));
+        assert_eq!(caveat(&[]), None);
+        assert!(!text::GUI_CLEAN_TOTAL.contains("sans risque"));
+        assert!(!text::CLI_ARG_CLEANUP.contains("sans risque"));
     }
 
     #[test]

@@ -883,7 +883,7 @@ fn print_copy_issues(out: &mut impl Write, tree: &Tree, view: &View) -> io::Resu
     Ok(())
 }
 
-/// Ce qui peut partir sans risque, par catégorie, avec ses plus gros dossiers.
+/// Ce qui peut libérer de la place, par catégorie, avec ses plus gros dossiers.
 fn print_cleanup(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<()> {
     let found = cleanup::find(tree);
     write!(out, "\n{}", text::CLI_CLEANUP_TITLE)?;
@@ -897,6 +897,9 @@ fn print_cleanup(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<(
         view.size(cleanup::total(&found)),
         text::GUI_CLEAN_TOTAL
     )?;
+    if let Some(caveat) = cleanup::caveat(&found) {
+        writeln!(out, "  {caveat}")?;
+    }
     for entry in &found {
         writeln!(
             out,
