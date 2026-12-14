@@ -11,10 +11,13 @@ skipped=0
 
 # Commandes de remplacement pour simuler une erreur de lecture, même en root : `ls` échoue
 # toujours ; `grep` échoue quand ses arguments contiennent FAIL_ON, sinon il appelle le vrai.
-mkdir -p "$TMP/bin-ls" "$TMP/bin-grep"
-printf '#!/bin/sh\nexit 2\n' > "$TMP/bin-ls/ls"
+mkdir -p "$TMP/bin-ls" "$TMP/bin-grep" "$TMP/bin-sed" "$TMP/bin-sort" "$TMP/bin-sha256sum"
+for tool in ls sed sort sha256sum; do
+    printf '#!/bin/sh\nexit 2\n' > "$TMP/bin-$tool/$tool"
+    chmod +x "$TMP/bin-$tool/$tool"
+done
 printf '#!/bin/sh\ncase " $* " in *"$FAIL_ON"*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v grep)" > "$TMP/bin-grep/grep"
-chmod +x "$TMP/bin-ls/ls" "$TMP/bin-grep/grep"
+chmod +x "$TMP/bin-grep/grep"
 
 fixture() {
     rm -rf "$TMP/src" && mkdir -p "$TMP/src/docs" "$TMP/src/vendor/x"
@@ -86,6 +89,11 @@ FAIL_ON='-vxE'
 expect 'grep en échec sur les notes Markdown : sources refusées' 1
 GUARD_PATH="$TMP/bin-ls:$PATH"
 expect 'ls en échec : sources refusées' 1
+# sed, sort et sha256sum ne servent qu'avec au moins un identifiant trouvé (MFT-1…).
+for tool in sed sort sha256sum; do
+    GUARD_PATH="$TMP/bin-$tool:$PATH"
+    expect "$tool en échec sur les identifiants : sources refusées" 1
+done
 unset GUARD_PATH FAIL_ON
 
 if [ "$failures" -ne 0 ]; then

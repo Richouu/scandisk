@@ -32,10 +32,17 @@ check_sources() {
     matches=$(grep -rIoE --exclude-dir=target --exclude-dir=dist --exclude-dir=.git "$@" \
         '\b[A-Z]{2,8}-[0-9]+\b' "$dir") || status=$?
     [ "$status" -le 1 ] || unreadable "$dir"
+    status=0
+    prefixes=$(printf '%s\n' "$matches" | sed -n 's/.*:\([A-Z]*\)-[0-9]*$/\1/p') || status=$?
+    [ "$status" -eq 0 ] || unreadable "$dir"
+    prefixes=$(printf '%s\n' "$prefixes" | sort -u) || status=$?
+    [ "$status" -eq 0 ] || unreadable "$dir"
     refused=''
-    for prefix in $(printf '%s\n' "$matches" | sed -n 's/.*:\([A-Z]*\)-[0-9]*$/\1/p' | sort -u); do
+    for prefix in $prefixes; do
+        hash=$(printf '%s' "$prefix" | sha256sum | cut -c1-16) || status=$?
+        [ "$status" -eq 0 ] && [ "${#hash}" -eq 16 ] || unreadable "$dir"
         case " $internal_prefixes " in
-        *" $(printf '%s' "$prefix" | sha256sum | cut -c1-16) "*) refused="$refused|$prefix" ;;
+        *" $hash "*) refused="$refused|$prefix" ;;
         esac
     done
     codes=''
