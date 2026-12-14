@@ -1088,6 +1088,8 @@ impl ScanDiskApp {
         if after == before {
             return;
         }
+        // Le bandeau a été mis en forme dans l'ancienne langue : il est retiré.
+        self.message = None;
         self.display_changed();
         if let Some(s) = self.session.as_mut() {
             for input in [&mut s.duplicates.min_size, &mut s.search.min_size] {
@@ -1826,7 +1828,10 @@ fn zoom_controls(ui: &mut egui::Ui) {
         style::set_zoom(&ctx, zoom + style::ZOOM_STEP);
     }
     if ui
-        .add(egui::Button::new(format!("{:.0} %", zoom * 100.0)).frame(false))
+        .add(
+            egui::Button::new(format!("{:.0}{}", zoom * 100.0, text::PERCENT_SIGN.get()))
+                .frame(false),
+        )
         .on_hover_text(text::GUI_ZOOM_RESET.get())
         .clicked()
     {
@@ -3086,7 +3091,12 @@ mod tests {
                 .any(|(_, texts)| texts.iter().any(|t| french(t))),
             "témoin : de l'interface en français"
         );
+        h.app.info(text::GUI_EXPORT_RUNNING.get().to_string());
         h.app.set_language(LanguageChoice::En);
+        assert!(
+            h.app.message.is_none(),
+            "bandeau de l'ancienne langue retiré"
+        );
         assert_eq!(scandisk_core::lang::current(), Lang::En);
         assert_eq!(h.app.prefs.language, Some(LanguageChoice::En));
         assert!(h.app.prefs_dirty_since.is_some(), "choix enregistré");
