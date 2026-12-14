@@ -2,9 +2,9 @@
 
 [English](README.md) · **Français**
 
-Analyse de l'occupation disque pour Linux et Windows, équivalent libre de TreeSize. Priorités, dans l'ordre : exactitude des tailles, rapidité du scan, faible consommation mémoire, puis interface.
+Analyse de l'occupation disque pour Linux et Windows, équivalent libre de TreeSize. Priorités, dans l'ordre : exactitude des tailles, rapidité du scan, faible consommation mémoire, puis interface. L'interface est en français et en anglais (Réglages › Langue, qui suit le système par défaut) ; la ligne de commande suit la langue du système, ou `--lang fr` / `--lang en`.
 
-Version actuelle : **0.4.2** (nouveautés : `CHANGELOG.md`, ou Réglages › Nouveautés dans ScanDisk). Licence : GPL-3.0-or-later.
+Version actuelle : **0.4.2** (nouveautés : `CHANGELOG.fr.md`, ou Réglages › Nouveautés dans ScanDisk). Licence : GPL-3.0-or-later.
 
 ## Fonctions
 
@@ -46,7 +46,7 @@ Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 
 ### Windows 10 et 11 (64 bits)
 
-- **Installateur** `scandisk-0.4.2-windows-x64-setup.exe` (Inno Setup) : double-cliquer sur le fichier, puis suivre l'assistant. ScanDisk apparaît alors dans le menu Démarrer, et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk`.
+- **Installateur** `scandisk-0.4.2-windows-x64-setup.exe` (Inno Setup) : double-cliquer sur le fichier, choisir le français ou l'anglais, puis suivre l'assistant. ScanDisk apparaît alors dans le menu Démarrer, et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk` ; ce marqueur note aussi la langue choisie, que ScanDisk reprend tant qu'aucune autre n'est choisie dans Réglages › Langue.
 - **Version portable, archive** : extraire `scandisk-0.4.2-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis ouvrir `scandisk.exe` dans le sous-dossier `scandisk-0.4.2-windows-x64` créé par l'extraction.
 - **Version portable, exécutable seul** : copier `scandisk-0.4.2-portable.exe` dans un dossier accessible en écriture, puis le lancer directement, sans extraction.
 - Dans les deux versions portables, rien n'est installé. Les préférences sont alors gardées à côté de l'exécutable (`scandisk-preferences.json`). Le détail est dans la section Configuration.

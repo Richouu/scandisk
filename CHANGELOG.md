@@ -1,71 +1,71 @@
-# Nouveautés de ScanDisk
+# What's new in ScanDisk
 
-Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
-puis une ligne « - » par changement.
+This file is shown as is in Settings › What's new: one "##" heading per version, then one
+"-" line per change. French version: CHANGELOG.fr.md.
 
-## 0.4.2 — 13 décembre 2026
+## 0.4.2 — December 13, 2026
 
-- Sous Windows, si ScanDisk ne parvient pas à ouvrir sa fenêtre à cause d'un problème graphique, il réessaie une fois en utilisant le processeur plutôt que la carte graphique. S'il échoue encore, une boîte de dialogue l'explique, au lieu d'une fermeture sans rien dire.
-- Les erreurs qui arrêtent ScanDisk sont signalées dans une boîte de dialogue sous Windows et dans le terminal sous Linux, et notées dans un journal : `crash.log` à côté des préférences, ou `scandisk-crash.log` à côté de l'exécutable en version portable. Sous Windows, le message indique où trouver le journal s'il a pu être créé.
+- On Windows, if ScanDisk cannot open its window because of a graphics problem, it tries once more using the processor instead of the graphics card. If it fails again, a dialog box explains it, instead of closing without a word.
+- Errors that stop ScanDisk are reported in a dialog box on Windows and in the terminal on Linux, and written to a log: `crash.log` next to the preferences, or `scandisk-crash.log` next to the executable in the portable version. On Windows, the message says where to find the log if it could be created.
 
-## 0.4.1 — 13 décembre 2026
+## 0.4.1 — December 13, 2026
 
-- Vider la corbeille : la confirmation annonce le contenu réel (taille et nombre d'éléments) de la corbeille que le système va vider, y compris ce que l'analyse ne montre pas. Sous Windows, c'est la corbeille du lecteur analysé ; sous Linux, celle de la session, dans le dossier personnel et sur les autres disques. Le contenu est mesuré de nouveau au clic sur « Vider » : si la taille ou le nombre d'éléments a changé, le nouveau contenu est présenté et il faut confirmer encore. Sous Linux, une corbeille qui ne peut pas être lue entièrement n'est plus vidée par ScanDisk.
-- Mise à la corbeille : refusée pour un élément vu à travers un lien suivi, qui viserait un fichier hors de l'analyse. À l'ouverture de la confirmation, un dossier est analysé de nouveau. Juste avant d'agir, ScanDisk revérifie le dossier analysé, les dossiers parents et l'élément lui-même. Si ScanDisk détecte un changement depuis l'analyse ou depuis la confirmation, la mise à la corbeille est refusée.
-- `smb://serveur/partage` sous Linux : un sous-dossier du partage monté ailleurs n'est plus pris pour le partage entier.
-- « Libérer de l'espace » (OneDrive) : seuls les éléments reconnus par Windows comme synchronisés peuvent être rendus disponibles uniquement en ligne ; les fichiers purement locaux sont laissés en place. Un dossier hors synchronisation, comme un ancien dossier OneDrive après la dissociation du compte, est refusé avec une explication.
-- Nettoyage, `--cleanup` et rapports : des pistes à vérifier, et non plus de la place à libérer « sans risque ». Une mise en garde accompagne Windows.old et les points de restauration : les supprimer empêche de revenir en arrière.
+- Emptying the Recycle Bin: the confirmation states the real contents (size and number of items) of the bin the system is about to empty, including what the scan does not show. On Windows, this is the Recycle Bin of the scanned drive; on Linux, the session's Trash, in the home folder and on the other disks. The contents are measured again when "Empty" is clicked: if the size or the number of items has changed, the new contents are shown and must be confirmed again. On Linux, a Trash that cannot be read in full is no longer emptied by ScanDisk.
+- Moving to the Recycle Bin: refused for an item seen through a followed link, which would point to a file outside the scan. When the confirmation opens, a folder is scanned again. Just before acting, ScanDisk checks the scanned folder, the parent folders and the item itself once more. If ScanDisk detects a change since the scan or since the confirmation, the move to the Recycle Bin is refused.
+- `smb://server/share` on Linux: a subfolder of the share mounted elsewhere is no longer taken for the whole share.
+- "Free up space" (OneDrive): only items that Windows recognizes as synced can be made online-only; purely local files are left in place. A folder outside sync, such as an old OneDrive folder after the account was unlinked, is refused with an explanation.
+- Cleanup, `--cleanup` and reports: leads to check, and no longer space to free "safely". A warning comes with Windows.old and restore points: deleting them makes it impossible to go back.
 
-## 0.4.0 — 3 décembre 2026
+## 0.4.0 — December 3, 2026
 
-- Nouvel écran Nettoyage : ce qui peut libérer de la place (ancienne installation de Windows, fichiers temporaires, téléchargements de Windows Update, corbeille, caches des navigateurs et de Teams, points de restauration ; sous Linux, ~/.cache, cache des paquets et journal), avec la place libérée et l'outil de Windows à utiliser. Ce sont des pistes à vérifier : supprimer l'ancienne installation de Windows ou les points de restauration empêche de revenir en arrière. ScanDisk ne supprime rien lui-même, sauf la corbeille, après confirmation et seulement sur une analyse en direct. `scandisk --cleanup` l'ouvre directement, y compris sur une analyse enregistrée.
-- Rapports HTML et PDF : une section « Recommandations » en tête, avec la place qu'on peut libérer et la marche à suivre.
-- Sous Windows, le clic droit sur Program Files, Windows.old, les fichiers temporaires ou un dossier OneDrive propose « Désinstaller un programme », « Nettoyage de disque » ou « Libérer de l'espace » (fichiers gardés en ligne seulement).
-- Nouvel écran Migration. Avant la copie : chemins trop longs, fichiers trop gros pour une clé FAT32, noms refusés par OneDrive, et durée de copie estimée vers une clé USB ou par le réseau (débits dans Réglages › Migration). Après la copie : vérification de la copie (taille et date, contenu en option), avec les fichiers manquants, différents, en plus, de casse ou de forme Unicode différente, et les liens à la place de vrais fichiers. `scandisk-cli --verify-copy` sort avec le code 2 si la copie est incomplète.
-- Fichiers OneDrive « en ligne uniquement » : une colonne « En ligne » donne leur taille sous chaque dossier, à côté de ce qui est vraiment sur le disque. Ils ne comptent rien dans la taille allouée, même quand OneDrive est fermé.
-- Santé du disque dans la barre latérale (bonne, à surveiller, mauvaise), avec l'usure du SSD, les heures de fonctionnement, les secteurs défectueux et la température au survol ; une pastille la signale dans la barre réduite. Disques SATA (en administrateur) et NVMe sous Windows, smartctl sous Linux. `scandisk-cli --health` l'ajoute au résumé.
-- Version installée : « Analyser avec ScanDisk » dans le clic droit de l'Explorateur, sur un dossier, le fond d'un dossier ou un lecteur (sous Windows 11, dans « Afficher d'autres options »).
-- Partages réseau : une adresse `smb://serveur/partage` s'ouvre directement (sous Linux, partage déjà ouvert dans le gestionnaire de fichiers), le partage est présenté comme tel, sans part « Non analysé », et il s'analyse sans demande d'élévation.
-- L'infobulle de pagefile.sys, hiberfil.sys, WinSxS, Windows.old et des autres fichiers système de Windows explique ce que c'est et comment les réduire.
-- Carte des tailles : un clic sur un type de la légende met ses fichiers en évidence.
-- Taille allouée exacte des tout petits fichiers rangés dans la MFT (Windows), par exemple ceux de la corbeille.
-- Paquets Linux : libxkbcommon-x11 fait partie des dépendances ; sans elle, ScanDisk ne démarrait pas dans une session X11.
-- En 1024 × 768, l'en-tête de l'anneau passe sur deux lignes au lieu de rogner l'anneau.
+- New Cleanup screen: what can free up space (previous Windows installation, temporary files, Windows Update downloads, Recycle Bin, browser and Teams caches, restore points; on Linux, ~/.cache, package cache and journal), with the space freed and the Windows tool to use. These are leads to check: deleting the previous Windows installation or the restore points makes it impossible to go back. ScanDisk deletes nothing itself, except the Recycle Bin, after confirmation and only on a live scan. `scandisk --cleanup` opens it directly, including on a saved scan.
+- HTML and PDF reports: a "Recommendations" section at the top, with the space that can be freed and the steps to follow.
+- On Windows, right-clicking Program Files, Windows.old, the temporary files or a OneDrive folder offers "Uninstall a program", "Disk Cleanup" or "Free up space" (files kept online only).
+- New Migration screen. Before copying: paths that are too long, files too big for a FAT32 USB stick, names refused by OneDrive, and estimated copy time to a USB stick or over the network (speeds in Settings › Migration). After copying: copy check (size and date, contents as an option), with missing, different and extra files, files differing in case or Unicode form, and links in place of real files. `scandisk-cli --verify-copy` exits with code 2 if the copy is incomplete.
+- OneDrive "online-only" files: an "Online" column gives their size under each folder, next to what is really on the disk. They count for nothing in the allocated size, even when OneDrive is closed.
+- Disk health in the sidebar (good, to watch, bad), with SSD wear, power-on hours, bad sectors and temperature on hover; a dot shows it in the collapsed sidebar. SATA disks (as administrator) and NVMe on Windows, smartctl on Linux. `scandisk-cli --health` adds it to the summary.
+- Installed version: "Scan with ScanDisk" in the Explorer right-click menu, on a folder, the background of a folder or a drive (on Windows 11, under "Show more options").
+- Network shares: a `smb://server/share` address opens directly (on Linux, a share already opened in the file manager), the share is presented as such, without a "Not scanned" part, and it is scanned without asking for elevation.
+- The tooltip of pagefile.sys, hiberfil.sys, WinSxS, Windows.old and the other Windows system files explains what they are and how to shrink them.
+- Treemap: clicking a type in the legend highlights its files.
+- Exact allocated size of very small files stored in the MFT (Windows), such as those in the Recycle Bin.
+- Linux packages: libxkbcommon-x11 is now a dependency; without it, ScanDisk did not start in an X11 session.
+- At 1024 × 768, the ring header wraps onto two lines instead of cropping the ring.
 
-## 0.3.0 — 3 décembre 2026
+## 0.3.0 — December 3, 2026
 
-- Nouvelle présentation, plus sobre. Une barre latérale remplace le ruban : les écrans de l'analyse, les lecteurs avec leur jauge (un clic lance l'analyse) et les dernières analyses enregistrées. En haut, une ligne résume l'analyse avec la barre d'occupation du disque.
-- Les icônes sont dessinées par ScanDisk au lieu d'être des emoji : identiques sous Linux et sous Windows, sans police à installer.
-- L'anneau est en nuances d'une seule couleur, le plus gros dossier ressort seul. La carte des tailles s'affiche à côté, d'un clic dans la barre d'outils.
-- Tableaux plus aérés, dates relatives (« il y a 3 j ») et pastilles pour les éléments particuliers (accès refusé, en ligne uniquement…). Thèmes clair et sombre revus ; tout tient sur un écran de 1366 × 768. Dans une fenêtre de moins de 1200 points de large (fenêtre par défaut d'un écran de 1024 × 768 ou de 1366 × 768), la barre latérale se réduit à ses icônes, libellés au survol. À côté de l'anneau, la colonne de date reste entière ; dans une fenêtre très étroite, elle est masquée au lieu d'être coupée.
-- Types : la plus grosse catégorie s'ouvre d'office, un champ cherche un type ou une extension, et les fichiers sont listés avec leur dossier et leur date.
-- Doublons : la place récupérable en tête. Dans chaque groupe, le plus ancien exemplaire est marqué « À garder » ; les autres ont un bouton Corbeille.
-- Rapports : nom du client en tête des rapports PDF et HTML, aperçu du rapport avant de le produire, et liste des derniers rapports (un clic les ouvre).
-- Les écrans vides s'expliquent : analyse en cours, dossier vide, aucun fichier ne correspond, aucun doublon.
-- Les nouveautés sont dans Réglages › Nouveautés. Après une mise à jour depuis la 0.2.0, l'annonce commence à la 0.2.1 au lieu de reprendre tout le journal.
-- Un fichier de préférences retouché sous Windows (Bloc-notes, PowerShell) et enregistré avec une marque d'ordre des octets est de nouveau lu ; il était ignoré en entier, et tous les réglages revenaient à leur valeur par défaut.
+- New, plainer look. A sidebar replaces the ribbon: the scan screens, the drives with their gauge (one click starts a scan) and the latest saved scans. At the top, one line sums up the scan with the disk usage bar.
+- Icons are drawn by ScanDisk instead of being emoji: identical on Linux and Windows, with no font to install.
+- The ring uses shades of a single color; the biggest folder alone stands out. The treemap is shown next to it, with one click in the toolbar.
+- Airier tables, relative dates ("3 d ago") and badges for special items (access denied, online-only…). Light and dark themes reworked; everything fits on a 1366 × 768 screen. In a window less than 1200 points wide (default window on a 1024 × 768 or 1366 × 768 screen), the sidebar shrinks to its icons, with labels on hover. Next to the ring, the date column stays whole; in a very narrow window, it is hidden instead of being cut off.
+- Types: the biggest category opens by default, a field searches for a type or an extension, and files are listed with their folder and date.
+- Duplicates: the space that can be recovered comes first. In each group, the oldest copy is marked "Keep"; the others have a Recycle Bin button.
+- Reports: client name at the top of PDF and HTML reports, report preview before producing it, and list of the latest reports (one click opens them).
+- Empty screens explain themselves: scan in progress, empty folder, no matching file, no duplicates.
+- What's new is in Settings › What's new. After an update from 0.2.0, the announcement starts at 0.2.1 instead of repeating the whole log.
+- A preferences file edited on Windows (Notepad, PowerShell) and saved with a byte order mark is read again; it was ignored entirely, and every setting went back to its default value.
 
-## 0.2.1 — 2 décembre 2026
+## 0.2.1 — December 2, 2026
 
-- Nom du PC et session de l'utilisateur : la fenêtre, le résumé de la ligne de commande, les rapports HTML et PDF et les exports CSV et JSON indiquent l'ordinateur analysé et la session (avec le nom complet s'il est renseigné), pour savoir à qui appartient le PC. Lancé avec sudo, par un autre compte administrateur ou par SYSTEM, ScanDisk indique la vraie session et le compte utilisé.
-- Une analyse enregistrée garde le PC d'où elle vient : rouverte, exportée ou comparée plus tard, sur un autre PC, elle l'affiche toujours. La comparaison montre les deux postes. Les analyses des versions précédentes s'ouvrent toujours (ordinateur « inconnu ») ; une version précédente de ScanDisk ne peut pas ouvrir celles de la 0.2.1.
-- Aide › Nouveautés : cette liste, affichée une fois après chaque mise à jour.
-- Sur un petit écran (1024 × 768, 1366 × 768), la fenêtre s'ouvre à sa taille au lieu de dépasser. Sa taille et sa position sont gardées d'un lancement à l'autre ; sous Windows, une fenêtre restée sur un écran débranché revient sur l'écran.
-- Ligne de commande : les erreurs s'affichent en français, sans cause répétée (« Erreur : Impossible de lire /x : introuvable »).
-- Corbeille : depuis une analyse enregistrée, la mise à la corbeille est refusée, pour ne jamais supprimer un fichier actuel à partir d'une ancienne analyse.
-- Une analyse enregistrée tronquée ou démesurée est refusée rapidement, sans réserver d'énormes quantités de mémoire.
-- Le bouton Arrêter interrompt aussi le traitement de grands dossiers, sans attendre la fin du lot en cours.
-- Version portable : le test d'écriture du dossier n'écrase plus jamais un fichier existant.
-- Version portable : les préférences d'une ancienne version portable (portable.txt et preferences.json) sont relues.
-- Les préférences sont écrites dans un fichier temporaire puis renommées : jamais de fichier à moitié écrit.
-- Une réinstallation pour l'utilisateur seul garde ses préférences.
+- PC name and user session: the window, the command-line summary, the HTML and PDF reports and the CSV and JSON exports show the scanned computer and the session (with the full name if set), to know whose PC it is. Started with sudo, by another administrator account or by SYSTEM, ScanDisk shows the real session and the account used.
+- A saved scan keeps the PC it comes from: reopened, exported or compared later, on another PC, it still shows it. The comparison shows both computers. Scans from previous versions still open ("unknown" computer); a previous version of ScanDisk cannot open those from 0.2.1.
+- Help › What's new: this list, shown once after each update.
+- On a small screen (1024 × 768, 1366 × 768), the window opens at a size that fits instead of overflowing. Its size and position are kept from one launch to the next; on Windows, a window left on a disconnected screen comes back onto the screen.
+- Command line: errors are shown in French, without a repeated cause.
+- Recycle Bin: from a saved scan, moving to the Recycle Bin is refused, so that a current file is never deleted on the basis of an old scan.
+- A truncated or oversized saved scan is refused quickly, without reserving huge amounts of memory.
+- The Stop button also interrupts the processing of large folders, without waiting for the current batch to finish.
+- Portable version: the folder write test never overwrites an existing file.
+- Portable version: the preferences of an old portable version (portable.txt and preferences.json) are read again.
+- Preferences are written to a temporary file and then renamed: never a half-written file.
+- A reinstallation for the current user only keeps their preferences.
 
-## 0.2.0 — 16 novembre 2026
+## 0.2.0 — November 16, 2026
 
-- Bandeau à onglets, bandeau du disque et diagramme circulaire (dossiers ou types).
-- Rapport PDF, export d'une seule arborescence, arborescence complète dans les rapports.
-- Carte des tailles masquée par défaut ; version portable.
+- Tabbed ribbon, disk banner and pie chart (folders or types).
+- PDF report, export of a single tree, full tree in reports.
+- Treemap hidden by default; portable version.
 
-## 0.1.0 — 11 novembre 2026
+## 0.1.0 — November 11, 2026
 
-- Première version : moteur de scan, interface, carte des tailles, types et âge des fichiers, recherche, doublons, exports, analyses enregistrées, lecture directe de la MFT sous Windows.
+- First version: scan engine, interface, treemap, file types and ages, search, duplicates, exports, saved scans, direct MFT reading on Windows.

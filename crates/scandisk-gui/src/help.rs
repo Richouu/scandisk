@@ -1,11 +1,21 @@
-//! Réglages › Nouveautés : le journal `CHANGELOG.md` (intégré au binaire), annoncé après
-//! chaque mise à jour, comme dans NetScout.
+//! Réglages › Nouveautés : le journal `CHANGELOG.md` (anglais) ou `CHANGELOG.fr.md`
+//! (français), intégrés au binaire, annoncé après chaque mise à jour, comme dans NetScout.
 
 use eframe::egui;
+use scandisk_core::lang::{self, Lang};
 use scandisk_core::text;
 
-const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
+const CHANGELOG_EN: &str = include_str!("../../../CHANGELOG.md");
+const CHANGELOG_FR: &str = include_str!("../../../CHANGELOG.fr.md");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Journal dans la langue de l'interface.
+fn changelog() -> &'static str {
+    match lang::current() {
+        Lang::Fr => CHANGELOG_FR,
+        Lang::En => CHANGELOG_EN,
+    }
+}
 
 /// Une version du journal : son titre et ses changements.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +32,22 @@ pub struct News {
     pub releases: Vec<Release>,
     /// Annonce après une mise à jour : sa fermeture marque la version comme vue.
     pub announcement: bool,
+    /// Versions annoncées (vue, actuelle) : de quoi recomposer l'annonce dans une autre
+    /// langue.
+    range: Option<(String, String)>,
+}
+
+impl News {
+    /// Le même dialogue, recomposé dans la langue de l'interface (après un changement de
+    /// langue).
+    pub fn relocalized(&self) -> News {
+        match &self.range {
+            Some((seen, current)) => {
+                news_since(changelog(), seen, current).unwrap_or_else(|| self.clone())
+            }
+            None => all(),
+        }
+    }
 }
 
 /// Un titre « ## » par version, puis une ligne « - » par changement ; le reste est ignoré.
@@ -88,7 +114,7 @@ fn announcement(changelog: &str, seen: &str, current: &str) -> Option<Vec<Releas
 /// s'il n'y a rien à annoncer ; sinon il l'est à la fermeture du dialogue, pour qu'un
 /// lancement que personne n'a regardé ne fasse pas perdre l'annonce.
 pub fn begin(seen_version: &mut Option<String>, existing_user: bool) -> Option<News> {
-    begin_with(seen_version, existing_user, CHANGELOG, VERSION)
+    begin_with(seen_version, existing_user, changelog(), VERSION)
 }
 
 fn begin_with(
@@ -103,20 +129,24 @@ fn begin_with(
     let seen = seen_version
         .as_deref()
         .or(existing_user.then_some(UNRECORDED_VERSION));
-    let Some((seen, releases)) =
-        seen.and_then(|seen| Some((seen, announcement(changelog, seen, current)?)))
-    else {
+    let news = seen.and_then(|seen| news_since(changelog, seen, current));
+    if news.is_none() {
         *seen_version = Some(current.to_owned());
-        return None;
-    };
+    }
+    news
+}
+
+/// Annonce des versions publiées après `seen`, jusqu'à `current` comprise.
+fn news_since(changelog: &str, seen: &str, current: &str) -> Option<News> {
     Some(News {
         intro: Some(format!(
             "{} {seen}{}",
             text::GUI_NEWS_SINCE.get(),
             text::COLON.get().trim_end()
         )),
-        releases,
+        releases: announcement(changelog, seen, current)?,
         announcement: true,
+        range: Some((seen.to_owned(), current.to_owned())),
     })
 }
 
@@ -124,8 +154,9 @@ fn begin_with(
 pub fn all() -> News {
     News {
         intro: None,
-        releases: parse(CHANGELOG),
+        releases: parse(changelog()),
         announcement: false,
+        range: None,
     }
 }
 
@@ -191,13 +222,49 @@ mod tests {
 
     #[test]
     fn bundled_changelog_starts_with_this_version() {
-        let releases = parse(CHANGELOG);
-        assert!(releases.iter().all(|release| !release.items.is_empty()));
-        let first = releases.first().map(|release| release.title.as_str());
-        assert!(
-            first.is_some_and(|title| title.starts_with(VERSION)),
-            "CHANGELOG.md doit commencer par la version {VERSION}, pas {first:?}"
+        for (name, changelog) in [
+            ("CHANGELOG.md", CHANGELOG_EN),
+            ("CHANGELOG.fr.md", CHANGELOG_FR),
+        ] {
+            let releases = parse(changelog);
+            assert!(releases.iter().all(|release| !release.items.is_empty()));
+            let first = releases.first().map(|release| release.title.as_str());
+            assert!(
+                first.is_some_and(|title| title.starts_with(VERSION)),
+                "{name} doit commencer par la version {VERSION}, pas {first:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn both_changelogs_list_the_same_changes() {
+        let outline = |changelog| -> Vec<(Vec<u64>, usize)> {
+            parse(changelog)
+                .iter()
+                .map(|release| (version_key(&release.title), release.items.len()))
+                .collect()
+        };
+        assert_eq!(outline(CHANGELOG_EN), outline(CHANGELOG_FR));
+    }
+
+    #[test]
+    fn news_follow_a_language_switch() {
+        let _fr = lang::scoped(Lang::Fr);
+        let mut seen = Some("0.2.0".to_owned());
+        let news = begin_with(&mut seen, true, changelog(), "0.3.0").expect("annonce");
+        assert_eq!(parse(CHANGELOG_FR)[3].items, news.releases[0].items);
+        lang::set(Lang::En);
+        let english = news.relocalized();
+        assert!(english.announcement);
+        assert_eq!(titles(&english), ["0.3.0", "0.2.1"]);
+        assert_eq!(english.releases[0].items, parse(CHANGELOG_EN)[3].items);
+        assert_eq!(
+            english.intro.as_deref(),
+            Some("What has changed since version 0.2.0:")
         );
+        let all = all().relocalized();
+        assert_eq!(all.releases, parse(CHANGELOG_EN));
+        assert!(!all.announcement);
     }
 
     const HISTORY: &str = "# Nouveautés\n\n## 0.3.0 — plus tard\n- Trois\n\n## 0.2.1 — 2 décembre\n- Deux-un\n\n## 0.2.0 — 16 novembre\n- Deux\n\n## 0.1.0 — 11 novembre\n- Un\n";
@@ -244,7 +311,8 @@ mod tests {
     fn users_of_0_2_0_are_shown_0_3_0_then_0_2_1() {
         for seen in [None, Some("0.2.0".to_owned())] {
             let mut seen = seen;
-            let news = begin_with(&mut seen, true, CHANGELOG, "0.3.0").unwrap();
+            let _fr = lang::scoped(Lang::Fr);
+            let news = begin_with(&mut seen, true, CHANGELOG_FR, "0.3.0").unwrap();
             assert_eq!(titles(&news), ["0.3.0", "0.2.1"]);
             assert_eq!(
                 news.intro.as_deref(),

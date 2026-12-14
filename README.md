@@ -2,9 +2,9 @@
 
 **English** · [Français](README.fr.md)
 
-Disk usage analyzer for Linux and Windows, a free alternative to TreeSize. Priorities, in this order: accurate sizes, fast scans, low memory use, then the interface. The interface is in French.
+Disk usage analyzer for Linux and Windows, a free alternative to TreeSize. Priorities, in this order: accurate sizes, fast scans, low memory use, then the interface. The interface is in English and French (Settings › Language, which follows the system by default); the command line follows the system language, or `--lang en` / `--lang fr`.
 
-Current version: **0.4.2** (what's new: `CHANGELOG.md`, or Réglages › Nouveautés in ScanDisk). License: GPL-3.0-or-later.
+Current version: **0.4.2** (what's new: `CHANGELOG.md`, or Settings › What's new in ScanDisk). License: GPL-3.0-or-later.
 
 ## Features
 
@@ -16,7 +16,7 @@ Current version: **0.4.2** (what's new: `CHANGELOG.md`, or Réglages › Nouveau
 - Saved scans (`.scandisk`) and comparison of two scans to see what grew.
 - Cleanup: what can free up space (temporary files, caches, Recycle Bin, Windows.old, restore points…). These are leads to check: deleting Windows.old or restore points removes the option to roll back. Follow the suggested action for each item. ScanDisk only deletes files when you confirm that you want to empty the Recycle Bin. Reports start with these recommendations and their sizes.
 - Migration: copy problems (paths too long, files too large for FAT32, names OneDrive refuses), estimated copy time, then checking the copy (`--verify-copy`).
-- OneDrive "online-only" files counted separately, disk health (SMART) in the sidebar, "Analyser avec ScanDisk" (Analyze with ScanDisk) in the Explorer right-click menu (installed version), `smb://server/share` network shares.
+- OneDrive "online-only" files counted separately, disk health (SMART) in the sidebar, "Scan with ScanDisk" in the Explorer right-click menu (installed version), `smb://server/share` network shares.
 
 ### Accuracy rules
 
@@ -46,7 +46,7 @@ Tested on Fedora 44. To uninstall: `sudo dnf remove scandisk`.
 
 ### Windows 10 and 11 (64-bit)
 
-- **Installer** `scandisk-0.4.2-windows-x64-setup.exe` (Inno Setup): double-click the file, then follow the wizard. ScanDisk then appears in the Start menu, and "Analyser avec ScanDisk" in the Explorer right-click menu. The installer adds a marker (`scandisk-installe.txt`) so the installed copy stores its preferences in `%APPDATA%\ScanDisk`.
+- **Installer** `scandisk-0.4.2-windows-x64-setup.exe` (Inno Setup): double-click the file, choose English or French, then follow the wizard. ScanDisk then appears in the Start menu, and "Scan with ScanDisk" in the Explorer right-click menu. The installer adds a marker (`scandisk-installe.txt`) so the installed copy stores its preferences in `%APPDATA%\ScanDisk`; it also records the language chosen, which ScanDisk uses until another one is chosen in Settings › Language.
 - **Portable version, archive**: extract `scandisk-0.4.2-windows-x64.zip` into a folder you can write to (a USB stick works too), then open `scandisk.exe` in the `scandisk-0.4.2-windows-x64` subfolder created by the extraction.
 - **Portable version, single file**: copy `scandisk-0.4.2-portable.exe` into a folder you can write to, then run it directly, with nothing to extract.
 - With either portable version, nothing is installed. The preferences are kept next to the program (`scandisk-preferences.json`). See the Configuration section for details.

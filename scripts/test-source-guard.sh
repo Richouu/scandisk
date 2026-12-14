@@ -24,6 +24,7 @@ fixture() {
     printf '# ScanDisk\n' > "$TMP/src/README.md"
     printf '# ScanDisk\n' > "$TMP/src/README.fr.md"
     printf '## 1.0\n' > "$TMP/src/CHANGELOG.md"
+    printf '## 1.0\n' > "$TMP/src/CHANGELOG.fr.md"
     printf 'MFT-1, GNU-2, UTF-8, ISO-9660, SHA-256\n' > "$TMP/src/docs/DECISIONS.md"
 }
 

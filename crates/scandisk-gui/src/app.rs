@@ -1090,6 +1090,7 @@ impl ScanDiskApp {
         }
         // Le bandeau a été mis en forme dans l'ancienne langue : il est retiré.
         self.message = None;
+        self.news = self.news.as_ref().map(help::News::relocalized);
         self.display_changed();
         if let Some(s) = self.session.as_mut() {
             for input in [&mut s.duplicates.min_size, &mut s.search.min_size] {
@@ -3169,6 +3170,29 @@ mod tests {
         assert!(
             back.iter()
                 .any(|(_, texts)| texts.iter().any(|t| french(t)))
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn open_news_follow_a_language_switch() {
+        use scandisk_core::lang::{Lang, scoped};
+        let _fr = scoped(Lang::Fr);
+        let dir = sample_dir("nouveautes-langue");
+        let mut h = Harness::new(&dir);
+        h.app.news = Some(help::all());
+        h.frame(vec![]);
+        let french = h.app.news.clone().expect("nouveautés");
+        h.app.set_language(LanguageChoice::En);
+        h.frame(vec![]);
+        let english = h.app.news.clone().expect("nouveautés toujours ouvertes");
+        assert_eq!(english.releases.len(), french.releases.len());
+        assert_ne!(english.releases[0].items, french.releases[0].items);
+        assert_eq!(english.releases, help::all().releases);
+        let shown = h.shown_texts();
+        assert!(
+            shown.iter().any(|t| t == &english.releases[0].items[0]),
+            "{shown:?}"
         );
         fs::remove_dir_all(&dir).expect("nettoyage");
     }

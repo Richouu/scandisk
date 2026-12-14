@@ -26,7 +26,7 @@ check_sources() {
     markdown=$(printf '%s\n' "$listing" | grep -E '\.md$') || status=$?
     [ "$status" -le 1 ] || unreadable "$dir"
     status=0
-    internal=$(printf '%s\n' "$markdown" | grep -vxE '(README|README\.fr|CHANGELOG)\.md') || status=$?
+    internal=$(printf '%s\n' "$markdown" | grep -vxE '(README|CHANGELOG)(\.fr)?\.md') || status=$?
     [ "$status" -le 1 ] || unreadable "$dir"
     status=0
     matches=$(grep -rIoE --exclude-dir=target --exclude-dir=dist --exclude-dir=.git "$@" \
