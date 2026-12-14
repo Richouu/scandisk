@@ -409,9 +409,9 @@ impl MigrationView {
             text::GUI_ESTIMATE_SELECTION.get(),
             format_size(chosen.bytes, opts.units),
             format::count(chosen.files),
-            text::GUI_ESTIMATE_FILES.get(),
+            text::plural(chosen.files, &text::FILE_ONE, &text::GUI_ESTIMATE_FILES),
             format::count(chosen.dirs),
-            text::GUI_ESTIMATE_DIRS.get(),
+            text::plural(chosen.dirs, &text::DIR_ONE, &text::GUI_ESTIMATE_DIRS),
         ));
         for (label, rate) in [
             (text::GUI_ESTIMATE_USB.get(), rates[0]),
@@ -541,7 +541,11 @@ impl MigrationView {
             egui::RichText::new(format!(
                 "{verdict} · {} {} · {method}",
                 format::count(check.compared),
-                text::GUI_CHECK_COMPARED.get(),
+                text::plural(
+                    check.compared,
+                    &text::GUI_CHECK_COMPARED_ONE,
+                    &text::GUI_CHECK_COMPARED
+                ),
             ))
             .strong(),
         );

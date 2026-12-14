@@ -539,7 +539,7 @@ impl ScanDiskApp {
                             text::GUI_FREE_UP_DONE.get(),
                             path.display(),
                             format::count(count.marked),
-                            text::GUI_FREE_UP_ITEMS.get(),
+                            text::plural(count.marked, &text::ITEM_ONE, &text::GUI_FREE_UP_ITEMS),
                             text::GUI_FREE_UP_RESCAN.get()
                         ));
                     }
@@ -2006,12 +2006,12 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
             ui.label(format!(
                 "{} {}",
                 format::count(dirs),
-                text::GUI_SUM_DIRS_LOWER.get()
+                text::plural(dirs, &text::DIR_ONE, &text::GUI_SUM_DIRS_LOWER)
             ));
             ui.label(format!(
                 "{} {}",
                 format::count(files),
-                text::GUI_SUM_FILES_LOWER.get()
+                text::plural(files, &text::FILE_ONE, &text::GUI_SUM_FILES_LOWER)
             ));
         });
     });

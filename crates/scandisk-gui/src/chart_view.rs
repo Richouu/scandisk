@@ -611,13 +611,17 @@ fn label_lines(tree: &Tree, placed: &Placed, total: u64, opts: DisplayOptions) -
     let name = match placed.item {
         Item::Folder(SliceKind::Node(id)) => tree.get(id).name().to_string_lossy().into_owned(),
         Item::Folder(SliceKind::Files { count }) => {
-            format!("[{} {}]", format::count(count), text::GUI_CHART_FILES.get())
+            format!(
+                "[{} {}]",
+                format::count(count),
+                text::plural(count, &text::FILE_ONE, &text::GUI_CHART_FILES)
+            )
         }
         Item::Folder(SliceKind::Others { count }) => format!(
             "{} ({} {})",
             text::GUI_CHART_OTHERS.get(),
             format::count(count),
-            text::GUI_CHART_ITEMS.get()
+            text::plural(count, &text::ITEM_ONE, &text::GUI_CHART_ITEMS)
         ),
         Item::Folder(SliceKind::Unscanned) => text::GUI_CHART_UNSCANNED.get().to_string(),
         Item::Folder(SliceKind::Free) => text::GUI_CHART_FREE.get().to_string(),

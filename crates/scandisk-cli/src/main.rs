@@ -422,9 +422,9 @@ fn print_report(
         "{:<16}{} {}, {} {}",
         text::CLI_SUMMARY_CONTENT.get(),
         root.files,
-        text::CLI_FILES.get(),
+        text::plural(u64::from(root.files), &text::FILE_ONE, &text::CLI_FILES),
         root.dirs,
-        text::CLI_DIRS.get()
+        text::plural(u64::from(root.dirs), &text::DIR_ONE, &text::CLI_DIRS)
     )?;
     if args.health {
         let health = match platform::disk_health(tree.root_path()) {
@@ -554,7 +554,11 @@ fn print_copy_check(
         out,
         "  {verdict} · {} {} · {method}",
         scandisk_core::units::format_count(check.compared),
-        text::GUI_CHECK_COMPARED.get()
+        text::plural(
+            check.compared,
+            &text::GUI_CHECK_COMPARED_ONE,
+            &text::GUI_CHECK_COMPARED
+        )
     )?;
     for kind in Mismatch::ALL {
         let items = check.items(kind);
@@ -988,7 +992,7 @@ fn print_copy_time(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result
         text::CLI_COPY_TIME_TITLE.get(),
         view.size(volume.bytes),
         scandisk_core::units::format_count(volume.files),
-        text::GUI_ESTIMATE_FILES.get()
+        text::plural(volume.files, &text::FILE_ONE, &text::GUI_ESTIMATE_FILES)
     )?;
     for (label, rate) in [
         (text::GUI_ESTIMATE_USB.get(), CopyRate::USB3),

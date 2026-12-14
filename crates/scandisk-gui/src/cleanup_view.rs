@@ -251,7 +251,7 @@ impl CleanupView {
                 entry.category.label(),
                 format_size(entry.allocated, opts.units),
                 format::count(entry.files),
-                text::GUI_ESTIMATE_FILES.get()
+                text::plural(entry.files, &text::FILE_ONE, &text::GUI_ESTIMATE_FILES)
             ))
             .strong(),
         );

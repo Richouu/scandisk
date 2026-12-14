@@ -219,6 +219,12 @@ pub static CLI_SUMMARY_DURATION: Tr = Tr::new("Durée", "Duration");
 pub static CLI_SUMMARY_ERRORS: Tr = Tr::new("Erreurs d'accès", "Access errors");
 pub static CLI_FILES: Tr = Tr::new("fichiers", "files");
 pub static CLI_DIRS: Tr = Tr::new("dossiers", "folders");
+/// Singuliers des compteurs (voir [`plural`]).
+pub static FILE_ONE: Tr = Tr::new("fichier", "file");
+pub static DIR_ONE: Tr = Tr::new("dossier", "folder");
+pub static ITEM_ONE: Tr = Tr::new("élément", "item");
+pub static GUI_SEARCH_RESULT_ONE: Tr = Tr::new("fichier correspond", "file matches");
+pub static GUI_CHECK_COMPARED_ONE: Tr = Tr::new("fichier comparé", "file compared");
 pub static CLI_ITEMS_PER_SEC: Tr = Tr::new("éléments/s", "items/s");
 pub static CLI_CANCELLED: Tr = Tr::new(
     "Scan interrompu : résultats partiels.",

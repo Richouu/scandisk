@@ -146,7 +146,11 @@ impl SearchView {
                 egui::RichText::new(format!(
                     "{} {} · {}",
                     format::count(self.result.total.files),
-                    text::GUI_SEARCH_RESULT.get(),
+                    text::plural(
+                        self.result.total.files,
+                        &text::GUI_SEARCH_RESULT_ONE,
+                        &text::GUI_SEARCH_RESULT
+                    ),
                     format_size(found, opts.units),
                 ))
                 .strong()
