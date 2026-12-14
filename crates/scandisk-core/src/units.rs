@@ -249,6 +249,7 @@ mod tests {
         let inputs = [
             "1,000 M",
             "1,5 G",
+            "1,5G",
             "1 Mio",
             "1.5 GB",
             "100M",
@@ -284,6 +285,7 @@ mod tests {
         assert_eq!(format_size_input(1_234_567), "1234567 o");
         let _en = crate::lang::scoped(Lang::En);
         assert_eq!(localize_size_input("1,5 G", Lang::Fr), "1.5 GiB");
+        assert_eq!(localize_size_input("1,5G", Lang::Fr), "1.5 GiB");
         assert_eq!(format_size_input(1_000), "1 kB");
     }
 
