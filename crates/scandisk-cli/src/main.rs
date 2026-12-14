@@ -110,13 +110,13 @@ struct Args {
     no_mft: bool,
     #[arg(long, short, help = text::CLI_ARG_QUIET.get())]
     quiet: bool,
-    #[arg(long, value_name = "fr|en", value_parser = ["fr", "en"], help = text::CLI_ARG_LANG.get())]
+    #[arg(long, value_name = "fr|en", value_parser = ["fr", "en"], ignore_case = true, help = text::CLI_ARG_LANG.get())]
     lang: Option<String>,
 }
 
 /// Langue demandée par `--lang fr|en` (ou `--lang=en`), lue avant clap pour que l'aide
-/// et les erreurs d'arguments soient déjà dans cette langue. Mêmes valeurs exactes que
-/// clap : une valeur absente ou refusée par clap (« FR », « de », « -- ») ou une option
+/// et les erreurs d'arguments soient déjà dans cette langue. Mêmes valeurs que clap,
+/// casse indifférente (« EN ») : une valeur absente ou refusée (« de », « -- ») ou une option
 /// répétée donnent `None`, puis clap signale l'erreur.
 fn language_arg(args: &[OsString]) -> Option<Lang> {
     let mut args = args.iter().skip(1).map(|arg| arg.to_str().unwrap_or(""));
@@ -134,10 +134,11 @@ fn language_arg(args: &[OsString]) -> Option<Lang> {
         if found.is_some() {
             return None;
         }
+        let value = value?;
         found = Some(
             Lang::ALL
                 .into_iter()
-                .find(|lang| Some(lang.code()) == value)?,
+                .find(|lang| lang.code().eq_ignore_ascii_case(value))?,
         );
     }
     found
@@ -1096,8 +1097,9 @@ mod tests {
         assert_eq!(parsed.lang.as_deref(), Some("en"));
         assert!(Args::try_parse_from(args(&["scandisk-cli", "--lang", "de", "."])).is_err());
         // La prélecture ne choisit une langue que si clap accepte la même valeur.
-        let cases: [&[&str]; 9] = [
+        let cases: [&[&str]; 10] = [
             &[".", "--lang=FR"],
+            &["--lang", "EN", "."],
             &["--lang", " en ", "."],
             &["--lang", "--", "--lang=en", "."],
             &["--lang"],
