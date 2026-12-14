@@ -41,7 +41,8 @@ Open a terminal (PowerShell) in the folder that holds scandisk-cli.exe, then:
   .\scandisk-cli.exe C:\Users --pdf report.pdf --full-tree
   .\scandisk-cli.exe C:\ --save before.scandisk
   .\scandisk-cli.exe C:\ --compare before.scandisk
-  .\scandisk-cli.exe \\server\share --top 20   (or smb://server/share)
+  .\scandisk-cli.exe \\server\share --top 20
+  .\scandisk-cli.exe smb://server/share --top 20
   .\scandisk-cli.exe --help
 
 Preferences: next to scandisk.exe in the portable version (scandisk-preferences.json),

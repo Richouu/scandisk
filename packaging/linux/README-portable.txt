@@ -32,5 +32,7 @@ Command-line examples
   ./scandisk-cli / --depth 1 --top 20
   ./scandisk-cli /home --pdf report.pdf --full-tree
   ./scandisk-cli /srv --duplicates --html report.html
-  ./scandisk-cli smb://nas/photos    (share already opened in the file manager)
+  ./scandisk-cli smb://nas/photos
   ./scandisk-cli --help
+
+An smb:// address works once the share is open in the file manager.

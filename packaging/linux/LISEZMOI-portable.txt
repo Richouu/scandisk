@@ -32,5 +32,8 @@ Exemples en ligne de commande
   ./scandisk-cli / --depth 1 --top 20
   ./scandisk-cli /home --pdf rapport.pdf --full-tree
   ./scandisk-cli /srv --duplicates --html rapport.html
-  ./scandisk-cli smb://nas/photos    (partage déjà ouvert dans le gestionnaire de fichiers)
+  ./scandisk-cli smb://nas/photos
   ./scandisk-cli --help
+
+Une adresse smb:// fonctionne une fois le partage ouvert dans le gestionnaire de
+fichiers.
