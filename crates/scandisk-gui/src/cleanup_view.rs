@@ -356,11 +356,11 @@ impl CleanupView {
             text::GUI_CLEAN_EMPTY_CONFIRM.get(),
             format_size(contents.bytes, opts.units),
             format::count(contents.items),
-            if contents.items == 1 {
-                text::GUI_CLEAN_ITEM.get()
-            } else {
-                text::GUI_CLEAN_ITEMS.get()
-            }
+            text::plural(
+                contents.items,
+                &text::GUI_CLEAN_ITEM,
+                &text::GUI_CLEAN_ITEMS
+            )
         );
         ui.label(egui::RichText::new(&question).strong());
         ui.label(

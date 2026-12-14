@@ -531,7 +531,11 @@ impl ScanDiskApp {
                             notes.push(format!(
                                 "{} {}",
                                 format::count(count.skipped),
-                                text::GUI_FREE_UP_ITEMS_SKIPPED.get()
+                                text::plural(
+                                    count.skipped,
+                                    &text::GUI_FREE_UP_ITEMS_SKIPPED_ONE,
+                                    &text::GUI_FREE_UP_ITEMS_SKIPPED
+                                )
                             ));
                         }
                         let notes = if notes.is_empty() {
@@ -1146,12 +1150,16 @@ impl ScanDiskApp {
                 ui.label(format!(
                     "{what} · {} {} · {} · {} {} · {} {}",
                     format::count(p.files + p.dirs),
-                    text::GUI_STATUS_ITEMS.get(),
+                    text::plural(p.files + p.dirs, &text::ITEM_ONE, &text::GUI_STATUS_ITEMS),
                     format_size(p.bytes, self.display.units),
                     format::count(p.items_per_sec() as u64),
                     text::GUI_STATUS_PER_SEC.get(),
                     format::count(p.errors),
-                    text::GUI_STATUS_ERRORS.get(),
+                    text::plural(
+                        p.errors,
+                        &text::GUI_STATUS_ERROR_ONE,
+                        &text::GUI_STATUS_ERRORS
+                    ),
                 ));
                 ui.add(
                     egui::Label::new(egui::RichText::new(p.current_path.to_string_lossy()).weak())
@@ -2003,7 +2011,11 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
                             ui.label(format!(
                                 "… {} {}",
                                 paths.len() - ERRORS_LISTED,
-                                text::GUI_ERRORS_MORE.get()
+                                text::plural(
+                                    (paths.len() - ERRORS_LISTED) as u64,
+                                    &text::GUI_ERRORS_MORE_ONE,
+                                    &text::GUI_ERRORS_MORE
+                                )
                             ));
                         }
                     });

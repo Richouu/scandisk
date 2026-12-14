@@ -243,7 +243,11 @@ impl TypesView {
                         format_size(stats.total.size(opts.basis), opts.units),
                         text::GUI_TYPES_SPREAD.get(),
                         stats.categories.len(),
-                        text::GUI_TYPES_COUNT.get()
+                        text::plural(
+                            stats.categories.len() as u64,
+                            &text::TYPE_ONE,
+                            &text::GUI_TYPES_COUNT
+                        )
                     ))
                     .weak(),
                 );

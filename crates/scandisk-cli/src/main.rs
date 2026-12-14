@@ -356,7 +356,7 @@ fn print_progress(p: &ProgressSnapshot, view: &View) {
     eprint!(
         "\r\x1b[2K{} {} · {} · {:.0} {} · {}",
         p.files + p.dirs,
-        text::CLI_PROGRESS_ITEMS.get(),
+        text::plural(p.files + p.dirs, &text::ITEM_ONE, &text::CLI_PROGRESS_ITEMS),
         view.size(p.bytes),
         p.items_per_sec(),
         text::CLI_ITEMS_PER_SEC.get(),
@@ -599,7 +599,11 @@ fn print_copy_check(
                 out,
                 "    … {} {}",
                 items.len() - COPY_ISSUES_SHOWN,
-                text::CLI_COPY_MORE.get()
+                text::plural(
+                    (items.len() - COPY_ISSUES_SHOWN) as u64,
+                    &text::CLI_COPY_MORE_ONE,
+                    &text::CLI_COPY_MORE
+                )
             )?;
         }
     }
@@ -834,13 +838,26 @@ fn print_duplicates(
         view.size(report.wasted()),
         text::CLI_DUP_RECOVERABLE.get(),
         report.read_partial,
-        text::CLI_DUP_READ.get(),
+        text::plural(
+            report.read_partial,
+            &text::CLI_DUP_READ_ONE,
+            &text::CLI_DUP_READ
+        ),
         report.read_full,
         text::CLI_DUP_READ_FULL.get(),
         decimal_point(format!("{:.1}", start.elapsed().as_secs_f64()))
     )?;
     if report.errors > 0 {
-        writeln!(out, "  {} {}", report.errors, text::CLI_DUP_SKIPPED.get())?;
+        writeln!(
+            out,
+            "  {} {}",
+            report.errors,
+            text::plural(
+                report.errors,
+                &text::CLI_DUP_SKIPPED_ONE,
+                &text::CLI_DUP_SKIPPED
+            )
+        )?;
     }
     let shown = args.top.max(1);
     for group in report.groups.iter().take(shown) {
@@ -861,7 +878,11 @@ fn print_duplicates(
             out,
             "\n… {} {}",
             report.groups.len() - shown,
-            text::CLI_DUP_MORE.get()
+            text::plural(
+                (report.groups.len() - shown) as u64,
+                &text::CLI_DUP_MORE_ONE,
+                &text::CLI_DUP_MORE
+            )
         )?;
     }
     Ok(report)
@@ -943,7 +964,11 @@ fn print_copy_issues(out: &mut impl Write, tree: &Tree, view: &View) -> io::Resu
                 out,
                 "    … {} {}",
                 items.len() - COPY_ISSUES_SHOWN,
-                text::CLI_COPY_MORE.get()
+                text::plural(
+                    (items.len() - COPY_ISSUES_SHOWN) as u64,
+                    &text::CLI_COPY_MORE_ONE,
+                    &text::CLI_COPY_MORE
+                )
             )?;
         }
     }
@@ -987,7 +1012,11 @@ fn print_cleanup(out: &mut impl Write, tree: &Tree, view: &View) -> io::Result<(
                 out,
                 "               … {} {}",
                 entry.items.len() - CLEANUP_SHOWN,
-                text::CLI_COPY_MORE.get()
+                text::plural(
+                    (entry.items.len() - CLEANUP_SHOWN) as u64,
+                    &text::CLI_COPY_MORE_ONE,
+                    &text::CLI_COPY_MORE
+                )
             )?;
         }
     }
@@ -1040,7 +1069,11 @@ fn print_top(
             out,
             "\n{} {} {}",
             result.total.files,
-            text::CLI_FILTER_MATCHES.get(),
+            text::plural(
+                result.total.files,
+                &text::CLI_FILTER_MATCHES_ONE,
+                &text::CLI_FILTER_MATCHES
+            ),
             view.size(result.total.size(view.sort))
         )?;
     }

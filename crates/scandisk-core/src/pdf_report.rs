@@ -662,7 +662,11 @@ fn errors_section(layout: &mut Layout, input: &ReportInput<'_>) {
         let more = format!(
             "… {} {}",
             errors.len() - MAX_ERRORS,
-            text::GUI_ERRORS_MORE.get()
+            text::plural(
+                (errors.len() - MAX_ERRORS) as u64,
+                &text::GUI_ERRORS_MORE_ONE,
+                &text::GUI_ERRORS_MORE
+            )
         );
         layout
             .doc

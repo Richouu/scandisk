@@ -162,7 +162,11 @@ impl SearchView {
                     format_percent(found, whole),
                     text::GUI_SEARCH_OF_TOTAL.get(),
                     format::count(self.result.largest.len() as u64),
-                    text::GUI_SEARCH_SHOWN.get()
+                    text::plural(
+                        self.result.largest.len() as u64,
+                        &text::GUI_SEARCH_SHOWN_ONE,
+                        &text::GUI_SEARCH_SHOWN
+                    )
                 ))
                 .weak(),
             );

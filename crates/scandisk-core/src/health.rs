@@ -63,11 +63,7 @@ impl DiskHealth {
             ));
         }
         if let Some(bad) = self.bad_sectors {
-            let label = if bad > 1 {
-                text::HEALTH_BAD_SECTORS.get()
-            } else {
-                text::HEALTH_BAD_SECTOR.get()
-            };
+            let label = text::plural(bad, &text::HEALTH_BAD_SECTOR, &text::HEALTH_BAD_SECTORS);
             parts.push(format!("{} {label}", format_count(bad)));
         }
         if let Some(temperature) = self.temperature {

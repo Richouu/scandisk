@@ -218,7 +218,11 @@ impl DuplicatesView {
                     text::GUI_DUP_INTRO.get(),
                     text::GUI_DUP_NOTE.get(),
                     format::count(report.read_partial),
-                    text::GUI_DUP_READ.get(),
+                    text::plural(
+                        report.read_partial,
+                        &text::GUI_DUP_READ_ONE,
+                        &text::GUI_DUP_READ
+                    ),
                     format::count(report.read_full),
                     text::GUI_DUP_READ_FULL.get(),
                     format::duration(std::time::Duration::from_secs_f64(self.elapsed))
@@ -227,7 +231,11 @@ impl DuplicatesView {
                     detail.push_str(&format!(
                         " · {} {}",
                         format::count(report.errors),
-                        text::GUI_DUP_SKIPPED.get()
+                        text::plural(
+                            report.errors,
+                            &text::GUI_DUP_SKIPPED_ONE,
+                            &text::GUI_DUP_SKIPPED
+                        )
                     ));
                 }
                 (groups, wasted, detail)

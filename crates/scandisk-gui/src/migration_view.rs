@@ -495,7 +495,7 @@ impl MigrationView {
                     "{}{COLON}{} {}",
                     text::GUI_CHECK_SCANNING.get(),
                     format::count(p.files + p.dirs),
-                    text::GUI_CHECK_ITEMS.get()
+                    text::plural(p.files + p.dirs, &text::ITEM_ONE, &text::GUI_CHECK_ITEMS)
                 )
             } else {
                 format!(
@@ -707,7 +707,7 @@ fn entries(ui: &mut egui::Ui, kind: Mismatch, items: &[Entry], opts: DisplayOpti
                 format!(
                     "{size} · {} {}",
                     format::count(s.files),
-                    text::GUI_ESTIMATE_FILES.get()
+                    text::plural(s.files, &text::FILE_ONE, &text::GUI_ESTIMATE_FILES)
                 )
             } else {
                 size
@@ -745,7 +745,11 @@ fn entries(ui: &mut egui::Ui, kind: Mismatch, items: &[Entry], opts: DisplayOpti
                     egui::RichText::new(format!(
                         "… {} {}",
                         format::count((items.len() - CHECK_ROWS_SHOWN) as u64),
-                        text::CLI_COPY_MORE.get()
+                        text::plural(
+                            (items.len() - CHECK_ROWS_SHOWN) as u64,
+                            &text::CLI_COPY_MORE_ONE,
+                            &text::CLI_COPY_MORE
+                        )
                     ))
                     .weak(),
                 );

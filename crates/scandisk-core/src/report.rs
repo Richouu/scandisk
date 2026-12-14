@@ -546,7 +546,11 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
                 w,
                 "<li>… {} {}</li>",
                 errors.len() - MAX_ERRORS,
-                text::GUI_ERRORS_MORE.get()
+                text::plural(
+                    (errors.len() - MAX_ERRORS) as u64,
+                    &text::GUI_ERRORS_MORE_ONE,
+                    &text::GUI_ERRORS_MORE
+                )
             )?;
         }
         writeln!(w, "</ul>")?;

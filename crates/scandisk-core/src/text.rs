@@ -223,6 +223,7 @@ pub static CLI_DIRS: Tr = Tr::new("dossiers", "folders");
 pub static FILE_ONE: Tr = Tr::new("fichier", "file");
 pub static DIR_ONE: Tr = Tr::new("dossier", "folder");
 pub static ITEM_ONE: Tr = Tr::new("élément", "item");
+pub static TYPE_ONE: Tr = Tr::new("type", "type");
 pub static GUI_SEARCH_RESULT_ONE: Tr = Tr::new("fichier correspond", "file matches");
 pub static GUI_CHECK_COMPARED_ONE: Tr = Tr::new("fichier comparé", "file compared");
 pub static CLI_ITEMS_PER_SEC: Tr = Tr::new("éléments/s", "items/s");
@@ -310,6 +311,7 @@ pub static GUI_STATUS_CANCELLED: Tr =
 pub static GUI_STATUS_ITEMS: Tr = Tr::new("éléments", "items");
 pub static GUI_STATUS_PER_SEC: Tr = Tr::new("él./s", "items/s");
 pub static GUI_STATUS_ERRORS: Tr = Tr::new("erreurs d'accès", "access errors");
+pub static GUI_STATUS_ERROR_ONE: Tr = Tr::new("erreur d'accès", "access error");
 
 pub static GUI_MENU_REVEAL: Tr = Tr::new(
     "Afficher dans le gestionnaire de fichiers",
@@ -502,6 +504,7 @@ pub static GUI_ERRORS_TOOLTIP: Tr = Tr::new(
     "Items that could not be accessed (insufficient permissions):",
 );
 pub static GUI_ERRORS_MORE: Tr = Tr::new("autres", "more");
+pub static GUI_ERRORS_MORE_ONE: Tr = Tr::new("autre", "more");
 pub static GUI_TYPES_SHARE_TOOLTIP: Tr = Tr::new("du total", "of the total");
 pub static GUI_VOLUME_ALSO: Tr = Tr::new("Aussi :", "Also:");
 pub static GUI_ZOOM_IN: Tr = Tr::new(
@@ -642,6 +645,7 @@ pub static CLI_VERIFY_FAILED: Tr =
     Tr::new("Impossible d'analyser la copie", "Cannot scan the copy");
 pub static CLI_COPY_NONE: Tr = Tr::new("aucun", "none");
 pub static CLI_COPY_MORE: Tr = Tr::new("autres", "more");
+pub static CLI_COPY_MORE_ONE: Tr = Tr::new("autre", "more");
 pub static CLI_ARG_PATTERN: Tr = Tr::new(
     "Ne lister (--top) que les fichiers dont le nom correspond : *.log, IMG_????.jpg, *.pst;*.ost…",
     "Only list (--top) files whose name matches: *.log, IMG_????.jpg, *.pst;*.ost…",
@@ -665,6 +669,10 @@ pub static CLI_AGES_TITLE: Tr = Tr::new(
 pub static CLI_FILTER_MATCHES: Tr = Tr::new(
     "fichiers correspondent au filtre, pour",
     "files match the filter, for",
+);
+pub static CLI_FILTER_MATCHES_ONE: Tr = Tr::new(
+    "fichier correspond au filtre, pour",
+    "file matches the filter, for",
 );
 pub static CLI_ERR_SIZE: Tr = Tr::new(
     "taille invalide (exemples : 100M, 2G, 500Ko)",
@@ -712,6 +720,7 @@ pub static GUI_SEARCH_CLEAR: Tr = Tr::new("Effacer les filtres", "Clear filters"
 pub static GUI_SEARCH_RESULT: Tr = Tr::new("fichiers correspondent", "files match");
 pub static GUI_SEARCH_OF_TOTAL: Tr = Tr::new("de l'analyse", "of the scan");
 pub static GUI_SEARCH_SHOWN: Tr = Tr::new("plus gros affichés", "largest shown");
+pub static GUI_SEARCH_SHOWN_ONE: Tr = Tr::new("plus gros affiché", "largest shown");
 pub static GUI_DATE_ANY: Tr = Tr::new("N'importe quand", "Any time");
 pub static GUI_DATE_NEWER_MONTH: Tr = Tr::new("Il y a moins d'un mois", "Less than a month ago");
 pub static GUI_DATE_NEWER_6M: Tr = Tr::new("Il y a moins de 6 mois", "Less than 6 months ago");
@@ -744,15 +753,27 @@ pub static CLI_DUP_READ: Tr = Tr::new(
     "fichiers comparés sur leurs 64 premiers Kio",
     "files checked by reading the first 64 KiB",
 );
+pub static CLI_DUP_READ_ONE: Tr = Tr::new(
+    "fichier comparé sur ses 64 premiers Kio",
+    "file checked by reading the first 64 KiB",
+);
 pub static CLI_DUP_READ_FULL: Tr = Tr::new("en entier", "in full");
 pub static CLI_DUP_SKIPPED: Tr = Tr::new(
     "ignorés (illisibles ou modifiés depuis le scan)",
+    "skipped (unreadable or modified since the scan)",
+);
+pub static CLI_DUP_SKIPPED_ONE: Tr = Tr::new(
+    "ignoré (illisible ou modifié depuis le scan)",
     "skipped (unreadable or modified since the scan)",
 );
 pub static CLI_DUP_COPIES: Tr = Tr::new("exemplaires de", "copies of");
 pub static CLI_DUP_MORE: Tr = Tr::new(
     "autres groupes (augmenter --top pour les voir)",
     "more groups (increase --top to see them)",
+);
+pub static CLI_DUP_MORE_ONE: Tr = Tr::new(
+    "autre groupe (augmenter --top pour le voir)",
+    "more group (increase --top to see it)",
 );
 pub static GUI_DUP_INTRO: Tr = Tr::new(
     "Les fichiers de même taille sont comparés sur leurs 64 premiers Kio, puis en entier s'ils coïncident encore (empreinte BLAKE3). Lecture seule : rien n'est modifié.",
@@ -788,9 +809,17 @@ pub static GUI_DUP_READ: Tr = Tr::new(
     "fichiers comparés sur leurs 64 premiers Kio",
     "files checked by reading the first 64 KiB",
 );
+pub static GUI_DUP_READ_ONE: Tr = Tr::new(
+    "fichier comparé sur ses 64 premiers Kio",
+    "file checked by reading the first 64 KiB",
+);
 pub static GUI_DUP_READ_FULL: Tr = Tr::new("en entier", "in full");
 pub static GUI_DUP_SKIPPED: Tr = Tr::new(
     "ignorés (illisibles ou modifiés depuis l'analyse)",
+    "skipped (unreadable or modified since the scan)",
+);
+pub static GUI_DUP_SKIPPED_ONE: Tr = Tr::new(
+    "ignoré (illisible ou modifié depuis l'analyse)",
     "skipped (unreadable or modified since the scan)",
 );
 pub static GUI_DUP_KEEP: Tr = Tr::new("À garder", "Keep");
@@ -1384,6 +1413,10 @@ pub static GUI_FREE_UP_ITEMS_SKIPPED: Tr = Tr::new(
     "hors synchronisation, laissés tels quels",
     "not synced, left as they are",
 );
+pub static GUI_FREE_UP_ITEMS_SKIPPED_ONE: Tr = Tr::new(
+    "hors synchronisation, laissé tel quel",
+    "not synced, left as it is",
+);
 pub static FREE_UP_NOT_SYNCED: Tr = Tr::new(
     "ce dossier n'est pas synchronisé par OneDrive (ni par un autre service en ligne). Rien n'y est gardé en ligne, il n'y a rien à libérer.",
     "this folder is not synced by OneDrive (or by another online service). Nothing in it is kept online, so there is nothing to free up.",
@@ -1581,6 +1614,10 @@ pub static GUI_REPORT_PREVIEW_NO_DUPLICATES: Tr = Tr::new(
 pub static GUI_REPORT_ANALYSED: Tr = Tr::new("analysés", "scanned");
 pub static GUI_REPORT_PREVIEW_ERRORS: Tr = Tr::new(
     "listés à la fin du rapport",
+    "listed at the end of the report",
+);
+pub static GUI_REPORT_PREVIEW_ERRORS_ONE: Tr = Tr::new(
+    "listé à la fin du rapport",
     "listed at the end of the report",
 );
 pub static GUI_EXPORT_SCOPE_ALL: Tr = Tr::new("Toute l'analyse", "Whole scan");

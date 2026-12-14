@@ -595,7 +595,11 @@ impl ScanDiskApp {
                         ui.label(format!(
                             "{} · {}",
                             format::count(errors),
-                            text::GUI_REPORT_PREVIEW_ERRORS.get()
+                            text::plural(
+                                errors,
+                                &text::GUI_REPORT_PREVIEW_ERRORS_ONE,
+                                &text::GUI_REPORT_PREVIEW_ERRORS
+                            )
                         ));
                     }
                 }

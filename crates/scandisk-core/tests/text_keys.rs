@@ -15,6 +15,7 @@ const SAME_IN_BOTH: &[&str] = &[
     "GUI_MENU_OPTIONS",
     "CAT_DOCUMENT",
     "GUI_TYPES_COUNT",
+    "TYPE_ONE",
     "GUI_COL_TYPE",
     "GUI_CHART_MODE_TYPES",
     "GUI_CHART_TYPES_WORD",
@@ -489,6 +490,98 @@ fn french_words_are_found() {
     ] {
         assert_eq!(french_word(text).as_deref(), word, "{text}");
     }
+}
+
+/// Arguments d'un appel, séparés par les virgules hors parenthèses.
+fn call_arguments(src: &str) -> Vec<String> {
+    let (mut depth, mut args, mut current) = (0usize, Vec::new(), String::new());
+    for c in src.chars() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => break,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                args.push(current.trim().to_owned());
+                current.clear();
+                continue;
+            }
+            _ => {}
+        }
+        current.push(c);
+    }
+    if !current.trim().is_empty() {
+        args.push(current.trim().to_owned());
+    }
+    args
+}
+
+/// Un texte au pluriel qui suit un nombre passe toujours par `text::plural` : un appel
+/// direct à `.get()` écrirait « 1 fichiers » ou « 1 files ».
+#[test]
+fn plural_texts_always_go_through_plural() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    if !crates.join("scandisk-core/src/text.rs").is_file() {
+        eprintln!(
+            "SKIP   sources absentes (exécutable copié hors du dépôt) : contrôle fait sur l'hôte"
+        );
+        return;
+    }
+    let mut files = Vec::new();
+    for krate in fs::read_dir(&crates).expect("crates") {
+        let src = krate.expect("crate").path().join("src");
+        if src.is_dir() {
+            rust_sources(&src, &mut files);
+        }
+    }
+    let sources: Vec<(String, String)> = files
+        .iter()
+        .map(|path| {
+            let src = fs::read_to_string(path).expect("source");
+            (
+                path.to_string_lossy().into_owned(),
+                code_without_tests(&src).to_owned(),
+            )
+        })
+        .collect();
+    let mut many = std::collections::BTreeSet::new();
+    for (_, src) in &sources {
+        for (start, _) in src.match_indices("plural(") {
+            let args = call_arguments(&src[start + "plural(".len()..]);
+            if let [_, _, word] = args.as_slice() {
+                let key = word.trim_start_matches('&').trim_start_matches("text::");
+                if !key.contains(':') {
+                    many.insert(key.to_owned());
+                }
+            }
+        }
+    }
+    for key in [
+        "CLI_FILTER_MATCHES",
+        "GUI_STATUS_ERRORS",
+        "GUI_ERRORS_MORE",
+        "CLI_COPY_MORE",
+        "GUI_SEARCH_SHOWN",
+        "CLI_DUP_MORE",
+        "CLI_DUP_SKIPPED",
+        "GUI_DUP_READ",
+    ] {
+        assert!(many.contains(key), "{key} doit passer par text::plural");
+    }
+    let mut found = Vec::new();
+    for (path, src) in &sources {
+        for key in &many {
+            for call in [format!("text::{key}.get()"), format!(" {key}.get()")] {
+                if src.contains(&call) {
+                    found.push(format!("{path} : {call}"));
+                }
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "nombre suivi d'un texte au pluriel sans text::plural :\n{}",
+        found.join("\n")
+    );
 }
 
 #[test]

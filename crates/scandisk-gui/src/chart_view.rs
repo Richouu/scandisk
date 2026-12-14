@@ -630,7 +630,7 @@ fn label_lines(tree: &Tree, placed: &Placed, total: u64, opts: DisplayOptions) -
             "{} ({} {})",
             text::GUI_CHART_OTHER_TYPES.get(),
             format::count(count),
-            text::GUI_CHART_TYPES_WORD.get()
+            text::plural(count, &text::TYPE_ONE, &text::GUI_CHART_TYPES_WORD)
         ),
     };
     let value = format!(
