@@ -3,6 +3,14 @@
 This file is shown as is in Settings › What's new: one "##" heading per version, then one
 "-" line per change. French version: CHANGELOG.fr.md.
 
+## 0.5.0 — December 14, 2026
+
+- ScanDisk is now available in English as well as French: menus, messages, errors, HTML and PDF reports, CSV export and this list. Settings › Language offers System (the default: French for a French system, English otherwise), Français and English; the change applies at once, without restarting.
+- The Windows installer asks for English or French. ScanDisk then starts in that language, until another one is chosen in Settings › Language. README.txt, in English, comes with LISEZMOI.txt.
+- The command line follows the system language; `--lang en` or `--lang fr` sets it. Exit codes and the JSON export (keys and values) do not change, so scripts that read them keep working. The text output and the CSV export follow the language: in English, the CSV uses commas between columns; `--lang fr` keeps them in French.
+- Sizes typed in (minimum size for duplicates and for search) are read the way the language writes them, "1.5 GB" in English and "1,5 Go" in French, and are converted when the language changes. The minimum size of duplicates is now saved in bytes; the previous setting is carried over.
+- Counts use the singular when there is only one: "1 group", "1 file", "1 folder".
+
 ## 0.4.2 — December 13, 2026
 
 - On Windows, if ScanDisk cannot open its window because of a graphics problem, it tries once more using the processor instead of the graphics card. If it fails again, a dialog box explains it, instead of closing without a word.

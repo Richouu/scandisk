@@ -249,15 +249,22 @@ mod tests {
 
     #[test]
     fn news_follow_a_language_switch() {
+        let items_0_3_0 = |changelog| {
+            parse(changelog)
+                .into_iter()
+                .find(|release| version_key(&release.title) == [0, 3, 0])
+                .expect("0.3.0 dans le journal")
+                .items
+        };
         let _fr = lang::scoped(Lang::Fr);
         let mut seen = Some("0.2.0".to_owned());
         let news = begin_with(&mut seen, true, changelog(), "0.3.0").expect("annonce");
-        assert_eq!(parse(CHANGELOG_FR)[3].items, news.releases[0].items);
+        assert_eq!(news.releases[0].items, items_0_3_0(CHANGELOG_FR));
         lang::set(Lang::En);
         let english = news.relocalized();
         assert!(english.announcement);
         assert_eq!(titles(&english), ["0.3.0", "0.2.1"]);
-        assert_eq!(english.releases[0].items, parse(CHANGELOG_EN)[3].items);
+        assert_eq!(english.releases[0].items, items_0_3_0(CHANGELOG_EN));
         assert_eq!(
             english.intro.as_deref(),
             Some("What has changed since version 0.2.0:")

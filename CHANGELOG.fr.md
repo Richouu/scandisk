@@ -3,6 +3,14 @@
 Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
 puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 
+## 0.5.0 — 14 décembre 2026
+
+- ScanDisk est désormais disponible en anglais comme en français : menus, messages, erreurs, rapports HTML et PDF, export CSV et cette liste. Réglages › Langue propose Système (le choix par défaut : le français pour un système en français, l'anglais sinon), Français et English ; le changement s'applique aussitôt, sans redémarrer.
+- L'installateur Windows demande l'anglais ou le français. ScanDisk démarre ensuite dans cette langue, jusqu'à ce qu'une autre soit choisie dans Réglages › Langue. README.txt, en anglais, accompagne LISEZMOI.txt.
+- La ligne de commande suit la langue du système ; `--lang fr` ou `--lang en` l'impose. Les codes de sortie et l'export JSON (clés et valeurs) ne changent pas : les scripts qui les lisent continuent de fonctionner. Le texte affiché et l'export CSV suivent la langue : en anglais, le CSV sépare les colonnes par des virgules ; `--lang fr` les garde en français.
+- Les tailles saisies (taille minimale des doublons et de la recherche) se lisent comme la langue les écrit, « 1,5 Go » en français et « 1.5 GB » en anglais, et sont converties au changement de langue. La taille minimale des doublons est désormais enregistrée en octets ; l'ancien réglage est repris.
+- Les comptes passent au singulier quand il n'y en a qu'un : « 1 groupe », « 1 fichier », « 1 dossier ».
+
 ## 0.4.2 — 13 décembre 2026
 
 - Sous Windows, si ScanDisk ne parvient pas à ouvrir sa fenêtre à cause d'un problème graphique, il réessaie une fois en utilisant le processeur plutôt que la carte graphique. S'il échoue encore, une boîte de dialogue l'explique, au lieu d'une fermeture sans rien dire.

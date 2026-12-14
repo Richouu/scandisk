@@ -25,6 +25,19 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.0" date="2026-12-14">
+      <description>
+        <p>ScanDisk is now available in English as well as French: menus, messages, errors,
+          reports and exports. Settings › Language follows the system by default (French for a
+          French system, English otherwise). The command line follows the system language, or
+          --lang en / --lang fr; exit codes and the JSON export do not change.</p>
+        <p xml:lang="fr">ScanDisk est désormais disponible en anglais comme en français :
+          menus, messages, erreurs, rapports et exports. Réglages › Langue suit le système par
+          défaut (le français pour un système en français, l'anglais sinon). La ligne de
+          commande suit la langue du système, ou --lang fr / --lang en ; les codes de sortie et
+          l'export JSON ne changent pas.</p>
+      </description>
+    </release>
     <release version="0.4.2" date="2026-12-13">
       <description>
         <p>On Windows, if ScanDisk cannot open its window because of a graphics problem, it

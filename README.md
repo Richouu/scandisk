@@ -4,7 +4,7 @@
 
 Disk usage analyzer for Linux and Windows, a free alternative to TreeSize. Priorities, in this order: accurate sizes, fast scans, low memory use, then the interface. The interface is in English and French (Settings › Language, which follows the system by default); the command line follows the system language, or `--lang en` / `--lang fr`.
 
-Current version: **0.4.2** (what's new: `CHANGELOG.md`, or Settings › What's new in ScanDisk). License: GPL-3.0-or-later.
+Current version: **0.5.0** (what's new: `CHANGELOG.md`, or Settings › What's new in ScanDisk). License: GPL-3.0-or-later.
 
 ## Features
 
@@ -31,7 +31,7 @@ The packages are on the [Releases](https://github.com/Richouu/scandisk/releases)
 ### Arch Linux / CachyOS
 
 ```bash
-sudo pacman -U scandisk-0.4.2-1-x86_64.pkg.tar.zst
+sudo pacman -U scandisk-0.5.0-1-x86_64.pkg.tar.zst
 ```
 
 pacman also installs any missing dependencies. To uninstall: `sudo pacman -R scandisk`.
@@ -39,22 +39,22 @@ pacman also installs any missing dependencies. To uninstall: `sudo pacman -R sca
 ### Fedora
 
 ```bash
-sudo dnf install ./scandisk-0.4.2-1.fc44.x86_64.rpm
+sudo dnf install ./scandisk-0.5.0-1.fc44.x86_64.rpm
 ```
 
 Tested on Fedora 44. To uninstall: `sudo dnf remove scandisk`.
 
 ### Windows 10 and 11 (64-bit)
 
-- **Installer** `scandisk-0.4.2-windows-x64-setup.exe` (Inno Setup): double-click the file, choose English or French, then follow the wizard. ScanDisk then appears in the Start menu, and "Scan with ScanDisk" in the Explorer right-click menu. The installer adds a marker (`scandisk-installe.txt`) so the installed copy stores its preferences in `%APPDATA%\ScanDisk`; it also records the language chosen, which ScanDisk uses until another one is chosen in Settings › Language.
-- **Portable version, archive**: extract `scandisk-0.4.2-windows-x64.zip` into a folder you can write to (a USB stick works too), then open `scandisk.exe` in the `scandisk-0.4.2-windows-x64` subfolder created by the extraction.
-- **Portable version, single file**: copy `scandisk-0.4.2-portable.exe` into a folder you can write to, then run it directly, with nothing to extract.
+- **Installer** `scandisk-0.5.0-windows-x64-setup.exe` (Inno Setup): double-click the file, choose English or French, then follow the wizard. ScanDisk then appears in the Start menu, and "Scan with ScanDisk" in the Explorer right-click menu. The installer adds a marker (`scandisk-installe.txt`) so the installed copy stores its preferences in `%APPDATA%\ScanDisk`; it also records the language chosen, which ScanDisk uses until another one is chosen in Settings › Language.
+- **Portable version, archive**: extract `scandisk-0.5.0-windows-x64.zip` into a folder you can write to (a USB stick works too), then open `scandisk.exe` in the `scandisk-0.5.0-windows-x64` subfolder created by the extraction.
+- **Portable version, single file**: copy `scandisk-0.5.0-portable.exe` into a folder you can write to, then run it directly, with nothing to extract.
 - With either portable version, nothing is installed. The preferences are kept next to the program (`scandisk-preferences.json`). See the Configuration section for details.
 - ScanDisk is not digitally signed: on first launch, Windows may show "Windows protected your PC". Only continue if the file comes from the official Releases page and its SHA-256 checksum matches the one in `SHA256SUMS` (see "Check the download" below). Check the SHA-256 of the file you downloaded; for the ZIP version, check the archive before extracting it. Then click "More info", then "Run anyway".
 
 ### Linux, portable version
 
-Extract `scandisk-0.4.2-linux-x64-portable.tar.gz` into a folder you can write to. The archive creates the `scandisk-0.4.2-linux-x64-portable` subfolder: go into it (`cd scandisk-0.4.2-linux-x64-portable`), then run `./scandisk` (interface) or `./scandisk-cli`. Nothing to install. The preferences are kept next to the program (`scandisk-preferences.json`). See the Configuration section for details. Requirements: glibc 2.35 or newer (Debian 12, Ubuntu 22.04, Fedora 36, up-to-date Arch and CachyOS), Wayland or X11, libxkbcommon (and libxkbcommon-x11 on X11), Vulkan or OpenGL.
+Extract `scandisk-0.5.0-linux-x64-portable.tar.gz` into a folder you can write to. The archive creates the `scandisk-0.5.0-linux-x64-portable` subfolder: go into it (`cd scandisk-0.5.0-linux-x64-portable`), then run `./scandisk` (interface) or `./scandisk-cli`. Nothing to install. The preferences are kept next to the program (`scandisk-preferences.json`). See the Configuration section for details. Requirements: glibc 2.35 or newer (Debian 12, Ubuntu 22.04, Fedora 36, up-to-date Arch and CachyOS), Wayland or X11, libxkbcommon (and libxkbcommon-x11 on X11), Vulkan or OpenGL.
 
 ### Check the download
 
@@ -101,7 +101,7 @@ Exit codes: 0 if everything went well, 1 on error (folder or copy not found, exp
 
 ```bash
 sh packaging/source-tarball.sh            # dist/scandisk-<version>.tar.gz
-cp dist/scandisk-0.4.2.tar.gz packaging/arch/
+cp dist/scandisk-0.5.0.tar.gz packaging/arch/
 (cd packaging/arch && makepkg -si)
 ```
 

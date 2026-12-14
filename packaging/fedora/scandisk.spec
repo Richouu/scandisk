@@ -4,7 +4,7 @@
 # À construire sur la version de Fedora visée (glibc de la cible), par exemple en conteneur.
 
 Name:           scandisk
-Version:        0.4.2
+Version:        0.5.0
 Release:        1%{?dist}
 Summary:        Disk usage analyzer: size tree, size map, file types, duplicates
 Summary(fr):    Analyse de l'occupation disque : arborescence, carte, types, doublons
@@ -105,6 +105,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 %{_metainfodir}/org.scandisk.ScanDisk.metainfo.xml
 
 %changelog
+* Mon Dec 14 2026 ScanDisk <scandisk@localhost> - 0.5.0-1
+- Interface en français et en anglais (Réglages › Langue), rapports et exports compris
+- Ligne de commande dans la langue du système, ou --lang fr / --lang en ; codes de sortie et JSON inchangés
+- Tailles saisies lues et converties selon la langue ; seuil des doublons enregistré en octets
+
 * Sun Dec 13 2026 ScanDisk <scandisk@localhost> - 0.4.2-1
 - Windows : second essai avec le processeur plutôt que la carte graphique si la fenêtre ne s'ouvre pas à cause d'un problème graphique
 - Erreurs d'arrêt signalées (boîte de dialogue sous Windows, terminal sous Linux) et notées dans un journal
