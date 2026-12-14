@@ -107,7 +107,7 @@ Log ''
 # dossiers interdits, que la lecture directe de la MFT voit malgré les droits.
 function Invoke-Scan([string]$Path, [string[]]$Extra = @()) {
     $json = "$Work\tmp\scan-$([guid]::NewGuid()).json"
-    & $Cli $Path --top 0 -q --no-mft --json $json @Extra | Out-Null
+    & $Cli --lang fr $Path --top 0 -q --no-mft --json $json @Extra | Out-Null
     $result = Get-Content -Raw -Encoding UTF8 $json | ConvertFrom-Json
     Remove-Item $json
     return $result
@@ -267,17 +267,26 @@ New-RandomFile "$d\original.bin" 300000
 Copy-Item "$d\original.bin" "$d\copie.bin"
 $bytes = [IO.File]::ReadAllBytes("$d\original.bin"); $bytes[$bytes.Length - 1] = $bytes[$bytes.Length - 1] -bxor 0xFF
 [IO.File]::WriteAllBytes("$d\faux.bin", $bytes)
-$out = & $Cli $d --depth 0 --top 0 -q --duplicates --min-size 1 | Out-String
+$out = & $Cli --lang fr $d --depth 0 --top 0 -q --duplicates --min-size 1 | Out-String
 # Seule la section des doublons compte (la liste des plus gros fichiers cite tout).
 $start = $out.IndexOf('Fichiers en double')
 $dups = if ($start -ge 0) { $out.Substring($start) } else { '' }
-$groups = if ($dups -match 'Fichiers en double : (\d+) groupes') { [int]$Matches[1] } else { -1 }
+$groups = if ($dups -match 'Fichiers en double : (\d+) groupes?,') { [int]$Matches[1] } else { -1 }
 Check 'Doublons : copie trouvée, faux doublon écarté' (($groups -eq 1) -and ($dups -match 'copie.bin') -and ($dups -notmatch 'faux.bin')) "$groups groupe(s)"
+Check 'Doublons : « 1 groupe » au singulier' ($dups -match 'Fichiers en double : 1 groupe,') ''
+# Langues : --lang en impose l'anglais ; sans --lang, la langue de l'interface de Windows
+# (français si elle est française, anglais sinon).
+$en = & $Cli --lang en $d --depth 0 --top 0 -q --duplicates --min-size 1 | Out-String
+Check 'CLI en anglais (--lang en)' (($en -match '(?m)^Folder\s') -and ($en -match 'Duplicate files: 1 group,') -and ($en -notmatch 'Dossier|groupe')) ''
+$uiCulture = (Get-UICulture).Name
+$expected = if ($uiCulture -like 'fr*') { 'Dossier' } else { 'Folder' }
+$system = & $Cli $d --depth 0 --top 0 -q | Out-String
+Check 'CLI dans la langue de Windows (sans --lang)' ($system -match "(?m)^$expected\s") "interface $uiCulture, attendu $expected"
 # Enregistrement, comparaison et rapport HTML sur C:\Windows (rapport copié dans les résultats).
 $snap = "$Work\tmp\windows.scandisk"
 $html = Join-Path $Results 'rapport.html'
-& $Cli 'C:\Windows' --depth 0 --top 0 -q --save $snap --html $html 2>&1 | Out-Null
-$cmp = & $Cli 'C:\Windows' --depth 0 --top 0 -q --compare $snap | Out-String
+& $Cli --lang fr 'C:\Windows' --depth 0 --top 0 -q --save $snap --html $html 2>&1 | Out-Null
+$cmp = & $Cli --lang fr 'C:\Windows' --depth 0 --top 0 -q --compare $snap | Out-String
 $snapOk = (Test-Path $snap) -and ((Get-Item $snap).Length -gt 100000)
 $htmlOk = (Test-Path $html) -and ((Get-Content -Raw -Encoding UTF8 $html) -match "Rapport d'occupation disque")
 Check 'Analyse enregistrée, comparée et rapport HTML' ($snapOk -and $htmlOk -and ($cmp -match 'Évolution depuis')) "analyse $((Get-Item $snap).Length) o, rapport $((Get-Item $html).Length) o"
@@ -286,7 +295,7 @@ Check 'Analyse enregistrée, comparée et rapport HTML' ($snapOk -and $htmlOk -a
 $computer = [regex]::Escape($env:COMPUTERNAME)
 $user = [regex]::Escape($env:USERNAME)
 $htmlText = Get-Content -Raw -Encoding UTF8 $html
-$summary = & $Cli 'C:\Windows\Web' --depth 0 --top 0 | Out-String
+$summary = & $Cli --lang fr 'C:\Windows\Web' --depth 0 --top 0 | Out-String
 $machineOk = ($htmlText -match "Ordinateur : <b>$computer</b> · Session : <b>$user") -and
     ($summary -match "Ordinateur\s+$computer") -and ($summary -match "Session\s+$user") -and
     ($cmp -match "Avant\s+Ordinateur : $computer · Session : $user") -and
@@ -294,7 +303,7 @@ $machineOk = ($htmlText -match "Ordinateur : <b>$computer</b> · Session : <b>$u
 Check 'Poste et session dans le rapport HTML, le résumé et la comparaison' $machineOk "$env:COMPUTERNAME, $env:USERNAME"
 # Répartition par type de tout C:\ (relevé, pas un test) : part des « Autres ».
 Log '--- Types de fichiers de C:\ ---'
-$types = & $Cli 'C:\' --types --depth 0 --top 0 2>$null
+$types = & $Cli --lang fr 'C:\' --types --depth 0 --top 0 2>$null
 $inTypes = $false
 foreach ($line in $types) {
     if ($line -match 'Répartition par type') { $inTypes = $true; continue }
@@ -303,7 +312,7 @@ foreach ($line in $types) {
 Log ''
 # Rapport PDF d'une arborescence seule, complète (comme « Exporter cette arborescence »).
 $pdf = Join-Path $Results 'rapport-users.pdf'
-& $Cli 'C:\Users' --top 0 -q --no-mft --pdf $pdf --full-tree 2>&1 | Out-Null
+& $Cli --lang fr 'C:\Users' --top 0 -q --no-mft --pdf $pdf --full-tree 2>&1 | Out-Null
 $pdfOk = (Test-Path $pdf) -and ([IO.File]::ReadAllBytes($pdf).Length -gt 1000)
 $head = if ($pdfOk) { [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($pdf), 0, 8) } else { '' }
 Check 'Rapport PDF (C:\Users, arborescence complète)' ($pdfOk -and $head -eq '%PDF-1.4') "$((Get-Item $pdf -ErrorAction SilentlyContinue).Length) o, en-tête « $head »"
@@ -340,7 +349,7 @@ Log '--- Lecture directe de la MFT ---'
 function Get-Totals([string]$Path, [string[]]$Extra) {
     $json = "$Work\tmp\totals-$([guid]::NewGuid()).json"
     $text = ''
-    $t = Measure-Command { $script:lastText = & $Cli $Path --top 0 -q --depth 0 --json $json @Extra | Out-String }
+    $t = Measure-Command { $script:lastText = & $Cli --lang fr $Path --top 0 -q --depth 0 --json $json @Extra | Out-String }
     $o = Get-Content -Raw -Encoding UTF8 $json | ConvertFrom-Json
     Remove-Item $json
     [pscustomobject]@{
@@ -375,10 +384,10 @@ Log ''
 # --- 4. Benchmarks --------------------------------------------------------------------
 Log '--- Benchmark C:\Windows (le premier passage suit le démarrage : cache plutôt froid) ---'
 for ($i = 1; $i -le 3; $i++) {
-    $t = Measure-Command { & $Cli 'C:\Windows' --depth 0 --top 0 -q | Out-Null }
+    $t = Measure-Command { & $Cli --lang fr 'C:\Windows' --depth 0 --top 0 -q | Out-Null }
     Log ("Passage {0} : {1:N2} s" -f $i, $t.TotalSeconds)
 }
-& $Cli 'C:\Windows' --depth 1 --top 5 -q | ForEach-Object { Log $_ }
+& $Cli --lang fr 'C:\Windows' --depth 1 --top 5 -q | ForEach-Object { Log $_ }
 Log ''
 # Parcours classique (sans lecture de la MFT, comme sans droits administrateur) : nombre
 # de threads, et dossier « à plat » de 20 000 fichiers (cas des serveurs de fichiers).
@@ -393,7 +402,7 @@ foreach ($case in @(@('C:\Windows', 0), @('C:\Windows', 8), @('C:\Windows', 16),
     $best = [double]::MaxValue
     for ($i = 0; $i -lt 2; $i++) {
         $threadArgs = if ($case[1] -gt 0) { @('--threads', "$($case[1])") } else { @() }
-        $t = Measure-Command { & $Cli $case[0] --no-mft --depth 0 --top 0 -q @threadArgs | Out-Null }
+        $t = Measure-Command { & $Cli --lang fr $case[0] --no-mft --depth 0 --top 0 -q @threadArgs | Out-Null }
         $best = [Math]::Min($best, $t.TotalSeconds)
     }
     $label = if ($case[1] -gt 0) { "$($case[1]) threads" } else { 'threads par défaut' }
@@ -401,7 +410,7 @@ foreach ($case in @(@('C:\Windows', 0), @('C:\Windows', 8), @('C:\Windows', 16),
 }
 Log ''
 Log '--- Scan complet de C:\ ---'
-$t = Measure-Command { & $Cli 'C:\' --depth 1 --top 10 -q --show-errors | ForEach-Object { Log $_ } }
+$t = Measure-Command { & $Cli --lang fr 'C:\' --depth 1 --top 10 -q --show-errors | ForEach-Object { Log $_ } }
 Log ("Durée totale : {0:N2} s" -f $t.TotalSeconds)
 Log ''
 
