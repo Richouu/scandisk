@@ -51,7 +51,7 @@ use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction}
 use crate::window;
 use scandisk_core::chart::DiskShare;
 use scandisk_core::cleanup::Shortcut;
-use scandisk_core::units::localize_size_input;
+use scandisk_core::units::{format_size_input, localize_size_input, parse_size};
 
 /// Délai avant d'enregistrer des préférences modifiées.
 const PREFS_DELAY: Duration = Duration::from_secs(1);
@@ -142,9 +142,8 @@ impl Session {
             migration: MigrationView::default(),
             cleanup: CleanupView::default(),
             search: SearchView::default(),
-            duplicates: DuplicatesView::with_min_size(localize_size_input(
-                &prefs.duplicates_min_size,
-                scandisk_core::lang::current(),
+            duplicates: DuplicatesView::with_min_size(format_size_input(
+                prefs.duplicates_min_bytes,
             )),
             treemap: TreemapView::default(),
             chart: ChartView::with_mode(if prefs.chart_types {
@@ -641,7 +640,9 @@ impl ScanDiskApp {
             prefs.show_chart = session.show_chart;
             prefs.chart_types = session.chart.mode == ChartMode::Types;
             prefs.treemap_ratio = session.treemap_ratio;
-            prefs.duplicates_min_size = session.duplicates.min_size.clone();
+            if let Some(bytes) = parse_size(&session.duplicates.min_size) {
+                prefs.duplicates_min_bytes = bytes;
+            }
         }
         prefs
     }
@@ -3095,8 +3096,15 @@ mod tests {
             assert!(left.is_empty(), "{tab:?} : reste en français {left:?}");
             assert!(!texts.is_empty(), "{tab:?} : rien d'affiché");
         }
+        h.app.session.as_mut().expect("session").duplicates.min_size = "1,000 MB".into();
+        let saved = h.app.current_prefs(&h.ctx);
+        assert_eq!(
+            saved.duplicates_min_bytes, 1_000_000_000,
+            "enregistré en octets"
+        );
         h.app.set_language(LanguageChoice::Fr);
-        assert_eq!(h.session().duplicates.min_size, "1 Mio");
+        assert_eq!(h.session().duplicates.min_size, "1 Go");
+        h.app.session.as_mut().expect("session").duplicates.min_size = "1 Mio".into();
         let back = screens(&mut h);
         assert!(
             back.iter()

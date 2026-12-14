@@ -95,7 +95,13 @@ pub struct Prefs {
     pub show_chart: bool,
     pub chart_types: bool,
     pub treemap_ratio: f32,
-    pub duplicates_min_size: String,
+    /// Taille minimale des doublons, en octets : la même valeur quelle que soit la langue
+    /// (le champ de saisie l'affiche dans la langue courante).
+    pub duplicates_min_bytes: u64,
+    /// Même réglage avant la 0.5.0, en texte français (« 1 Mio ») : lu une fois et
+    /// converti en octets, jamais réécrit.
+    #[serde(rename = "duplicates_min_size", skip_serializing)]
+    pub legacy_duplicates_min_size: Option<String>,
     /// Rapports HTML et PDF : arborescence complète, et avec les fichiers.
     pub export_full_tree: bool,
     pub export_with_files: bool,
@@ -132,7 +138,8 @@ impl Default for Prefs {
             show_chart: true,
             chart_types: false,
             treemap_ratio: 0.5,
-            duplicates_min_size: "1 Mio".to_string(),
+            duplicates_min_bytes: 1 << 20,
+            legacy_duplicates_min_size: None,
             export_full_tree: true,
             export_with_files: false,
             export_levels: 1,
@@ -342,6 +349,12 @@ impl Prefs {
         self.treemap_ratio = self.treemap_ratio.clamp(0.15, 0.85);
         self.copy_usb = self.copy_usb.clamped(CopyRate::USB3);
         self.copy_network = self.copy_network.clamped(CopyRate::NETWORK_1G);
+        // Préférences d'avant la 0.5.0 : l'interface n'existait qu'en français.
+        if let Some(old) = self.legacy_duplicates_min_size.take()
+            && let Some(bytes) = scandisk_core::units::parse_size_in(&old, Lang::Fr)
+        {
+            self.duplicates_min_bytes = bytes;
+        }
         self
     }
 }
@@ -349,6 +362,7 @@ impl Prefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scandisk_core::lang::scoped;
 
     fn temp_file(tag: &str) -> PathBuf {
         std::env::temp_dir()
@@ -467,6 +481,30 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_threshold_is_stored_in_bytes_and_old_text_is_migrated() {
+        let path = temp_file("seuil");
+        std::fs::create_dir_all(path.parent().expect("dossier")).expect("création");
+        let _en = scoped(Lang::En);
+        for (old, bytes) in [
+            ("10 Mio", 10 << 20),
+            ("1,5 Go", 1_500_000_000),
+            ("1 000 Ko", 1_000_000),
+            ("douze", 1 << 20),
+        ] {
+            let json = format!(r#"{{"duplicates_min_size": "{old}", "zoom": 1.5}}"#);
+            std::fs::write(&path, json).expect("écriture");
+            let read = Prefs::load_from(&path);
+            assert_eq!(read.duplicates_min_bytes, bytes, "{old}");
+            assert_eq!(read.legacy_duplicates_min_size, None);
+            read.save_to(&path).expect("écriture");
+            let saved = std::fs::read_to_string(&path).expect("lecture");
+            assert!(!saved.contains("duplicates_min_size"), "{saved}");
+            assert_eq!(Prefs::load_from(&path).duplicates_min_bytes, bytes);
+        }
+        std::fs::remove_dir_all(path.parent().expect("dossier")).expect("nettoyage");
+    }
+
+    #[test]
     fn round_trip_and_defaults() {
         let path = temp_file("roundtrip");
         assert_eq!(Prefs::load_from(&path), Prefs::default(), "fichier absent");
@@ -476,7 +514,7 @@ mod tests {
             decimal_units: true,
             show_size_map: true,
             show_chart: false,
-            duplicates_min_size: "10 Mio".into(),
+            duplicates_min_bytes: 10 << 20,
             seen_version: Some("0.2.1".into()),
             ..Prefs::default()
         };
