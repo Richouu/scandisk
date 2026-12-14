@@ -369,8 +369,12 @@ fn code_without_tests(src: &str) -> &str {
     src
 }
 
-/// Mots français courants, sans accent, qui trahissent un texte écrit en dur ; en
-/// majuscules, les noms de valeurs de l'aide du CLI.
+/// Expressions qui ne sont pas du français, retirées avant la recherche (police « Noto
+/// Sans » de la feuille de style du rapport HTML).
+const NOT_FRENCH: &[&str] = &["Noto Sans"];
+
+/// Mots français courants, sans accent, qui trahissent un texte écrit en dur (comparés
+/// sans tenir compte de la casse : « Fichiers », « FICHIER » de l'aide du CLI).
 const FRENCH_WORDS: &[&str] = &[
     "de",
     "des",
@@ -411,18 +415,19 @@ const FRENCH_WORDS: &[&str] = &[
     "octets",
     "lecteur",
     "chemin",
-    "FICHIER",
-    "DOSSIER",
-    "TAILLE",
-    "COPIE",
-    "MOTIF",
-    "JOURS",
+    "motif",
+    "jours",
+    "car",
+    "annuler",
 ];
 
 /// Premier mot français d'un littéral, ou l'unité « o » après un nombre (« 12 o »,
 /// « {} o »). Un mot collé à « - », « _ », « . », « / » ou « \\ » fait partie d'un nom
 /// (option, fichier, chemin) et n'est pas retenu.
 fn french_word(text: &str) -> Option<String> {
+    let text = NOT_FRENCH
+        .iter()
+        .fold(text.to_owned(), |text, phrase| text.replace(phrase, ""));
     let chars: Vec<char> = text.chars().collect();
     let joined = |c: Option<&char>| c.is_some_and(|c| matches!(c, '-' | '_' | '.' | '/' | '\\'));
     let mut i = 0;
@@ -437,10 +442,18 @@ fn french_word(text: &str) -> Option<String> {
         }
         let word: String = chars[start..i].iter().collect();
         let before = start.checked_sub(1).and_then(|j| chars.get(j));
-        if joined(before) || joined(chars.get(i)) {
+        // Un point suivi d'une lettre continue un nom (« fichier.json ») ; en fin de mot,
+        // c'est une abréviation (« car. »).
+        let after_joined = match chars.get(i) {
+            Some('.') => chars.get(i + 1).is_some_and(|c| c.is_alphanumeric()),
+            after => joined(after),
+        };
+        // Sigles en majuscules de trois lettres au plus : noms réservés (AUX, CON…).
+        let acronym = word.chars().count() <= 3 && word.chars().all(char::is_uppercase);
+        if joined(before) || after_joined || acronym {
             continue;
         }
-        if FRENCH_WORDS.contains(&word.as_str()) {
+        if FRENCH_WORDS.contains(&word.to_lowercase().as_str()) {
             return Some(word);
         }
         let number_before = chars[..start]
@@ -460,8 +473,14 @@ fn french_words_are_found() {
     for (text, word) in [
         ("{:<16}{} ({} o)", Some("o")),
         ("12 o", Some("o")),
-        ("Taille du dossier", Some("du")),
+        ("Taille du dossier", Some("Taille")),
+        ("CON, AUX", None),
+        ("\"Noto Sans\", sans-serif", None),
+        ("rapport.html", None),
         ("--json <FICHIER>", Some("FICHIER")),
+        ("Annuler", Some("Annuler")),
+        ("Fichiers : {}", Some("Fichiers")),
+        ("{} car.", Some("car")),
         ("{}{COLON}{err}", None),
         ("scandisk-preferences.json", None),
         ("Folder size", None),

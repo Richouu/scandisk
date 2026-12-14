@@ -736,6 +736,8 @@ pub static CLI_ARG_DUPLICATES: Tr = Tr::new(
 );
 pub static CLI_DUP_TITLE: Tr = Tr::new("Fichiers en double", "Duplicate files");
 pub static CLI_DUP_GROUP: Tr = Tr::new("groupe", "group");
+/// Longueur d'un chemin trop long dans --copy-issues (« 263 car. »).
+pub static CLI_PATH_CHARS: Tr = Tr::new("car.", "chars");
 pub static CLI_DUP_GROUPS: Tr = Tr::new("groupes", "groups");
 pub static CLI_DUP_RECOVERABLE: Tr = Tr::new("récupérables", "recoverable");
 pub static CLI_DUP_READ: Tr = Tr::new(

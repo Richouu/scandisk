@@ -927,7 +927,11 @@ fn print_copy_issues(out: &mut impl Write, tree: &Tree, view: &View) -> io::Resu
         writeln!(out, "  {label} ({})", items.len())?;
         for &id in items.iter().take(COPY_ISSUES_SHOWN) {
             let detail = if by_length {
-                format!("{} car.", copy_issues::path_chars(tree, id))
+                format!(
+                    "{} {}",
+                    copy_issues::path_chars(tree, id),
+                    text::CLI_PATH_CHARS.get()
+                )
             } else {
                 view.size(tree.get(id).logical)
             };
