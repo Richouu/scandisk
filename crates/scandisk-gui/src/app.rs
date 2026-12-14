@@ -236,7 +236,9 @@ pub struct ScanDiskApp {
     /// Les préférences ont changé depuis cet instant et ne sont pas encore écrites.
     prefs_dirty_since: Option<Instant>,
     /// Export en cours dans un autre thread : chemin écrit ou message d'erreur.
-    export_rx: Option<Receiver<Result<PathBuf, String>>>,
+    /// Fichier écrit, ou fichier et cause de l'échec : le message est composé à la
+    /// réception, dans la langue de ce moment.
+    export_rx: Option<Receiver<Result<PathBuf, (PathBuf, String)>>>,
     /// Analyse enregistrée à comparer dès la fin du scan (`--compare`).
     pub auto_compare: Option<PathBuf>,
     /// Copie à vérifier dès la fin du scan, et relecture du contenu (`--verify-copy`,
@@ -492,7 +494,11 @@ impl ScanDiskApp {
                             path.display()
                         ));
                     }
-                    Err(e) => self.error(e),
+                    Err((path, cause)) => self.error(format!(
+                        "{} {}{COLON}{cause}",
+                        text::GUI_EXPORT_FAILED.get(),
+                        path.display()
+                    )),
                 }
             }
         }
@@ -744,13 +750,7 @@ impl ScanDiskApp {
             };
             let result = write_export(kind, &tree, &path, options, duplicates.as_ref())
                 .map(|()| path.clone())
-                .map_err(|e| {
-                    format!(
-                        "{} {}{COLON}{e}",
-                        text::GUI_EXPORT_FAILED.get(),
-                        path.display()
-                    )
-                });
+                .map_err(|e| (path.clone(), e.to_string()));
             let _ = tx.send(result);
         });
         self.export_rx = Some(rx);
@@ -3119,6 +3119,34 @@ mod tests {
         assert!(
             back.iter()
                 .any(|(_, texts)| texts.iter().any(|t| french(t)))
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn an_export_error_is_written_in_the_language_shown_on_arrival() {
+        use scandisk_core::lang::{Lang, scoped};
+        let _fr = scoped(Lang::Fr);
+        let dir = sample_dir("export-erreur");
+        let mut h = Harness::new(&dir);
+        let target = dir.join("absent").join("rapport.csv");
+        h.app.export_to(ExportKind::Csv, target, None);
+        h.app.set_language(LanguageChoice::En);
+        for _ in 0..500 {
+            h.frame(vec![]);
+            if h.app.export_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let message = h.app.message.as_ref().expect("message d'échec");
+        assert!(message.error);
+        assert!(
+            message
+                .text
+                .starts_with(text::GUI_EXPORT_FAILED.in_lang(Lang::En)),
+            "{}",
+            message.text
         );
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
