@@ -96,31 +96,34 @@ pub fn format_percent(part: u64, whole: u64) -> String {
     )
 }
 
-/// Taille saisie dans la langue `from`, réécrite avec l'unité et le séparateur décimal de
-/// la langue courante (« 1 Mio » devient « 1 MiB » en anglais, « 1,5 Go » devient « 1.5 GB »).
-/// Les milliers ne sont plus groupés. Une saisie non reconnue est rendue telle quelle.
+/// Taille saisie dans la langue `from`, réécrite pour la langue courante avec la même
+/// valeur en octets (« 1 Mio » devient « 1 MiB », « 1,000 M » en anglais devient
+/// « 1000 Mio » en français). Une saisie vide ou non reconnue est rendue telle quelle.
 pub fn localize_size_input(input: &str, from: Lang) -> String {
-    let compact: String = input.chars().filter(|c| !c.is_whitespace()).collect();
-    let (number, unit) = split_number(&compact);
-    let Some(number) = decimal_number(number, from) else {
-        return input.to_owned();
-    };
-    let number = number.replacen('.', text::DECIMAL_POINT.get(), 1);
-    if unit.is_empty() {
-        return number;
-    }
-    for list in [&text::UNITS_BINARY, &text::UNITS_DECIMAL] {
-        for lang in Lang::ALL {
-            if let Some(i) = list
-                .in_lang(lang)
-                .iter()
-                .position(|u| u.eq_ignore_ascii_case(unit))
-            {
-                return format!("{number} {}", list.get()[i]);
+    parse_size_in(input, from).map_or_else(|| input.to_owned(), format_size_input)
+}
+
+/// Taille exacte à proposer dans un champ de saisie, dans la langue courante : la plus
+/// grande unité qui la représente sans perte avec au plus une décimale (« 1 Mio »,
+/// « 1,5 Go », « 1000 Mio »), sinon le nombre d'octets.
+pub fn format_size_input(bytes: u64) -> String {
+    let units = [&text::UNITS_BINARY, &text::UNITS_DECIMAL];
+    for power in (1..=4).rev() {
+        for (list, base) in units.iter().zip([1024u128, 1000]) {
+            let unit = base.pow(power);
+            let tenths = u128::from(bytes) * 10;
+            if u128::from(bytes) >= unit && tenths % unit == 0 {
+                let tenths = tenths / unit;
+                let number = if tenths % 10 == 0 {
+                    (tenths / 10).to_string()
+                } else {
+                    decimal_point(format!("{}.{}", tenths / 10, tenths % 10))
+                };
+                return format!("{number} {}", list.get()[power as usize]);
             }
         }
     }
-    input.to_owned()
+    format!("{bytes} {}", text::UNITS_BINARY.get()[0])
 }
 
 /// Sépare le nombre (chiffres, points, virgules) de l'unité qui le suit.
@@ -172,11 +175,14 @@ fn decimal_number(raw: &str, lang: Lang) -> Option<String> {
 /// `Ko`, `Mo`, `Go`, `To` (et `KB`, `MB`…) sont décimaux, comme à l'affichage.
 /// Sans unité : octets. `None` si la saisie est invalide ou ambiguë.
 pub fn parse_size(input: &str) -> Option<u64> {
+    parse_size_in(input, crate::lang::current())
+}
+
+/// [`parse_size`] avec les règles de nombre de la langue `lang`.
+pub fn parse_size_in(input: &str, lang: Lang) -> Option<u64> {
     let compact: String = input.chars().filter(|c| !c.is_whitespace()).collect();
     let (number, unit) = split_number(&compact);
-    let value: f64 = decimal_number(number, crate::lang::current())?
-        .parse()
-        .ok()?;
+    let value: f64 = decimal_number(number, lang)?.parse().ok()?;
     let unit = unit.to_lowercase();
     let multiplier: f64 = match unit.as_str() {
         "" | "o" | "b" => 1.0,
@@ -219,7 +225,7 @@ mod tests {
         assert_eq!(localize_size_input("1 Mio", Lang::Fr), "1 MiB");
         assert_eq!(localize_size_input("1,5 Go", Lang::Fr), "1.5 GB");
         assert_eq!(localize_size_input("10ko", Lang::Fr), "10 kB");
-        assert_eq!(localize_size_input("1 000", Lang::Fr), "1000");
+        assert_eq!(localize_size_input("1 000", Lang::Fr), "1 kB");
         assert_eq!(localize_size_input("douze", Lang::Fr), "douze");
         assert_eq!(localize_size_input("", Lang::Fr), "");
         assert_eq!(
@@ -229,13 +235,56 @@ mod tests {
         let _fr = crate::lang::scoped(Lang::Fr);
         assert_eq!(localize_size_input("1 MiB", Lang::En), "1 Mio");
         assert_eq!(localize_size_input("2.5 kB", Lang::En), "2,5 Ko");
-        assert_eq!(localize_size_input("1,000 MB", Lang::En), "1000 Mo");
+        assert_eq!(localize_size_input("1,000 MB", Lang::En), "1 Go");
         assert_eq!(localize_size_input("3 B", Lang::En), "3 o");
         assert_eq!(
             localize_size_input("1,5 MB", Lang::En),
             "1,5 MB",
             "ambigu : inchangé"
         );
+    }
+
+    #[test]
+    fn switching_language_keeps_the_same_bytes() {
+        let inputs = [
+            "1,000 M",
+            "1,5 G",
+            "1 Mio",
+            "1.5 GB",
+            "100M",
+            "2 Go",
+            "500kb",
+            "1 000",
+            "7",
+            "12 o",
+            "1,000.5 KB",
+            "3 T",
+        ];
+        for (from, to) in [(Lang::En, Lang::Fr), (Lang::Fr, Lang::En)] {
+            for input in inputs {
+                let Some(bytes) = parse_size_in(input, from) else {
+                    continue;
+                };
+                let converted = {
+                    let _to = crate::lang::scoped(to);
+                    localize_size_input(input, from)
+                };
+                assert_eq!(
+                    parse_size_in(&converted, to),
+                    Some(bytes),
+                    "{input:?} ({from:?}) devenu {converted:?} ({to:?})"
+                );
+            }
+        }
+        let _fr = crate::lang::scoped(Lang::Fr);
+        assert_eq!(localize_size_input("1,000 M", Lang::En), "1000 Mio");
+        assert_eq!(localize_size_input("1,5 G", Lang::Fr), "1,5 Gio");
+        assert_eq!(format_size_input(1 << 20), "1 Mio");
+        assert_eq!(format_size_input(1_500_000_000), "1,5 Go");
+        assert_eq!(format_size_input(1_234_567), "1234567 o");
+        let _en = crate::lang::scoped(Lang::En);
+        assert_eq!(localize_size_input("1,5 G", Lang::Fr), "1.5 GiB");
+        assert_eq!(format_size_input(1_000), "1 kB");
     }
 
     #[test]
