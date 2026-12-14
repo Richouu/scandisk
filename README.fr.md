@@ -16,7 +16,7 @@ Version actuelle : **0.5.0** (nouveautés : `CHANGELOG.fr.md`, ou Réglages › 
 - Analyses enregistrées (`.scandisk`) et comparaison de deux analyses pour voir ce qui a grossi.
 - Nettoyage : ce qui peut libérer de la place (fichiers temporaires, caches, corbeille, Windows.old, points de restauration…), avec un renvoi vers l'outil de Windows. Ce sont des pistes à vérifier : supprimer Windows.old ou les points de restauration retire la possibilité de revenir en arrière. ScanDisk ne supprime rien lui-même, sauf la corbeille après confirmation. Les rapports commencent par ces recommandations chiffrées.
 - Migration : problèmes de copie (chemins trop longs, fichiers trop gros pour le FAT32, noms refusés par OneDrive), durée de copie estimée, puis vérification de la copie (`--verify-copy`).
-- Fichiers OneDrive « en ligne uniquement » comptés à part, santé du disque (SMART) dans la barre latérale, « Analyser avec ScanDisk » dans le clic droit de l'Explorateur (version installée), partages `smb://serveur/partage`.
+- Fichiers OneDrive « en ligne uniquement » comptés à part, santé du disque (SMART) dans la barre latérale, « Analyser avec ScanDisk » (« Scan with ScanDisk » si l'installation est en anglais) dans le clic droit de l'Explorateur (version installée), partages `smb://serveur/partage`.
 
 ### Règles d'exactitude
 
@@ -46,7 +46,7 @@ Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 
 ### Windows 10 et 11 (64 bits)
 
-- **Installateur** `scandisk-0.5.0-windows-x64-setup.exe` (Inno Setup) : double-cliquer sur le fichier, choisir le français ou l'anglais, puis suivre l'assistant. ScanDisk apparaît alors dans le menu Démarrer, et « Analyser avec ScanDisk » dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk` ; ce marqueur note aussi la langue choisie, que ScanDisk reprend tant qu'aucune autre n'est choisie dans Réglages › Langue.
+- **Installateur** `scandisk-0.5.0-windows-x64-setup.exe` (Inno Setup) : double-cliquer sur le fichier, choisir le français ou l'anglais, puis suivre l'assistant. ScanDisk apparaît alors dans le menu Démarrer, et « Analyser avec ScanDisk » (« Scan with ScanDisk » si l'installation est en anglais) dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk` ; ce marqueur note aussi la langue choisie, que ScanDisk reprend au démarrage tant qu'aucune langue n'est enregistrée dans ses préférences (Réglages › Langue).
 - **Version portable, archive** : extraire `scandisk-0.5.0-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis ouvrir `scandisk.exe` dans le sous-dossier `scandisk-0.5.0-windows-x64` créé par l'extraction.
 - **Version portable, exécutable seul** : copier `scandisk-0.5.0-portable.exe` dans un dossier accessible en écriture, puis le lancer directement, sans extraction.
 - Dans les deux versions portables, rien n'est installé. Les préférences sont alors gardées à côté de l'exécutable (`scandisk-preferences.json`). Le détail est dans la section Configuration.
@@ -56,9 +56,9 @@ Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 
 Extraire `scandisk-0.5.0-linux-x64-portable.tar.gz` dans un dossier accessible en écriture. L'archive crée le sous-dossier `scandisk-0.5.0-linux-x64-portable` : entrer dedans (`cd scandisk-0.5.0-linux-x64-portable`), puis lancer `./scandisk` (interface) ou `./scandisk-cli`. Rien à installer. Les préférences sont alors gardées à côté du binaire (`scandisk-preferences.json`). Le détail est dans la section Configuration. Prérequis : glibc 2.35 ou plus récente (Debian 12, Ubuntu 22.04, Fedora 36, Arch et CachyOS à jour), Wayland ou X11, libxkbcommon (et libxkbcommon-x11 sous X11), Vulkan ou OpenGL.
 
-### Vérifier le téléchargement (facultatif)
+### Vérifier le téléchargement
 
-Téléchargez aussi `SHA256SUMS`.
+Obligatoire avant de poursuivre après l'avertissement SmartScreen sous Windows, facultatif sinon. Téléchargez aussi `SHA256SUMS`.
 
 - **Linux**, dans le dossier du téléchargement : `sha256sum -c --ignore-missing SHA256SUMS`. Le fichier téléchargé doit être marqué `OK`.
 - **Windows**, dans PowerShell, depuis le dossier du téléchargement : `Get-FileHash -Algorithm SHA256 .\nom-du-fichier`. Comparez le condensé affiché avec celui de la ligne du fichier dans `SHA256SUMS` (les majuscules ne comptent pas).
@@ -75,7 +75,7 @@ Les versions précédentes signalaient le mode portable par un `portable.txt` et
 
 `sh scripts/test-install-user.sh` vérifie `install-user.sh` dans un dossier jetable : marqueur déposé, anciennes préférences copiées, réglages existants jamais écrasés.
 
-Sous Windows, une copie lancée « en tant qu'administrateur » lit directement la MFT NTFS : un disque entier se scanne en quelques secondes et les dossiers protégés sont comptés. Au lancement, `scandisk.exe` demande lui-même l'élévation à un administrateur (invite du contrôle de compte) ; si l'invite est refusée, il continue sans. Sans élévation, le parcours est classique et les dossiers inaccessibles sont signalés. Un partage réseau (`\\serveur\partage`, `smb://`, lecteur réseau) s'analyse toujours sans élévation, ni invite : la MFT n'y sert à rien, et une session élevée ne voit pas les lecteurs réseau de la session. `--no-mft` force le parcours classique.
+Sous Windows, une copie lancée « en tant qu'administrateur » peut lire directement la MFT NTFS, ce qui accélère en général beaucoup l'analyse d'un disque NTFS entier. Au lancement, `scandisk.exe` demande lui-même l'élévation à un administrateur (invite du contrôle de compte) ; si l'invite est refusée, il continue sans. Sans élévation, le parcours est classique. Dans les deux cas, les éléments inaccessibles sont signalés. Un partage réseau (`\\serveur\partage`, `smb://`, lecteur réseau) s'analyse toujours sans élévation, ni invite : la MFT n'y sert à rien, et une session élevée ne voit pas les lecteurs réseau de la session. `--no-mft` force le parcours classique.
 
 ## Ligne de commande
 
