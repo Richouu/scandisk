@@ -2719,6 +2719,56 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_copy_check_is_written_in_the_language_shown() {
+        use crate::migration_view::Pane;
+        use scandisk_core::lang::{Lang, scoped};
+        let _fr = scoped(Lang::Fr);
+        let dir = sample_dir("verif-erreur");
+        let mut h = Harness::new(&dir);
+        {
+            let session = h.app.session.as_mut().expect("session");
+            session.tab = Tab::Migration;
+            session.migration.pane = Pane::After;
+            session.migration.copy_root = Some(dir.join("absente"));
+        }
+        h.frame(vec![]);
+        let tree = h.session().lock().clone();
+        let options = h.app.options.clone();
+        let ctx = h.ctx.clone();
+        h.app
+            .session
+            .as_mut()
+            .expect("session")
+            .migration
+            .start_check(&tree, options, &ctx);
+        for _ in 0..1000 {
+            h.frame(vec![]);
+            if h.session().migration.check.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(h.session().migration.check, Some((_, Err(_)))));
+        h.app.set_language(LanguageChoice::En);
+        h.frame(vec![]);
+        let texts = h.shown_texts().join("\n");
+        let english = format!(
+            "{}{}",
+            text::GUI_CHECK_FAILED.in_lang(Lang::En),
+            text::COLON.in_lang(Lang::En)
+        );
+        let failure = texts
+            .lines()
+            .find(|line| line.starts_with(&english))
+            .unwrap_or_else(|| panic!("échec en anglais absent : {texts}"));
+        assert!(
+            failure.contains(text::ERR_ROOT_UNREADABLE.in_lang(Lang::En)),
+            "{failure}"
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
     fn ages_and_search_tabs() {
         use scandisk_core::filter::AgeBucket;
         let dir = sample_dir("ages-search");

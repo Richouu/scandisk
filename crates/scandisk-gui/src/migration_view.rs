@@ -16,7 +16,7 @@ use scandisk_core::copy_check::{self, CopyCheck, Entry, Mismatch};
 use scandisk_core::copy_estimate::{self, CopyRate, Volume};
 use scandisk_core::copy_issues::{self, CopyIssues};
 use scandisk_core::{
-    CancelToken, NodeId, Progress, ScanOptions, SizeKind, Tree, format_size, scan,
+    CancelToken, NodeId, Progress, ScanError, ScanOptions, SizeKind, Tree, format_size, scan,
     text::{self, COLON},
 };
 
@@ -110,7 +110,7 @@ struct CheckJob {
     /// Fichiers relus, sur `total` (relecture du contenu).
     done: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
-    result: Receiver<Result<CopyCheck, String>>,
+    result: Receiver<Result<CopyCheck, ScanError>>,
 }
 
 /// Lignes de résultat affichées au plus par type d'écart.
@@ -139,8 +139,9 @@ pub struct MigrationView {
     pub copy_root: Option<PathBuf>,
     pub verify_content: bool,
     check_job: Option<CheckJob>,
-    /// Dernière vérification : copie vérifiée et résultat (ou erreur).
-    pub check: Option<(PathBuf, Result<CopyCheck, String>)>,
+    /// Dernière vérification : copie vérifiée et résultat (ou erreur, mise en texte à
+    /// l'affichage, dans la langue de ce moment).
+    pub check: Option<(PathBuf, Result<CopyCheck, ScanError>)>,
     pub check_selected: Option<Mismatch>,
     /// Lignes des types d'écart au dernier affichage (tests).
     pub(crate) mismatch_rects: Vec<(Mismatch, Rect)>,
@@ -184,24 +185,22 @@ impl MigrationView {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let (cancel, progress, done, total) = worker;
-            let result = scan(&copy_root, &options, &cancel, &progress)
-                .map_err(|e| e.to_string())
-                .map(|outcome| {
-                    let (mut check, same) = copy_check::check(&source, &outcome.tree);
-                    if content {
-                        let candidates = copy_check::content_candidates(&check, &same);
-                        total.store(candidates as u64, Ordering::Relaxed);
-                        copy_check::compare_contents(
-                            &mut check,
-                            &same,
-                            source.root_path(),
-                            &copy_root,
-                            &cancel,
-                            &done,
-                        );
-                    }
-                    check
-                });
+            let result = scan(&copy_root, &options, &cancel, &progress).map(|outcome| {
+                let (mut check, same) = copy_check::check(&source, &outcome.tree);
+                if content {
+                    let candidates = copy_check::content_candidates(&check, &same);
+                    total.store(candidates as u64, Ordering::Relaxed);
+                    copy_check::compare_contents(
+                        &mut check,
+                        &same,
+                        source.root_path(),
+                        &copy_root,
+                        &cancel,
+                        &done,
+                    );
+                }
+                check
+            });
             if !cancel.is_cancelled() {
                 let _ = tx.send(result);
             }
