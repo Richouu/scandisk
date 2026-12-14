@@ -2,9 +2,9 @@ ScanDisk — analyse de l'occupation disque
 =========================================
 
 Version portable : aucune installation nécessaire. scandisk.exe fonctionne seul :
-copiez-le sur une clé USB (avec scandisk-cli.exe si besoin) et lancez-le. Ses
-préférences restent à côté de lui (scandisk-preferences.json) : rien n'est écrit sur
-l'ordinateur du client.
+copiez-le dans un dossier accessible en écriture, une clé USB par exemple (avec
+scandisk-cli.exe si besoin), et lancez-le. Ses préférences sont alors gardées à côté
+de lui (scandisk-preferences.json).
 
 Contenu
 -------
@@ -16,33 +16,36 @@ Contenu
 
 Conseils
 --------
-- Lancé « en tant qu'administrateur », ScanDisk lit directement la table des fichiers
-  NTFS (MFT) : l'analyse d'un disque entier prend quelques secondes au lieu de plusieurs
-  minutes, et les dossiers protégés sont comptés. Sans droits administrateur, il fait un
-  parcours classique et signale simplement les dossiers inaccessibles.
-- Rien n'est jamais supprimé définitivement : « Envoyer à la corbeille » demande toujours
-  une confirmation.
+- Sur un disque NTFS, ScanDisk lancé « en tant qu'administrateur » peut lire directement
+  la table des fichiers (MFT), ce qui accélère en général beaucoup l'analyse. Sans
+  droits administrateur, il fait un parcours classique. Les éléments inaccessibles sont
+  signalés.
+- La mise à la corbeille demande confirmation. Vider la corbeille supprime
+  définitivement son contenu.
 - Les fichiers OneDrive « en ligne uniquement » ne sont jamais téléchargés.
-- Onglet « Exporter » : rapport PDF ou HTML à remettre au client, tableau CSV pour
-  Excel, données JSON. « Dossier sélectionné » n'exporte qu'une arborescence (par
-  exemple C:\Users) ; clic droit sur un dossier : « Exporter cette arborescence ».
-  « Arborescence complète » liste tous les sous-dossiers, à toutes les profondeurs.
-- Onglet « Accueil » : enregistrer l'analyse (.scandisk) pour la comparer plus tard et
-  voir ce qui a grossi.
-- Langue : Réglages › Langue (Système, Français, English). Le choix fait dans
-  l'installateur vaut tant qu'aucune langue n'y est choisie. La version en ligne de
+- Écran « Rapports » : « Générer le rapport… » pour un rapport PDF ou HTML à remettre
+  au client, « Exporter les données… » pour un tableau CSV (Excel) ou des données JSON.
+  « Dossier sélectionné » n'exporte qu'une arborescence (par exemple C:\Users) ; clic
+  droit sur un dossier : « Exporter cette arborescence ». « Tous les niveaux » liste
+  tous les sous-dossiers, à toutes les profondeurs.
+- Barre latérale, « Analyses enregistrées › Enregistrer… » : enregistrer l'analyse
+  (.scandisk) pour la comparer plus tard et voir ce qui a grossi.
+- Langue : Réglages › Langue (Système, Français, English). La langue choisie dans
+  l'installateur sert au démarrage tant qu'aucune langue n'est enregistrée dans les
+  préférences. La version en ligne de
   commande suit la langue de Windows, ou --lang fr / --lang en.
 
 Ligne de commande (exemples)
 ----------------------------
-  scandisk-cli C:\ --depth 1 --top 20
-  scandisk-cli C:\Users --types --ages
-  scandisk-cli D:\ --duplicates --html rapport.html
-  scandisk-cli C:\Users --pdf rapport.pdf --full-tree
-  scandisk-cli C:\ --save avant.scandisk
-  scandisk-cli C:\ --compare avant.scandisk
-  scandisk-cli \\serveur\partage --top 20   (ou smb://serveur/partage)
-  scandisk-cli --help
+Ouvrir un terminal (PowerShell) dans le dossier qui contient scandisk-cli.exe, puis :
+  .\scandisk-cli.exe C:\ --depth 1 --top 20
+  .\scandisk-cli.exe C:\Users --types --ages
+  .\scandisk-cli.exe D:\ --duplicates --html rapport.html
+  .\scandisk-cli.exe C:\Users --pdf rapport.pdf --full-tree
+  .\scandisk-cli.exe C:\ --save avant.scandisk
+  .\scandisk-cli.exe C:\ --compare avant.scandisk
+  .\scandisk-cli.exe \\serveur\partage --top 20   (ou smb://serveur/partage)
+  .\scandisk-cli.exe --help
 
 Préférences : à côté de scandisk.exe en version portable (scandisk-preferences.json),
 %APPDATA%\ScanDisk\preferences.json pour la version installée (gardées à la
