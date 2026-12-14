@@ -115,23 +115,32 @@ struct Args {
 }
 
 /// Langue demandée par `--lang fr|en` (ou `--lang=en`), lue avant clap pour que l'aide
-/// et les erreurs d'arguments soient déjà dans cette langue. `None` sans option valable.
+/// et les erreurs d'arguments soient déjà dans cette langue. Mêmes valeurs exactes que
+/// clap : une valeur absente ou refusée par clap (« FR », « de », « -- ») ou une option
+/// répétée donnent `None`, puis clap signale l'erreur.
 fn language_arg(args: &[OsString]) -> Option<Lang> {
     let mut args = args.iter().skip(1).map(|arg| arg.to_str().unwrap_or(""));
+    let mut found = None;
     while let Some(arg) = args.next() {
         if arg == "--" {
             break;
         }
         let value = match arg.strip_prefix("--lang") {
             Some("") => args.next(),
-            Some(rest) => rest.strip_prefix('='),
-            None => None,
+            Some(rest) if rest.starts_with('=') => Some(&rest[1..]),
+            _ => continue,
         };
-        if let Some(lang) = value.and_then(Lang::from_code) {
-            return Some(lang);
+        // Option répétée : clap la refuse.
+        if found.is_some() {
+            return None;
         }
+        found = Some(
+            Lang::ALL
+                .into_iter()
+                .find(|lang| Some(lang.code()) == value)?,
+        );
     }
-    None
+    found
 }
 
 /// Réglages d'affichage dérivés des arguments.
@@ -1082,6 +1091,28 @@ mod tests {
         let parsed = Args::try_parse_from(args(&["scandisk-cli", "--lang", "en", "."])).unwrap();
         assert_eq!(parsed.lang.as_deref(), Some("en"));
         assert!(Args::try_parse_from(args(&["scandisk-cli", "--lang", "de", "."])).is_err());
+        // La prélecture ne choisit une langue que si clap accepte la même valeur.
+        let cases: [&[&str]; 9] = [
+            &[".", "--lang=FR"],
+            &["--lang", " en ", "."],
+            &["--lang", "--", "--lang=en", "."],
+            &["--lang"],
+            &["--lang=", "."],
+            &[".", "--lang", "en"],
+            &["--lang=en", "."],
+            &["--langue", "en", "."],
+            &["--lang", "fr", "--lang", "en", "."],
+        ];
+        for case in cases {
+            let full: Vec<&str> = std::iter::once("scandisk-cli")
+                .chain(case.iter().copied())
+                .collect();
+            let expected = match Args::try_parse_from(args(&full)) {
+                Ok(parsed) => parsed.lang.as_deref().and_then(Lang::from_code),
+                Err(_) => None,
+            };
+            assert_eq!(language_arg(&args(&full)), expected, "{case:?}");
+        }
     }
 
     /// Avant : « Error: Impossible de lire /x : No such file or directory (os error 2) »,
