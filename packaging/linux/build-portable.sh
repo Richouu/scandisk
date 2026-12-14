@@ -1,6 +1,6 @@
 #!/bin/sh
 # Archive portable Linux : dist/scandisk-<version>-linux-x64-portable.tar.gz (binaires,
-# LISEZMOI, licences), et l'exécutable seul dist/scandisk-<version>-linux-x64-portable. Construite dans un conteneur Debian 12 pour que le
+# LISEZMOI et README, licences), et l'exécutable seul dist/scandisk-<version>-linux-x64-portable. Construite dans un conteneur Debian 12 pour que le
 # binaire ne demande que la glibc 2.35 (mesuré) : il tourne alors sur Debian 12,
 # Ubuntu 22.04, Fedora 36 et toutes les versions plus récentes (une construction sur CachyOS exigerait
 # la glibc la plus récente et `-C target-cpu=native`).
@@ -29,8 +29,9 @@ CARGO_PROFILE_RELEASE_STRIP=symbols cargo build -q --release --locked -p scandis
 stage=/out/'"$name"'
 rm -rf "$stage" && mkdir -p "$stage"
 cp target/release/scandisk target/release/scandisk-cli "$stage/"
-cp packaging/linux/LISEZMOI-portable.txt LICENSE "$stage/"
-mv "$stage/LISEZMOI-portable.txt" "$stage/LISEZMOI.txt"
+cp LICENSE "$stage/"
+cp packaging/linux/LISEZMOI-portable.txt "$stage/LISEZMOI.txt"
+cp packaging/linux/README-portable.txt "$stage/README.txt"
 cargo metadata --locked --format-version 1 | python3 -I -c "
 import json, sys
 m = json.load(sys.stdin)
