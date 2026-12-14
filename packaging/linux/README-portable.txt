@@ -1,9 +1,11 @@
 ScanDisk — portable version for Linux (x86-64)
 ==============================================
 
-Nothing to install: extract the archive wherever you like (a USB stick works too) and
-run ./scandisk (interface) or ./scandisk-cli (command line). Each executable works on
-its own. The preferences stay next to it (scandisk-preferences.json).
+Nothing to install: extract the archive into a folder you can write to (a USB stick
+works too), open the scandisk-<version>-linux-x64-portable folder it creates, then run
+./scandisk (interface) or ./scandisk-cli (command line). Each executable works on its
+own. The preferences are kept next to it (scandisk-preferences.json) when its folder
+can be written to.
 
 Contents
 --------
@@ -16,8 +18,9 @@ Contents
 Requirements
 ------------
 glibc 2.35 or newer: Debian 12, Ubuntu 22.04, Fedora 36, up-to-date Arch and CachyOS,
-or newer. The interface uses the graphics libraries already present on a desktop:
-Wayland or X11, libxkbcommon (and libxkbcommon-x11 on X11), and Vulkan or OpenGL.
+or newer. The interface also needs Wayland or X11, libxkbcommon (and
+libxkbcommon-x11 on X11), and Vulkan or OpenGL; desktop installations usually
+provide them.
 
 Language
 --------
