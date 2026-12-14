@@ -158,10 +158,17 @@ impl Default for Prefs {
 pub const RECENT_SCANS: usize = 5;
 
 impl Prefs {
-    /// Langue de l'interface : le choix fait dans Réglages, sinon celle du système.
-    pub fn ui_language(&self) -> Lang {
+    /// Choix de langue en vigueur : celui fait dans Réglages, sinon celui fait dans
+    /// l'installateur Windows, sinon la langue du système.
+    pub fn language_choice(&self) -> LanguageChoice {
         self.language
-            .map_or_else(lang::system, LanguageChoice::resolve)
+            .or_else(installer_language)
+            .unwrap_or(LanguageChoice::System)
+    }
+
+    /// Langue de l'interface (voir [`Prefs::language_choice`]).
+    pub fn ui_language(&self) -> Lang {
+        self.language_choice().resolve()
     }
 
     /// Place `path` en tête des analyses récentes (sans doublon, au plus [`RECENT_SCANS`]).
@@ -195,6 +202,26 @@ fn is_installed(exe: &Path) -> bool {
             && ["/usr", "/opt", "/app", "/nix/store"]
                 .iter()
                 .any(|p| exe.starts_with(p)))
+}
+
+/// Langue choisie dans l'installateur Windows : dernière ligne `langue=fr` ou
+/// `langue=en` du marqueur posé à côté de `exe`.
+fn installer_language_of(exe: &Path) -> Option<LanguageChoice> {
+    let marker = std::fs::read(exe.parent()?.join(INSTALLED_MARKER)).ok()?;
+    String::from_utf8_lossy(&marker)
+        .lines()
+        .rev()
+        .find_map(|line| match line.trim().strip_prefix("langue=")?.trim() {
+            "fr" => Some(LanguageChoice::Fr),
+            "en" => Some(LanguageChoice::En),
+            _ => None,
+        })
+}
+
+/// Langue de l'installateur pour l'exécutable en cours, lue une fois.
+fn installer_language() -> Option<LanguageChoice> {
+    static LANGUAGE: OnceLock<Option<LanguageChoice>> = OnceLock::new();
+    *LANGUAGE.get_or_init(|| installer_language_of(&std::env::current_exe().ok()?))
 }
 
 /// Le dossier `dir` accepte-t-il l'écriture ? (essai avec un fichier aussitôt effacé)
@@ -384,11 +411,52 @@ mod tests {
         );
         std::fs::write(dir.join(INSTALLED_MARKER), b"").expect("écriture");
         assert!(is_installed(&exe), "marqueur de l'installateur");
+        assert_eq!(installer_language_of(&exe), None, "marqueur sans langue");
         if cfg!(unix) {
             assert!(is_installed(Path::new("/usr/bin/scandisk")));
             assert!(!is_installed(Path::new("/srv/moi/scandisk")));
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn installer_language_is_read_from_the_marker() {
+        let dir = temp_file("installe-langue");
+        let dir = dir.parent().expect("dossier").to_path_buf();
+        std::fs::create_dir_all(&dir).expect("création");
+        let exe = dir.join("scandisk.exe");
+        assert_eq!(installer_language_of(&exe), None, "pas de marqueur");
+        let marker = dir.join(INSTALLED_MARKER);
+        let text = "Ce fichier est déposé par l'installateur.\r\n";
+        for (content, expected) in [
+            (format!("{text}\r\nlangue=en\r\n"), Some(LanguageChoice::En)),
+            (format!("{text}langue=fr"), Some(LanguageChoice::Fr)),
+            (
+                format!("{text}langue=fr\r\n langue=en \r\n"),
+                Some(LanguageChoice::En),
+            ),
+            (format!("{text}langue=de\r\n"), None),
+            (format!("{text}langue=EN\r\nlangue=xx\r\n"), None),
+        ] {
+            std::fs::write(&marker, &content).expect("écriture");
+            assert_eq!(installer_language_of(&exe), expected, "{content:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_choice_made_in_settings_wins_over_the_installer() {
+        let prefs = Prefs {
+            language: Some(LanguageChoice::Fr),
+            ..Prefs::default()
+        };
+        assert_eq!(prefs.language_choice(), LanguageChoice::Fr);
+        assert_eq!(prefs.ui_language(), Lang::Fr);
+        let prefs = Prefs {
+            language: Some(LanguageChoice::En),
+            ..Prefs::default()
+        };
+        assert_eq!(prefs.ui_language(), Lang::En);
     }
 
     #[test]

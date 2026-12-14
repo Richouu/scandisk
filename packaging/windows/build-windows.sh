@@ -32,6 +32,7 @@ cp "$icon" "$root/dist/scandisk.ico"
 # Fichiers texte en CRLF, pour le Bloc-notes et les anciens éditeurs Windows.
 crlf() { sed 's/\r*$/\r/' "$1" > "$2"; }
 crlf "$root/packaging/windows/LISEZMOI.txt" "$stage/LISEZMOI.txt"
+crlf "$root/packaging/windows/README.txt" "$stage/README.txt"
 # Exécutable seul, portable : il range ses préférences à côté de lui.
 cp "$stage/scandisk.exe" "$root/dist/scandisk-$version-portable.exe"
 crlf "$root/LICENSE" "$stage/LICENSE.txt"

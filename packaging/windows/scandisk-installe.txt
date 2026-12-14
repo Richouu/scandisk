@@ -1,4 +1,11 @@
 Ce fichier est déposé par l'installateur de ScanDisk : il indique une copie installée,
 dont les préférences vont dans %APPDATA%\ScanDisk. Sans lui (scandisk.exe copié seul,
 sur une clé USB par exemple), ScanDisk fonctionne en mode portable : préférences à côté
-de l'exécutable, rien d'écrit sur l'ordinateur.
+de l'exécutable, rien d'écrit sur l'ordinateur. La dernière ligne, ajoutée par
+l'installateur, donne la langue choisie pendant l'installation : ScanDisk la reprend
+tant qu'aucune langue n'est choisie dans ses Réglages.
+
+This file is written by the ScanDisk installer: it marks an installed copy, whose
+preferences go to %APPDATA%\ScanDisk. Its last line, added by the installer, gives
+the language chosen during setup: ScanDisk uses it until a language is chosen in
+its Settings.

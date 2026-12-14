@@ -12,6 +12,7 @@ Contenu
   scandisk-cli.exe   la version en ligne de commande (scripts, accès à distance)
   LICENSE.txt        licence de ScanDisk (GPL version 3 ou ultérieure)
   LICENSE.dependencies.txt   licences des composants intégrés
+  README.txt         ce fichier, en anglais
 
 Conseils
 --------
@@ -28,6 +29,9 @@ Conseils
   « Arborescence complète » liste tous les sous-dossiers, à toutes les profondeurs.
 - Onglet « Accueil » : enregistrer l'analyse (.scandisk) pour la comparer plus tard et
   voir ce qui a grossi.
+- Langue : Réglages › Langue (Système, Français, English). Le choix fait dans
+  l'installateur vaut tant qu'aucune langue n'y est choisie. La version en ligne de
+  commande suit la langue de Windows, ou --lang fr / --lang en.
 
 Ligne de commande (exemples)
 ----------------------------

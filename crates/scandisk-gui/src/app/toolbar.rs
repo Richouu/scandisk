@@ -133,7 +133,7 @@ impl ScanDiskApp {
                 ui.set_width(SETTINGS_WIDTH);
                 section(ui, text::GUI_GROUP_LANGUAGE.get());
                 ui.horizontal(|ui| {
-                    let chosen = self.prefs.language.unwrap_or(LanguageChoice::System);
+                    let chosen = self.prefs.language_choice();
                     for choice in LanguageChoice::ALL {
                         let (icon, label) = match choice {
                             LanguageChoice::System => {

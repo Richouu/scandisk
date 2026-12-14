@@ -6,8 +6,9 @@
 #   package\scandisk-<version>-windows-x64.zip         archive portable
 #   package\scandisk-<version>-portable.exe           exécutable seul (portable)
 #
-# Installe en silence pour l'utilisateur puis pour tous les utilisateurs, vérifie fichiers,
-# raccourci, association .scandisk et désinstallation ; vérifie aussi l'archive portable.
+# Installe en silence pour l'utilisateur (en anglais) puis pour tous les utilisateurs (en
+# français), vérifie fichiers, langue notée dans le marqueur, raccourci, association
+# .scandisk et désinstallation ; vérifie aussi l'archive portable.
 param([Parameter(Mandatory = $true)][string]$Usb)
 
 $ErrorActionPreference = 'Continue'
@@ -59,23 +60,28 @@ Log ''
 
 # --- 1. Installateur, pour l'utilisateur puis pour tous -------------------------------
 $modes = @(
-    @{ Name = 'utilisateur'; Switch = '/CURRENTUSER'; Dir = "$env:LOCALAPPDATA\Programs\ScanDisk"; Hive = 'HKCU:'; Menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" },
-    @{ Name = 'tous les utilisateurs'; Switch = '/ALLUSERS'; Dir = "$env:ProgramFiles\ScanDisk"; Hive = 'HKLM:'; Menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs" }
+    @{ Name = 'utilisateur'; Switch = '/CURRENTUSER'; Dir = "$env:LOCALAPPDATA\Programs\ScanDisk"; Hive = 'HKCU:'; Menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"; Lang = 'english'; Code = 'en'; ScanWith = 'Scan with ScanDisk' },
+    @{ Name = 'tous les utilisateurs'; Switch = '/ALLUSERS'; Dir = "$env:ProgramFiles\ScanDisk"; Hive = 'HKLM:'; Menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs"; Lang = 'french'; Code = 'fr'; ScanWith = 'Analyser avec ScanDisk' }
 )
 foreach ($m in $modes) {
     Log "--- Installation ($($m.Name)) ---"
     $log = Join-Path $Results "setup-$($m.Switch.TrimStart('/').ToLower()).log"
-    $p = Start-Process -FilePath $Setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', $m.Switch, "/LOG=`"$log`"" -Wait -PassThru
-    Check "Installateur terminé ($($m.Name))" ($p.ExitCode -eq 0) "code de sortie $($p.ExitCode)"
-    $files = 'scandisk.exe', 'scandisk-cli.exe', 'LISEZMOI.txt', 'LICENSE.txt', 'LICENSE.dependencies.txt', 'scandisk-installe.txt', 'unins000.exe'
+    $p = Start-Process -FilePath $Setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', $m.Switch, "/LANG=$($m.Lang)", "/LOG=`"$log`"" -Wait -PassThru
+    Check "Installateur terminé ($($m.Name), $($m.Lang))" ($p.ExitCode -eq 0) "code de sortie $($p.ExitCode)"
+    $files = 'scandisk.exe', 'scandisk-cli.exe', 'LISEZMOI.txt', 'README.txt', 'LICENSE.txt', 'LICENSE.dependencies.txt', 'scandisk-installe.txt', 'unins000.exe'
     $missing = @($files | Where-Object { -not (Test-Path (Join-Path $m.Dir $_)) })
     Check "Fichiers installés dans $($m.Dir)" ($missing.Count -eq 0) $(if ($missing.Count) { "manquants : $($missing -join ', ')" } else { "$($files.Count) fichiers présents" })
+    $marker = @(Get-Content -LiteralPath (Join-Path $m.Dir 'scandisk-installe.txt') -Encoding UTF8 | Where-Object { $_.Trim() })
+    $last = if ($marker.Count) { $marker[-1].Trim() } else { '' }
+    Check "Langue de l'installation notée dans le marqueur" ($last -eq "langue=$($m.Code)") "dernière ligne : $last"
     $lnk = Join-Path $m.Menu 'ScanDisk.lnk'
     Check 'Raccourci du menu Démarrer' (Test-Path $lnk) $lnk
     $classes = "$($m.Hive)\Software\Classes"
     $assoc = Get-Default "$classes\.scandisk"
     $command = Get-Default "$classes\ScanDisk.Analyse\shell\open\command"
     Check 'Association .scandisk enregistrée' (($assoc -eq 'ScanDisk.Analyse') -and ($command -like "*$($m.Dir)\scandisk.exe*")) "type « $assoc », commande : $command"
+    $menuText = Get-Default "$classes\Directory\shell\ScanDisk"
+    Check 'Clic droit dans la langue de l''installation' ($menuText -eq $m.ScanWith) "« $menuText »"
     $uninstall = Get-ItemProperty -LiteralPath "$($m.Hive)\Software\Microsoft\Windows\CurrentVersion\Uninstall\$AppId" -ErrorAction SilentlyContinue
     Check 'Entrée « Programmes et fonctionnalités »' ($null -ne $uninstall -and $uninstall.DisplayVersion -eq $Version) "$($uninstall.DisplayName) $($uninstall.DisplayVersion), éditeur $($uninstall.Publisher)"
 
@@ -120,9 +126,11 @@ Log '--- Archive portable ---'
 Expand-Archive -LiteralPath $Zip.FullName -DestinationPath "$Work\portable" -Force
 $dir = Get-ChildItem "$Work\portable" -Directory | Select-Object -First 1
 $listed = @(Get-ChildItem $dir.FullName | ForEach-Object Name)
-Check 'Contenu de l''archive' ($listed.Count -eq 5) ($listed -join ', ')
+Check 'Contenu de l''archive' ($listed.Count -eq 6) ($listed -join ', ')
 $readme = Get-Content -LiteralPath (Join-Path $dir.FullName 'LISEZMOI.txt') -Raw -Encoding UTF8
 Check 'LISEZMOI en CRLF et accents lisibles' (($readme -match "`r`n") -and ($readme -match 'occupation disque')) "$($readme.Length) caractères"
+$readme = Get-Content -LiteralPath (Join-Path $dir.FullName 'README.txt') -Raw -Encoding UTF8
+Check 'README (anglais) en CRLF' (($readme -match "`r`n") -and ($readme -match 'disk usage analysis')) "$($readme.Length) caractères"
 $out = & (Join-Path $dir.FullName 'scandisk-cli.exe') 'C:\Windows\Web' --no-mft --depth 0 2>&1 | Out-String
 Check 'CLI portable' ($LASTEXITCODE -eq 0) ($out.Trim() -split "`n" | Select-Object -First 1)
 $gui = Start-Process -FilePath (Join-Path $dir.FullName 'scandisk.exe') -ArgumentList 'C:\Windows\Web' -PassThru
