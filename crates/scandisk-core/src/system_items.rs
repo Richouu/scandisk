@@ -59,6 +59,22 @@ pub fn is_protected(path: &Path) -> bool {
                 .is_some_and(|name| named(&PROTECTED_WINDOWS_TREES, name)))
 }
 
+/// Élément que l'Explorateur ne montre que dans sa Corbeille : le dossier `$Recycle.Bin`
+/// d'un lecteur, ou la corbeille du compte `sid` et son contenu. La corbeille d'un autre
+/// compte reste visible dans `$Recycle.Bin`.
+pub fn shown_in_recycle_bin(path: &Path, sid: Option<&str>) -> bool {
+    let parts = root_parts(path);
+    let [drive, top, rest @ ..] = parts.as_slice() else {
+        return false;
+    };
+    drive.len() == 2
+        && drive.ends_with(':')
+        && top.eq_ignore_ascii_case("$Recycle.Bin")
+        && rest
+            .first()
+            .is_none_or(|name| sid.is_some_and(|sid| name.eq_ignore_ascii_case(sid)))
+}
+
 /// Explication d'un élément système reconnu à son nom (sans tenir compte de la casse),
 /// ou `None`.
 pub fn explain(name: &OsStr, is_dir: bool) -> Option<&'static str> {
@@ -153,6 +169,35 @@ mod tests {
         ] {
             assert!(!is_protected(Path::new(path)), "{path}");
         }
+    }
+
+    #[test]
+    fn the_account_s_own_recycle_bin_is_shown_in_the_recycle_bin_folder() {
+        let sid = Some("S-1-5-21-1-2-3-1000");
+        for path in [
+            r"C:\$Recycle.Bin",
+            r"D:\$RECYCLE.BIN",
+            r"C:\$Recycle.Bin\S-1-5-21-1-2-3-1000",
+            r"C:\$Recycle.Bin\s-1-5-21-1-2-3-1000\$RABC123.docx",
+            r"\\?\C:\$Recycle.Bin\S-1-5-21-1-2-3-1000\$RABC123\photo.jpg",
+        ] {
+            assert!(shown_in_recycle_bin(Path::new(path), sid), "{path}");
+        }
+        for path in [
+            r"C:\$Recycle.Bin\S-1-5-21-1-2-3-1001",
+            r"C:\$Recycle.Bin\S-1-5-21-1-2-3-1001\$RABC123.docx",
+            r"C:\System Volume Information",
+            r"C:\Données\$Recycle.Bin",
+            r"C:\",
+            "/home/jean/$Recycle.Bin",
+        ] {
+            assert!(!shown_in_recycle_bin(Path::new(path), sid), "{path}");
+        }
+        assert!(shown_in_recycle_bin(Path::new(r"C:\$Recycle.Bin"), None));
+        assert!(!shown_in_recycle_bin(
+            Path::new(r"C:\$Recycle.Bin\S-1-5-21-1-2-3-1000"),
+            None
+        ));
     }
 
     #[test]

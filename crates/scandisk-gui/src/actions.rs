@@ -11,7 +11,8 @@ use scandisk_core::{
 
 /// Ouvre le gestionnaire de fichiers sur l'élément, sélectionné si possible.
 ///
-/// - Windows : `explorer.exe /select,"chemin"`.
+/// - Windows : `explorer.exe /select,"chemin"` ; la corbeille du lecteur et celle du compte,
+///   que l'Explorateur cache, ouvrent sa Corbeille (`shell:RecycleBinFolder`).
 /// - Linux : interface D-Bus standard `org.freedesktop.FileManager1.ShowItems`
 ///   (Dolphin, Nautilus, Nemo…) via `gdbus` ; à défaut, ouverture du dossier parent
 ///   (ou du dossier lui-même) avec l'application par défaut.
@@ -71,6 +72,15 @@ pub fn open_system_protection() {
 #[cfg(windows)]
 fn reveal_selected(path: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
+    if scandisk_core::system_items::shown_in_recycle_bin(
+        path,
+        platform::current_user_sid().as_deref(),
+    ) {
+        std::process::Command::new("explorer.exe")
+            .arg("shell:RecycleBinFolder")
+            .spawn()?;
+        return Ok(());
+    }
     let mut arg = std::ffi::OsString::from("/select,\"");
     arg.push(path.as_os_str());
     arg.push("\"");
