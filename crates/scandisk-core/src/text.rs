@@ -1165,6 +1165,14 @@ pub static CLEAN_RECYCLE_BIN_HINT: Tr = Tr::new(
         "Deleted files that can still be recovered. Emptying the trash erases them for good: check with the user first that there is nothing to recover."
     },
 );
+pub static CLEAN_OTHER_BINS: Tr = Tr::new(
+    "Corbeilles des autres comptes",
+    "Other accounts' Recycle Bins",
+);
+pub static CLEAN_OTHER_BINS_HINT: Tr = Tr::new(
+    "Fichiers supprimés par d'autres comptes de cet ordinateur, ou restés d'un compte supprimé ou d'une ancienne installation de Windows. Ils ne sont pas dans votre corbeille : Windows ne vous les montre pas et « Vider la corbeille… » n'y touche pas. Chaque compte vide sa propre corbeille.",
+    "Files deleted by other accounts on this computer, or left over from a deleted account or a previous Windows installation. They are not in your Recycle Bin: Windows does not show them to you and “Empty the Recycle Bin…” leaves them alone. Each account empties its own Recycle Bin.",
+);
 pub static CLEAN_WINDOWS_OLD: Tr = Tr::new(
     "Ancienne installation de Windows",
     "Previous Windows installation",
@@ -1218,6 +1226,10 @@ pub static CLEAN_RECYCLE_BIN_ACTION: Tr = Tr::new(
     } else {
         "Empty the trash, with the user's agreement"
     },
+);
+pub static CLEAN_OTHER_BINS_ACTION: Tr = Tr::new(
+    "Vider la corbeille depuis chaque compte concerné",
+    "Empty the Recycle Bin from each account concerned",
 );
 pub static CLEAN_WINDOWS_OLD_ACTION: Tr = Tr::new(
     "Nettoyage de disque › Nettoyer les fichiers système › Installation(s) précédente(s) de Windows",

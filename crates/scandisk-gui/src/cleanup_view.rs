@@ -26,7 +26,7 @@ const LABEL_MIN: f32 = 240.0;
 
 fn icon(category: Category) -> Icon {
     match category {
-        Category::RecycleBin => Icon::Trash,
+        Category::RecycleBin | Category::OtherRecycleBins => Icon::Trash,
         Category::WindowsOld | Category::WindowsUpdate => Icon::Drive,
         Category::RestorePoints => Icon::Shield,
         Category::BrowserCache | Category::TeamsCache | Category::AppCache => Icon::Clock,

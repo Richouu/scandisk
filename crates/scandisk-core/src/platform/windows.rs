@@ -12,8 +12,9 @@ use std::ptr;
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, E_UNEXPECTED, ERROR_ACCESS_DENIED, ERROR_MORE_DATA, GENERIC_READ, GENERIC_WRITE,
-    GetLastError, HANDLE, INVALID_HANDLE_VALUE, NO_ERROR,
+    GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, NO_ERROR,
 };
+use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Storage::CloudFilters::{
     CF_PLACEHOLDER_INFO_BASIC, CF_PLACEHOLDER_STATE_PLACEHOLDER, CF_SYNC_ROOT_BASIC_INFO,
     CF_SYNC_ROOT_INFO_BASIC, CfGetPlaceholderInfo, CfGetPlaceholderStateFromAttributeTag,
@@ -53,8 +54,8 @@ use windows_sys::Win32::NetworkManagement::NetManagement::{
     NetApiBufferFree, NetUserGetInfo, USER_INFO_10,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, TOKEN_ELEVATION, TOKEN_ELEVATION_TYPE, TOKEN_QUERY, TokenElevation,
-    TokenElevationType, TokenElevationTypeLimited,
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_ELEVATION_TYPE, TOKEN_QUERY, TOKEN_USER,
+    TokenElevation, TokenElevationType, TokenElevationTypeLimited, TokenUser,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::RemoteDesktop::{
@@ -1091,6 +1092,58 @@ pub fn can_elevate() -> bool {
         )
     };
     ok != 0 && kind == TokenElevationTypeLimited
+}
+
+/// SID du compte qui exécute ScanDisk (`S-1-5-21-…`) : le nom de son dossier dans
+/// `$Recycle.Bin` sur chaque lecteur, c'est-à-dire la corbeille que Windows lui montre et
+/// que [`empty_recycle_bin`] vide. `None` si le jeton est illisible.
+pub fn current_user_sid() -> Option<String> {
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: pseudo-poignée du processus courant (pas à fermer) ; `token` reçoit une
+    // poignée valide en cas de succès, fermée par `OwnedHandle`.
+    let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+    if opened == 0 {
+        return None;
+    }
+    let token = OwnedHandle(token);
+    let mut needed = 0u32;
+    // SAFETY: première demande sans tampon (taille nulle) : Windows indique seulement la
+    // taille nécessaire dans `needed`.
+    unsafe { GetTokenInformation(token.0, TokenUser, ptr::null_mut(), 0, &mut needed) };
+    let size = usize::try_from(needed).ok().filter(|&s| s > 0)?;
+    // Tampon de mots de 8 octets : aligné pour la structure `TOKEN_USER`.
+    let mut buffer = vec![0u64; size.div_ceil(8)];
+    // SAFETY: poignée de jeton valide ; tampon local aligné d'au moins `needed` octets.
+    let ok = unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            needed,
+            &mut needed,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    // SAFETY: en cas de succès, le tampon commence par un `TOKEN_USER` dont le SID pointe
+    // dans ce même tampon, vivant jusqu'à la fin de la fonction.
+    let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    let mut text: *mut u16 = ptr::null_mut();
+    // SAFETY: SID valide ; `text` reçoit une chaîne allouée par le système, libérée par
+    // `LocalFree` plus bas.
+    let converted = unsafe { ConvertSidToStringSidW(sid, &mut text) };
+    if converted == 0 || text.is_null() {
+        return None;
+    }
+    // SAFETY: chaîne terminée par NUL, vivante jusqu'à `LocalFree`, libérée une seule fois.
+    let sid = unsafe {
+        let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+        LocalFree(text.cast());
+        sid
+    };
+    Some(sid).filter(|s| s.starts_with("S-"))
 }
 
 /// Argument de ligne de commande Windows, entre guillemets si nécessaire (règles de

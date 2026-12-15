@@ -629,6 +629,11 @@ pub fn can_elevate() -> bool {
     false
 }
 
+/// Sans objet sous Unix : pas de `$Recycle.Bin` par compte.
+pub fn current_user_sid() -> Option<String> {
+    None
+}
+
 /// Sans objet sous Unix (voir [`is_elevated`]).
 pub fn relaunch_elevated(_args: &[String]) -> std::io::Result<()> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))

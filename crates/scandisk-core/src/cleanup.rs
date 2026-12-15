@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use crate::model::{NodeId, Tree};
+use crate::platform;
 use crate::text::{self, COLON};
 use crate::units::{UnitSystem, format_size};
 
@@ -23,6 +24,9 @@ pub enum Category {
     BrowserCache,
     TeamsCache,
     RecycleBin,
+    /// Corbeilles des autres comptes (Windows) : dossiers `$Recycle.Bin\<SID>` qui ne
+    /// sont pas celui du compte de ScanDisk.
+    OtherRecycleBins,
     WindowsOld,
     WindowsUpdate,
     RestorePoints,
@@ -47,11 +51,12 @@ pub enum Remedy {
 const WINDOWS_USERS: [&str; 3] = ["*:", "Users", "*"];
 
 impl Category {
-    pub const ALL: [Category; 10] = [
+    pub const ALL: [Category; 11] = [
         Category::WindowsOld,
         Category::Temp,
         Category::WindowsUpdate,
         Category::RecycleBin,
+        Category::OtherRecycleBins,
         Category::BrowserCache,
         Category::TeamsCache,
         Category::RestorePoints,
@@ -66,6 +71,7 @@ impl Category {
             Category::BrowserCache => text::CLEAN_BROWSERS.get(),
             Category::TeamsCache => text::CLEAN_TEAMS.get(),
             Category::RecycleBin => text::CLEAN_RECYCLE_BIN.get(),
+            Category::OtherRecycleBins => text::CLEAN_OTHER_BINS.get(),
             Category::WindowsOld => text::CLEAN_WINDOWS_OLD.get(),
             Category::WindowsUpdate => text::CLEAN_UPDATES.get(),
             Category::RestorePoints => text::CLEAN_RESTORE_POINTS.get(),
@@ -81,6 +87,7 @@ impl Category {
             Category::BrowserCache => text::CLEAN_BROWSERS_HINT.get(),
             Category::TeamsCache => text::CLEAN_TEAMS_HINT.get(),
             Category::RecycleBin => text::CLEAN_RECYCLE_BIN_HINT.get(),
+            Category::OtherRecycleBins => text::CLEAN_OTHER_BINS_HINT.get(),
             Category::WindowsOld => text::CLEAN_WINDOWS_OLD_HINT.get(),
             Category::WindowsUpdate => text::CLEAN_UPDATES_HINT.get(),
             Category::RestorePoints => text::CLEAN_RESTORE_POINTS_HINT.get(),
@@ -97,6 +104,7 @@ impl Category {
             Category::BrowserCache => text::CLEAN_BROWSERS_ACTION.get(),
             Category::TeamsCache => text::CLEAN_TEAMS_ACTION.get(),
             Category::RecycleBin => text::CLEAN_RECYCLE_BIN_ACTION.get(),
+            Category::OtherRecycleBins => text::CLEAN_OTHER_BINS_ACTION.get(),
             Category::WindowsOld => text::CLEAN_WINDOWS_OLD_ACTION.get(),
             Category::WindowsUpdate => text::CLEAN_UPDATES_ACTION.get(),
             Category::RestorePoints => text::CLEAN_RESTORE_POINTS_ACTION.get(),
@@ -178,6 +186,7 @@ impl Category {
                 list.extend(homes(&[".local", "share", "Trash"]));
                 list
             }
+            Category::OtherRecycleBins => vec![vec!["*:", "$Recycle.Bin", "*"]],
             Category::WindowsOld => vec![vec!["*:", "Windows.old"]],
             Category::WindowsUpdate => {
                 vec![vec!["*:", "Windows", "SoftwareDistribution", "Download"]]
@@ -209,13 +218,23 @@ pub struct Found {
 /// Ce qui peut partir dans `tree`, par catégorie (seulement celles qui ont quelque chose),
 /// de la plus grosse à la plus petite.
 /// Un élément déjà compté dans une catégorie ne l'est pas une seconde fois.
+///
+/// Sous Windows, la corbeille est celle du compte de ScanDisk, `$Recycle.Bin\<SID>` : ce
+/// que Windows lui montre et ce que « Vider la corbeille » efface. Les dossiers des autres
+/// comptes, ou laissés par un compte supprimé ou une ancienne installation, sont comptés
+/// à part ([`Category::OtherRecycleBins`]).
 pub fn find(tree: &Tree) -> Vec<Found> {
+    find_for(tree, platform::current_user_sid().as_deref())
+}
+
+/// [`find`] pour le compte de SID `sid` (`None` : toute la corbeille, sans distinction de
+/// compte, comme sous Linux).
+pub fn find_for(tree: &Tree, sid: Option<&str>) -> Vec<Found> {
     let root = root_parts(tree.root_path());
     let mut taken: HashSet<NodeId> = HashSet::new();
     let mut found = Vec::new();
     for category in Category::ALL {
-        let mut items: Vec<NodeId> = category
-            .patterns()
+        let mut items: Vec<NodeId> = patterns_for(category, sid)
             .iter()
             .flat_map(|pattern| resolve(tree, &root, pattern))
             .filter(|&id| !inside_any(tree, id, &taken))
@@ -344,6 +363,24 @@ pub fn shortcut(path: &Path) -> Option<Shortcut> {
 /// simple copie, pas un dossier synchronisé.
 const SHARED_PROFILES: [&str; 4] = ["Public", "Default", "Default User", "All Users"];
 
+/// Emplacements de `category` pour le compte de SID `sid` : sa corbeille est son seul
+/// dossier de `$Recycle.Bin`, et sans SID connu les autres comptes ne sont pas distingués.
+fn patterns_for(category: Category, sid: Option<&str>) -> Vec<Vec<&str>> {
+    let mut patterns: Vec<Vec<&str>> = category.patterns();
+    match (category, sid) {
+        (Category::RecycleBin, Some(sid)) => {
+            for pattern in &mut patterns {
+                if pattern.last() == Some(&"$Recycle.Bin") {
+                    pattern.push(sid);
+                }
+            }
+        }
+        (Category::OtherRecycleBins, None) => patterns.clear(),
+        _ => {}
+    }
+    patterns
+}
+
 /// `id` ou un de ses ancêtres est dans `taken`.
 fn inside_any(tree: &Tree, id: NodeId, taken: &HashSet<NodeId>) -> bool {
     std::iter::successors(Some(id), |&n| tree.get(n).parent()).any(|n| taken.contains(&n))
@@ -351,7 +388,7 @@ fn inside_any(tree: &Tree, id: NodeId, taken: &HashSet<NodeId>) -> bool {
 
 /// Éléments du chemin de la racine (lettre de lecteur « C: », puis noms), découpés aux
 /// deux séparateurs : une analyse Windows rouverte sous Linux se lit de la même façon.
-fn root_parts(path: &Path) -> Vec<String> {
+pub(crate) fn root_parts(path: &Path) -> Vec<String> {
     let text = path.to_string_lossy();
     let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
     text.split(['\\', '/'])
@@ -455,8 +492,11 @@ pub(crate) mod tests {
         tree
     }
 
+    /// Compte de la session dans les essais (sa corbeille : `$Recycle.Bin\<SID>`).
+    const SID: &str = "S-1-5-21-1-2-3-1001";
+
     fn summary(tree: &Tree) -> Vec<(Category, u64, usize)> {
-        find(tree)
+        find_for(tree, Some(SID))
             .iter()
             .map(|f| (f.category, f.allocated, f.items.len()))
             .collect()
@@ -479,7 +519,7 @@ pub(crate) mod tests {
                     10,
                 ),
                 ("Users/Jean/AppData/Roaming/Microsoft/Teams/Cache/z", 70),
-                ("$Recycle.Bin/S-1-5-21/old.docx", 400),
+                ("$Recycle.Bin/S-1-5-21-1-2-3-1001/old.docx", 400),
                 ("Windows.old/Windows/w", 5000),
                 ("Windows/SoftwareDistribution/Download/u.cab", 300),
                 ("Users/Jean/Documents/rapport.docx", 9999),
@@ -496,13 +536,72 @@ pub(crate) mod tests {
                 (Category::TeamsCache, 70, 1),
             ]
         );
-        assert_eq!(total(&find(&disk)), 7130);
-        let headline = headline(&find(&disk), UnitSystem::Decimal);
+        assert_eq!(total(&find_for(&disk, Some(SID))), 7130);
+        let headline = headline(&find_for(&disk, Some(SID)), UnitSystem::Decimal);
         assert!(
             headline.starts_with(&format!("{} 7,1 Ko", text::REPORT_RECO_CAN_FREE.get())),
             "{headline}"
         );
         assert!(headline.contains("Corbeille 400 o"), "{headline}");
+    }
+
+    /// La corbeille est celle du compte, comme dans Windows (SHQueryRecycleBin, « Vider la
+    /// corbeille ») : les dossiers des autres comptes, ou d'un compte supprimé, ne la
+    /// gonflent plus ; ils sont comptés à part. Sans SID connu, tout reste ensemble.
+    #[test]
+    fn recycle_bin_is_the_account_s_own_and_other_bins_are_apart() {
+        let disk = tree(
+            r"C:\",
+            &[
+                ("$Recycle.Bin/S-1-5-21-1-2-3-1001/$RAB12.docx", 400),
+                ("$Recycle.Bin/S-1-5-21-1-2-3-1001/$IAB12.docx", 1),
+                ("$Recycle.Bin/s-1-5-21-1-2-3-1002/$RCD34.iso", 7000),
+                ("$Recycle.Bin/S-1-5-21-9-9-9-1001/$REF56.zip", 2000),
+                ("$Recycle.Bin/S-1-5-18/$RGH78.tmp", 30),
+            ],
+        );
+        assert_eq!(
+            summary(&disk),
+            [
+                (Category::OtherRecycleBins, 9030, 3),
+                (Category::RecycleBin, 401, 1),
+            ]
+        );
+        let own = find_for(&disk, Some("s-1-5-21-1-2-3-1002"));
+        assert_eq!(
+            own.iter()
+                .find(|f| f.category == Category::RecycleBin)
+                .map(|f| f.allocated),
+            Some(7000)
+        );
+        assert_eq!(
+            find_for(&disk, None)
+                .iter()
+                .map(|f| (f.category, f.allocated))
+                .collect::<Vec<_>>(),
+            [(Category::RecycleBin, 9431)]
+        );
+        let elsewhere = tree(r"D:\", &[("$Recycle.Bin/S-1-5-21-9-9-9-1001/$RX.bin", 50)]);
+        assert_eq!(summary(&elsewhere), [(Category::OtherRecycleBins, 50, 1)]);
+        let inside = tree(
+            r"C:\$Recycle.Bin\S-1-5-21-1-2-3-1001",
+            &[("$RAB12.docx", 400)],
+        );
+        assert_eq!(summary(&inside), [(Category::RecycleBin, 400, 1)]);
+        let whole_bin = tree(
+            r"C:\$Recycle.Bin",
+            &[
+                ("S-1-5-21-1-2-3-1001/$RA.docx", 10),
+                ("S-1-5-21-1-2-3-1009/$RB.docx", 20),
+            ],
+        );
+        assert_eq!(
+            summary(&whole_bin),
+            [
+                (Category::OtherRecycleBins, 20, 1),
+                (Category::RecycleBin, 10, 1)
+            ]
+        );
     }
 
     /// Windows.old et les points de restauration sont des pistes à vérifier, pas une
