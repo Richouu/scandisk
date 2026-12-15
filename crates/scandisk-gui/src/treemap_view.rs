@@ -4,6 +4,8 @@
 //!
 //! La disposition est mise en cache tant que la zone, la racine affichée et l'arbre ne
 //! changent pas ; les rectangles de moins de 2 px ne sont ni calculés ni dessinés.
+//! Pendant un redimensionnement (fenêtre, séparateur), la disposition précédente est
+//! étirée à la nouvelle zone et recalculée seulement quand la zone ne bouge plus.
 //! Pendant un scan, la carte attend la fin de l'analyse (voir `show`).
 
 use std::collections::VecDeque;
@@ -66,12 +68,23 @@ pub enum TreemapEvent {
 /// Clé de validité du cache de disposition.
 type LayoutKey = (NodeId, [i32; 4], SizeKind);
 
+/// Temps sans changement de taille de la zone avant de recalculer la disposition, en
+/// secondes : pendant un redimensionnement, la carte suit la souris sans recalcul.
+const SETTLE: f64 = 0.15;
+
 /// État de la carte.
 pub struct TreemapView {
     /// Dossier affiché en plein dans la carte.
     pub root: NodeId,
     tiles: Vec<Tile>,
     key: Option<LayoutKey>,
+    /// Zone où sont placés les rectangles : celle de la disposition, ou la zone étirée
+    /// pendant un redimensionnement.
+    shown_area: Rect,
+    /// Dernier changement de taille de la zone (temps d'egui, en secondes).
+    resized_at: f64,
+    /// Dispositions calculées depuis la création (tests).
+    pub(crate) layouts: usize,
     /// Élément visé par le dernier clic droit (cible du menu contextuel).
     menu_target: Option<NodeId>,
     /// Rectangles du fil d'Ariane au dernier affichage (tests).
@@ -88,6 +101,9 @@ impl Default for TreemapView {
             root: NodeId::ROOT,
             tiles: Vec::new(),
             key: None,
+            shown_area: Rect::NOTHING,
+            resized_at: 0.0,
+            layouts: 0,
             menu_target: None,
             crumb_rects: Vec::new(),
             highlight: None,
@@ -175,8 +191,26 @@ impl TreemapView {
             opts.basis,
         );
         if self.key != Some(key) {
-            self.tiles = layout(tree, self.root, area, opts.basis);
-            self.key = Some(key);
+            let resized = self
+                .key
+                .is_some_and(|(root, _, basis)| root == self.root && basis == opts.basis)
+                && !self.tiles.is_empty();
+            let now = ui.input(|i| i.time);
+            if resized && area != self.shown_area {
+                stretch(&mut self.tiles, self.shown_area, area);
+                self.shown_area = area;
+                self.resized_at = now;
+            }
+            let waited = now - self.resized_at;
+            if !resized || waited >= SETTLE {
+                self.tiles = layout(tree, self.root, area, opts.basis);
+                self.key = Some(key);
+                self.shown_area = area;
+                self.layouts += 1;
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(SETTLE - waited));
+            }
         }
 
         let visuals = ui.visuals().clone();
@@ -402,6 +436,18 @@ impl TreemapView {
                 .on_hover_text(text::GUI_TREEMAP_HINT.get());
             });
         });
+    }
+}
+
+/// Étire les rectangles placés dans `from` pour qu'ils remplissent `to`.
+fn stretch(tiles: &mut [Tile], from: Rect, to: Rect) {
+    if from.width() <= 0.0 || from.height() <= 0.0 {
+        return;
+    }
+    let scale = Vec2::new(to.width() / from.width(), to.height() / from.height());
+    let map = |p: Pos2| to.min + (p - from.min) * scale;
+    for tile in tiles {
+        tile.rect = Rect::from_min_max(map(tile.rect.min), map(tile.rect.max));
     }
 }
 

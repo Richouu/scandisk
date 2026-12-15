@@ -2373,6 +2373,51 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
+    /// Agrandir la fenêtre ne recalcule pas la carte à chaque image : la disposition est
+    /// étirée pendant le mouvement, puis recalculée une fois la taille stable.
+    #[test]
+    fn treemap_follows_a_resize_without_a_layout_per_frame() {
+        let dir = sample_dir("treemap-resize");
+        let mut h = Harness::new(&dir);
+        h.app.session.as_mut().expect("session").show_treemap = true;
+        h.frame(vec![]);
+        h.time += 1.0;
+        h.frame(vec![]);
+        let before = h.session().treemap.layouts;
+        let gamma = h.id_of("Gamma.txt");
+        let start = h.session().treemap.tile_rect(gamma).expect("Gamma.txt");
+        for step in 1..=20u8 {
+            h.size = Vec2::new(
+                1200.0 + f32::from(step) * 10.0,
+                800.0 + f32::from(step) * 5.0,
+            );
+            h.frame(vec![]);
+        }
+        assert_eq!(
+            h.session().treemap.layouts,
+            before,
+            "aucun recalcul pendant le redimensionnement"
+        );
+        let stretched = h.session().treemap.tile_rect(gamma).expect("Gamma.txt");
+        assert!(
+            stretched.width() > start.width() && stretched.height() > start.height(),
+            "la carte suit la fenêtre : {start:?} → {stretched:?}"
+        );
+        h.time += 1.0;
+        h.frame(vec![]);
+        assert_eq!(
+            h.session().treemap.layouts,
+            before + 1,
+            "un seul recalcul, taille stable"
+        );
+        let settled = h.session().treemap.tile_rect(gamma).expect("Gamma.txt");
+        assert!(
+            settled.right() <= 1400.0 && settled.bottom() <= 900.0,
+            "{settled:?}"
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
     #[test]
     fn treemap_selection_zoom_and_breadcrumb() {
         let dir = sample_dir("treemap");
@@ -3886,6 +3931,72 @@ mod tests {
             ]
         );
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Mesure d'un redimensionnement de la fenêtre sur un vrai dossier, onglet par onglet :
+    /// `DIAG_DIR=… cargo test --release -p scandisk-gui resize_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn resize_speed() {
+        let dir = PathBuf::from(std::env::var("DIAG_DIR").expect("DIAG_DIR"));
+        let ctx = egui::Context::default();
+        let mut h = Harness {
+            ctx: ctx.clone(),
+            app: ScanDiskApp::with_prefs(Some(dir), Tab::Tree, &ctx, Prefs::default(), false),
+            time: 0.0,
+            size: Vec2::new(900.0, 600.0),
+        };
+        while h.app.busy() {
+            h.frame(vec![]);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        h.frame(vec![]);
+        h.app.display.basis = SizeKind::Logical;
+        let entries = h.session().tree.lock().expect("arbre").len();
+        let cases: [(&str, Tab, bool); 4] = [
+            ("Arborescence", Tab::Tree, false),
+            ("Arborescence et carte", Tab::Tree, true),
+            ("Types", Tab::Types, false),
+            ("Nettoyage", Tab::Cleanup, false),
+        ];
+        for (name, tab, treemap) in cases {
+            {
+                let session = h.app.session.as_mut().expect("session");
+                session.tab = tab;
+                session.show_treemap = treemap;
+                session.show_chart = true;
+            }
+            h.size = Vec2::new(900.0, 600.0);
+            for _ in 0..3 {
+                h.frame(vec![]);
+            }
+            let mut frames = Vec::new();
+            for step in 0..60u16 {
+                h.size = Vec2::new(
+                    900.0 + f32::from(step) * 15.0,
+                    600.0 + f32::from(step) * 7.0,
+                );
+                let start = Instant::now();
+                h.time += 0.016;
+                let raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, h.size)),
+                    time: Some(h.time),
+                    ..Default::default()
+                };
+                let app = &mut h.app;
+                let mut output = h.ctx.run_ui(raw, |ui| app.frame_ui(ui));
+                output.textures_delta.clear();
+                let meshes = h.ctx.tessellate(output.shapes, output.pixels_per_point);
+                frames.push((start.elapsed(), meshes.len()));
+            }
+            let total: Duration = frames.iter().map(|f| f.0).sum();
+            let max = frames.iter().map(|f| f.0).max().unwrap_or_default();
+            eprintln!(
+                "MESURE {name} : {entries} entrées, 60 images en agrandissant, moyenne {:?}, max {:?}",
+                total / 60,
+                max
+            );
+        }
     }
 
     /// Vide de la corbeille ce que le test y a mis (fichiers de test uniquement).
