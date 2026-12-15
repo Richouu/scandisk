@@ -91,9 +91,13 @@ impl MenuState {
     }
 
     /// Mise à la corbeille proposée : analyse en direct, ni la racine, ni un élément vu à
-    /// travers un lien suivi (il est ailleurs sur le disque).
+    /// travers un lien suivi (il est ailleurs sur le disque), ni un élément système
+    /// protégé (voir [`protected`]).
     pub(crate) fn can_trash(self, tree: &Tree, id: NodeId) -> bool {
-        matches!(self, Self::Local) && id != NodeId::ROOT && !tree.under_link(id)
+        matches!(self, Self::Local)
+            && id != NodeId::ROOT
+            && !tree.under_link(id)
+            && !protected(tree, id)
     }
 
     /// Analyse en direct (ni rouverte, ni en cours) : on peut agir sur le disque.
@@ -726,12 +730,21 @@ pub(crate) fn context_menu(
             ui.close();
         }
     }
+    if protected(tree, id) {
+        return;
+    }
     ui.separator();
     let can_trash = menu.can_trash(tree, id);
     if icons::button_enabled(ui, can_trash, Icon::Trash, text::GUI_MENU_TRASH.get()).clicked() {
         actions.push(ViewAction::Trash(id));
         ui.close();
     }
+}
+
+/// Élément système de Windows que le menu ne propose jamais de mettre à la corbeille :
+/// la corbeille et son contenu, les dossiers et fichiers du système.
+pub(crate) fn protected(tree: &Tree, id: NodeId) -> bool {
+    system_items::is_protected(&tree.path(id))
 }
 
 /// Taille en ligne uniquement d'un nœud (0 sans fichier en ligne).
@@ -1293,5 +1306,105 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Textes du menu contextuel de `id`, dessiné à plat dans une image.
+    fn menu_texts(tree: &Tree, id: NodeId) -> Vec<String> {
+        fn collect(shape: &Shape, out: &mut Vec<String>) {
+            match shape {
+                Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut actions = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            context_menu(
+                ui,
+                id,
+                tree.get(id).is_dir(),
+                true,
+                tree,
+                MenuState::Local,
+                &mut actions,
+            );
+        });
+        output.textures_delta.clear();
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut texts);
+        }
+        texts
+    }
+
+    #[test]
+    fn recycle_bin_and_system_folders_have_no_trash_entry_in_the_menu() {
+        let dir = std::env::temp_dir().join(format!("scandisk-gui-protege-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let bin = dir.join("$Recycle.Bin/S-1-5-21-1-2-3-1001");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("$RABC123.docx"), vec![1u8; 300]).unwrap();
+        fs::create_dir_all(dir.join("Windows/Temp")).unwrap();
+        fs::write(dir.join("Windows/Temp/setup.log"), vec![1u8; 30]).unwrap();
+        fs::create_dir_all(dir.join("Users/Jean")).unwrap();
+        fs::write(dir.join("Users/Jean/rapport.docx"), vec![1u8; 40]).unwrap();
+        fs::write(dir.join("pagefile.sys"), vec![1u8; 50]).unwrap();
+        let scanned = scan(
+            &dir,
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &Progress::new(),
+        )
+        .unwrap()
+        .tree;
+        // Même contenu, vu à la racine d'un lecteur Windows.
+        let mut tree = Tree::new(std::path::PathBuf::from(r"C:\"), None);
+        assert!(tree.graft(NodeId::ROOT, scanned));
+        let find = |path: &str| {
+            let mut id = NodeId::ROOT;
+            for name in path.split('/') {
+                id = tree
+                    .children(id)
+                    .find(|&c| tree.get(c).name() == name)
+                    .unwrap_or_else(|| panic!("{path}"));
+            }
+            id
+        };
+        for path in [
+            "$Recycle.Bin",
+            "$Recycle.Bin/S-1-5-21-1-2-3-1001",
+            "$Recycle.Bin/S-1-5-21-1-2-3-1001/$RABC123.docx",
+            "Windows",
+            "Users",
+            "pagefile.sys",
+        ] {
+            let id = find(path);
+            let texts = menu_texts(&tree, id);
+            assert!(
+                !texts.iter().any(|t| t == text::GUI_MENU_TRASH.get()),
+                "{path} : {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|t| t == text::GUI_MENU_COPY.get()),
+                "{path} : {texts:?}"
+            );
+            assert!(!MenuState::Local.can_trash(&tree, id), "{path}");
+        }
+        for path in [
+            "Windows/Temp",
+            "Windows/Temp/setup.log",
+            "Users/Jean",
+            "Users/Jean/rapport.docx",
+        ] {
+            let id = find(path);
+            let texts = menu_texts(&tree, id);
+            assert!(
+                texts.iter().any(|t| t == text::GUI_MENU_TRASH.get()),
+                "{path} : {texts:?}"
+            );
+            assert!(MenuState::Local.can_trash(&tree, id), "{path}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
