@@ -7,10 +7,19 @@
 //! Pendant un redimensionnement (fenêtre, séparateur), la disposition précédente est
 //! étirée à la nouvelle zone et recalculée seulement quand la zone ne bouge plus.
 //! Pendant un scan, la carte attend la fin de l'analyse (voir `show`).
+//!
+//! Les rectangles de 40 points de côté ou moins, de loin les plus nombreux, sont dessinés
+//! sans arrondi ni lissage, ensemble dans un seul maillage (deux à quatre triangles
+//! chacun) ; les textes viennent après tous les rectangles. Avec un rendu logiciel
+//! (session Bureau à distance, machine virtuelle, pas de carte graphique), le coût de
+//! chaque image suit le nombre de triangles.
 
 use std::collections::VecDeque;
 
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use eframe::egui::emath::GuiRounding;
+use eframe::egui::{
+    self, Align2, Color32, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
+};
 use scandisk_core::analysis::SizeKind;
 use scandisk_core::categories::{Category, Classifier};
 use scandisk_core::treemap::{TileRect, squarify};
@@ -39,6 +48,9 @@ const DEEP_PAD: f32 = 1.0;
 const LEGEND_TYPES: usize = 7;
 /// Arrondi des rectangles assez grands pour qu'il se voie.
 const ROUND: f32 = 3.0;
+/// Côté jusqu'auquel un rectangle est petit : sans arrondi ni lissage (son texte éventuel
+/// reste dessiné normalement).
+const SMALL_TILE: f32 = 40.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TileKind {
@@ -227,8 +239,29 @@ impl TreemapView {
             );
             return;
         }
+        let mut small = Mesh::default();
         for tile in &self.tiles {
-            paint_tile(&painter, tree, tile, &visuals, opts, self.highlight);
+            if is_small(tile) {
+                add_small_tile(
+                    &mut small,
+                    tile,
+                    &visuals,
+                    self.highlight,
+                    painter.pixels_per_point(),
+                );
+            } else {
+                if !small.is_empty() {
+                    painter.add(Shape::mesh(std::mem::take(&mut small)));
+                }
+                paint_tile(&painter, tile, &visuals, self.highlight);
+            }
+        }
+        if !small.is_empty() {
+            painter.add(Shape::mesh(small));
+        }
+        // Textes ensuite : aucun rectangle ne recouvre un bandeau de dossier ni un fichier.
+        for tile in &self.tiles {
+            paint_label(&painter, tree, tile, &visuals, opts, self.highlight);
         }
 
         // Élément sélectionné : double cadre (contraste garanti sur toutes les couleurs).
@@ -519,7 +552,73 @@ fn layout(tree: &Tree, root: NodeId, area: Rect, basis: SizeKind) -> Vec<Tile> {
     tiles
 }
 
+fn is_small(tile: &Tile) -> bool {
+    tile.rect.width() <= SMALL_TILE || tile.rect.height() <= SMALL_TILE
+}
+
+/// Petit rectangle ajouté au maillage commun, aligné sur les pixels : fond, et liseré
+/// de séparation comme `paint_tile` (dossiers, fichiers de plus de 4 points de côté).
+/// Un fichier plus petit laisse un pixel libre à droite et en bas, pour que les zones
+/// pleines de minuscules fichiers ne forment pas un aplat.
+fn add_small_tile(
+    mesh: &mut Mesh,
+    tile: &Tile,
+    visuals: &egui::Visuals,
+    highlight: Option<Category>,
+    pixels_per_point: f32,
+) {
+    let (fill, framed) = match tile.kind {
+        TileKind::Dir => (dir_fill(tile.depth, visuals), true),
+        TileKind::File(category) => (
+            file_color(category, tile.depth, highlight, visuals),
+            tile.rect.width() > 4.0 && tile.rect.height() > 4.0,
+        ),
+    };
+    let rect = tile.rect.round_to_pixels(pixels_per_point);
+    if !framed {
+        let pixel = Vec2::splat(1.0 / pixels_per_point);
+        let spaced = Rect::from_min_max(rect.min, rect.max - pixel);
+        mesh.add_colored_rect(if spaced.is_positive() { spaced } else { rect }, fill);
+        return;
+    }
+    mesh.add_colored_rect(rect, visuals.extreme_bg_color);
+    let inner = rect.shrink(1.0);
+    if inner.is_positive() {
+        mesh.add_colored_rect(inner, fill);
+    }
+}
+
+/// Fond d'un dossier, alterné selon la profondeur pour distinguer les dossiers imbriqués.
+fn dir_fill(depth: u16, visuals: &egui::Visuals) -> Color32 {
+    if depth % 2 == 0 {
+        visuals.faint_bg_color
+    } else {
+        visuals.panel_fill
+    }
+}
+
+/// Grand rectangle : fond arrondi et liseré de séparation.
 fn paint_tile(
+    painter: &egui::Painter,
+    tile: &Tile,
+    visuals: &egui::Visuals,
+    highlight: Option<Category>,
+) {
+    let fill = match tile.kind {
+        TileKind::Dir => dir_fill(tile.depth, visuals),
+        TileKind::File(category) => file_color(category, tile.depth, highlight, visuals),
+    };
+    painter.rect_filled(tile.rect, ROUND, fill);
+    painter.rect_stroke(
+        tile.rect,
+        ROUND,
+        Stroke::new(1.0, visuals.extreme_bg_color),
+        StrokeKind::Inside,
+    );
+}
+
+/// Titre d'un dossier, ou nom (et taille) d'un fichier, quand la place le permet.
+fn paint_label(
     painter: &egui::Painter,
     tree: &Tree,
     tile: &Tile,
@@ -527,22 +626,8 @@ fn paint_tile(
     opts: DisplayOptions,
     highlight: Option<Category>,
 ) {
-    let separator = visuals.extreme_bg_color;
     match tile.kind {
         TileKind::Dir => {
-            // Fond alterné selon la profondeur pour distinguer les dossiers imbriqués.
-            let fill = if tile.depth % 2 == 0 {
-                visuals.faint_bg_color
-            } else {
-                visuals.panel_fill
-            };
-            painter.rect_filled(tile.rect, ROUND, fill);
-            painter.rect_stroke(
-                tile.rect,
-                ROUND,
-                Stroke::new(1.0, separator),
-                StrokeKind::Inside,
-            );
             if tile.header {
                 let strip =
                     Rect::from_min_size(tile.rect.min, Vec2::new(tile.rect.width(), HEADER));
@@ -559,20 +644,6 @@ fn paint_tile(
         }
         TileKind::File(category) => {
             let color = file_color(category, tile.depth, highlight, visuals);
-            let round = if tile.rect.width() > 10.0 && tile.rect.height() > 10.0 {
-                ROUND
-            } else {
-                1.0
-            };
-            painter.rect_filled(tile.rect, round, color);
-            if tile.rect.width() > 4.0 && tile.rect.height() > 4.0 {
-                painter.rect_stroke(
-                    tile.rect,
-                    round,
-                    Stroke::new(1.0, separator),
-                    StrokeKind::Inside,
-                );
-            }
             // Nom dans les cases assez grandes, et sa taille dessous si la place le permet.
             if tile.rect.width() > 60.0 && tile.rect.height() > 18.0 {
                 let text_painter = painter.with_clip_rect(tile.rect.shrink(3.0));
@@ -698,6 +769,70 @@ mod tests {
             tiles.len(),
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn small_tiles_cost_a_few_triangles_each() {
+        let dir =
+            std::env::temp_dir().join(format!("scandisk-treemap-mesh-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for d in 0..4 {
+            let sub = dir.join(format!("d{d}"));
+            fs::create_dir_all(&sub).expect("création");
+            for i in 0..1500 {
+                fs::write(sub.join(format!("f{i}.txt")), [b'x'; 100]).expect("écriture");
+            }
+        }
+        let tree = scan(
+            &dir,
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &Progress::new(),
+        )
+        .expect("scan")
+        .tree;
+        let ctx = egui::Context::default();
+        let mut view = TreemapView::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 500.0))),
+            ..Default::default()
+        };
+        let opts = DisplayOptions {
+            units: scandisk_core::UnitSystem::Binary,
+            basis: SizeKind::Logical,
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            view.show(
+                ui,
+                &tree,
+                opts,
+                None,
+                MenuState::Local,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            );
+        });
+        output.textures_delta.clear();
+        let small = view.tiles.iter().filter(|t| is_small(t)).count();
+        assert!(
+            small > 5000,
+            "{small} petits rectangles sur {}",
+            view.tiles.len()
+        );
+        let triangles: usize = ctx
+            .tessellate(output.shapes, output.pixels_per_point)
+            .iter()
+            .map(|p| match &p.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => mesh.indices.len() / 3,
+                egui::epaint::Primitive::Callback(_) => 0,
+            })
+            .sum();
+        assert!(
+            triangles < 6 * view.tiles.len(),
+            "{triangles} triangles pour {} rectangles",
+            view.tiles.len()
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
     #[test]
