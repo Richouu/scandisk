@@ -1383,6 +1383,8 @@ mod tests {
             "$Recycle.Bin/S-1-5-21-1-2-3-1001",
             "$Recycle.Bin/S-1-5-21-1-2-3-1001/$RABC123.docx",
             "Windows",
+            "Windows/Temp",
+            "Windows/Temp/setup.log",
             "Users",
             "pagefile.sys",
         ] {
@@ -1398,12 +1400,7 @@ mod tests {
             );
             assert!(!MenuState::Local.can_trash(&tree, id), "{path}");
         }
-        for path in [
-            "Windows/Temp",
-            "Windows/Temp/setup.log",
-            "Users/Jean",
-            "Users/Jean/rapport.docx",
-        ] {
+        for path in ["Users/Jean", "Users/Jean/rapport.docx"] {
             let id = find(path);
             let texts = menu_texts(&tree, id);
             assert!(
@@ -1446,7 +1443,13 @@ mod tests {
             }
             id
         };
-        for path in ["System32", "System32/drivers", "System32/drivers/disk.sys"] {
+        for path in [
+            "System32",
+            "System32/drivers",
+            "System32/drivers/disk.sys",
+            "Temp",
+            "Temp/setup.log",
+        ] {
             let id = find(path);
             let texts = menu_texts(&tree, id);
             assert!(
@@ -1455,7 +1458,9 @@ mod tests {
             );
             assert!(!MenuState::Local.can_trash(&tree, id), "{path}");
         }
+        // La même jonction vers un dossier ordinaire : son contenu est proposé.
         let temp = [find("Temp"), find("Temp/setup.log")];
+        tree.set_root_real(Some(std::path::PathBuf::from(r"\\?\D:\Données")));
         for id in temp {
             assert!(MenuState::Local.can_trash(&tree, id));
         }

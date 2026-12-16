@@ -629,6 +629,11 @@ pub fn can_elevate() -> bool {
     false
 }
 
+/// Sans objet sous Unix : pas de dossier Windows du système.
+pub fn system_root() -> Option<PathBuf> {
+    None
+}
+
 /// Sans objet sous Unix : pas de `$Recycle.Bin` par compte.
 pub fn current_user_sid() -> Option<String> {
     None

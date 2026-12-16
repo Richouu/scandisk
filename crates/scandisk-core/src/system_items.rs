@@ -2,10 +2,11 @@
 //! ce qu'on peut en faire sans risque.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::cleanup::root_parts;
-use crate::text;
+use crate::{platform, text};
 
 /// Dossiers à la racine d'un lecteur Windows qu'on ne met pas à la corbeille, ni eux ni
 /// leur contenu : la corbeille elle-même, les points de restauration, l'environnement
@@ -21,11 +22,8 @@ const PROTECTED_TREES: [&str; 6] = [
 
 /// Éléments à la racine d'un lecteur Windows qu'on ne met pas à la corbeille eux-mêmes
 /// (leur contenu reste libre) : dossiers du système et fichiers que Windows garde ouverts.
-const PROTECTED_ITEMS: [&str; 12] = [
+const PROTECTED_ITEMS: [&str; 9] = [
     "Windows",
-    "Program Files",
-    "Program Files (x86)",
-    "ProgramData",
     "Users",
     "Documents and Settings",
     "pagefile.sys",
@@ -36,27 +34,104 @@ const PROTECTED_ITEMS: [&str; 12] = [
     "DumpStack.log.tmp",
 ];
 
-/// Dossiers de `Windows` qu'on ne met pas à la corbeille, ni eux ni leur contenu.
+/// Dossiers de `Windows` qu'on ne met pas à la corbeille, ni eux ni leur contenu, sur
+/// un lecteur dont le dossier `Windows` n'est pas celui du système en marche (ancienne
+/// installation, disque d'un autre poste). Celui du système est protégé en entier.
 const PROTECTED_WINDOWS_TREES: [&str; 4] = ["System32", "SysWOW64", "WinSxS", "servicing"];
 
-/// Élément système de Windows qu'on ne peut pas mettre à la corbeille (la corbeille et ce
-/// qu'elle contient, les dossiers et fichiers du système), reconnu à son chemin depuis
-/// la lettre de lecteur, sans tenir compte de la casse. Faux hors d'un lecteur Windows.
+/// Dossiers des programmes installés et de leurs données, à la racine d'un lecteur : eux-mêmes
+/// ne sont jamais mis à la corbeille ; leur contenu ne l'est pas non plus si
+/// [`PROTECT_PROGRAM_CONTENTS`] est vrai.
+const PROGRAM_TREES: [&str; 3] = ["Program Files", "Program Files (x86)", "ProgramData"];
+
+/// Contenu de [`PROGRAM_TREES`] protégé lui aussi. Faux pour l'instant : le dossier qu'un
+/// programme désinstallé laisse derrière lui peut être mis à la corbeille.
+const PROTECT_PROGRAM_CONTENTS: bool = false;
+
+/// Dossier Windows du système en marche (%SystemRoot%), protégé en entier. Sans valeur
+/// du système (Linux), `C:\Windows`, son emplacement par défaut.
+fn system_root() -> &'static Path {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| platform::system_root().unwrap_or_else(|| PathBuf::from(r"C:\Windows")))
+}
+
+/// Élément système de Windows qu'on ne peut pas mettre à la corbeille : la corbeille et ce
+/// qu'elle contient, tout le dossier Windows du système (%SystemRoot%), les dossiers et
+/// fichiers du système à la racine d'un lecteur. Reconnu à son chemin depuis la lettre de
+/// lecteur ou depuis un partage administratif (`\\poste\C$`, `\\poste\ADMIN$`), sans
+/// tenir compte de la casse. Faux hors d'un lecteur Windows.
 pub fn is_protected(path: &Path) -> bool {
-    let parts = root_parts(path);
-    let [drive, top, rest @ ..] = parts.as_slice() else {
+    protected_in(path, system_root(), PROTECT_PROGRAM_CONTENTS)
+}
+
+fn protected_in(path: &Path, system_root: &Path, program_contents: bool) -> bool {
+    let Some((drive, names)) = locate(path) else {
         return false;
     };
-    if drive.len() != 2 || !drive.ends_with(':') {
-        return false;
+    // `\\poste\ADMIN$` : le dossier Windows de ce poste.
+    let Some(drive) = drive else {
+        return true;
+    };
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let in_system_root = locate(system_root).is_some_and(|(root_drive, root_names)| {
+        root_drive.is_some_and(|root_drive| same(&root_drive, &drive))
+            && !root_names.is_empty()
+            && names.len() >= root_names.len()
+            && root_names.iter().zip(&names).all(|(a, b)| same(a, b))
+    });
+    if in_system_root {
+        return true;
     }
-    let named = |list: &[&str], name: &str| list.iter().any(|n| n.eq_ignore_ascii_case(name));
+    let [top, rest @ ..] = names.as_slice() else {
+        return false;
+    };
+    let named = |list: &[&str], name: &str| list.iter().any(|n| same(n, name));
     named(&PROTECTED_TREES, top)
         || (rest.is_empty() && named(&PROTECTED_ITEMS, top))
-        || (top.eq_ignore_ascii_case("Windows")
+        || (named(&PROGRAM_TREES, top) && (rest.is_empty() || program_contents))
+        || (same(top, "Windows")
             && rest
                 .first()
                 .is_some_and(|name| named(&PROTECTED_WINDOWS_TREES, name)))
+}
+
+/// Lecteur d'un chemin Windows et noms qui suivent. Un partage administratif
+/// (`\\poste\C$\…`, aussi sous la forme `\\?\UNC\…`) compte comme le lecteur `C:`, et
+/// `\\poste\ADMIN$\…` comme le dossier Windows de ce poste (lecteur `None`). Sans lecteur
+/// ni partage administratif (chemin Linux, partage ordinaire), `None`.
+fn locate(path: &Path) -> Option<(Option<String>, Vec<String>)> {
+    let text = path.to_string_lossy().replace('/', "\\");
+    let names = |rest: &str| -> Vec<String> {
+        rest.split('\\')
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let (local, unc) = match text.strip_prefix(r"\\?\") {
+        Some(rest) => (rest, rest.strip_prefix(r"UNC\")),
+        None => (text.as_str(), text.strip_prefix(r"\\")),
+    };
+    if let Some(unc) = unc {
+        let mut parts = names(unc).into_iter();
+        parts.next()?;
+        let share = parts.next()?;
+        let rest: Vec<String> = parts.collect();
+        if share.eq_ignore_ascii_case("ADMIN$") {
+            return Some((None, rest));
+        }
+        let letter = match share.as_bytes() {
+            [letter, b'$'] if letter.is_ascii_alphabetic() => char::from(*letter),
+            _ => return None,
+        };
+        return Some((Some(format!("{letter}:")), rest));
+    }
+    let mut parts = names(local);
+    match parts.first().map(String::as_bytes) {
+        Some([letter, b':']) if letter.is_ascii_alphabetic() => {}
+        _ => return None,
+    }
+    let drive = parts.remove(0);
+    Some((Some(drive), parts))
 }
 
 /// Élément que l'Explorateur ne montre que dans sa Corbeille : le dossier `$Recycle.Bin`
@@ -158,8 +233,8 @@ mod tests {
             r"C:\Users\Jean\Documents\rapport.docx",
             r"C:\Program Files\Ancien logiciel",
             r"C:\ProgramData\Cache",
-            r"C:\Windows\Temp",
-            r"C:\Windows\Temp\setup.log",
+            r"D:\Windows\Temp",
+            r"D:\Windows\Temp\setup.log",
             r"C:\Windows.old",
             r"C:\Données\$Recycle.Bin",
             r"C:\Données\pagefile.sys",
@@ -169,6 +244,96 @@ mod tests {
         ] {
             assert!(!is_protected(Path::new(path)), "{path}");
         }
+    }
+
+    #[test]
+    fn the_whole_system_root_is_protected() {
+        let windows = Path::new(r"C:\Windows");
+        for path in [
+            r"C:\Windows\assembly",
+            r"C:\Windows\Microsoft.NET\assembly\GAC_MSIL\System.dll",
+            r"C:\Windows\Installer\1a2b3c.msi",
+            r"C:\Windows\SystemApps",
+            r"C:\WINDOWS\explorer.exe",
+            r"C:\Windows\Temp\setup.log",
+            r"\\?\C:\Windows\Fonts",
+            "c:/windows/inf",
+        ] {
+            assert!(protected_in(Path::new(path), windows, false), "{path}");
+        }
+        for path in [
+            r"C:\Windows.old\Windows\assembly",
+            r"C:\WindowsApps",
+            r"D:\Windows\assembly",
+            r"D:\Windows\Temp\setup.log",
+        ] {
+            assert!(!protected_in(Path::new(path), windows, false), "{path}");
+        }
+        // Système installé ailleurs : c'est ce dossier-là qui est protégé en entier ;
+        // un autre dossier Windows garde seulement System32, SysWOW64, WinSxS, servicing.
+        let elsewhere = Path::new(r"D:\WINNT");
+        assert!(protected_in(
+            Path::new(r"D:\WINNT\assembly"),
+            elsewhere,
+            false
+        ));
+        assert!(protected_in(
+            Path::new(r"C:\Windows\System32"),
+            elsewhere,
+            false
+        ));
+        assert!(!protected_in(
+            Path::new(r"C:\Windows\assembly"),
+            elsewhere,
+            false
+        ));
+    }
+
+    #[test]
+    fn administrative_shares_are_recognized_without_a_drive_letter() {
+        let windows = Path::new(r"C:\Windows");
+        for path in [
+            r"\\localhost\C$\Windows\System32",
+            r"\\localhost\c$\Windows\assembly",
+            r"\\127.0.0.1\ADMIN$",
+            r"\\127.0.0.1\ADMIN$\assembly\x.dll",
+            r"\\?\UNC\localhost\C$\Windows\Installer",
+            r"\\?\UNC\127.0.0.1\admin$\Temp",
+            r"\\SERVEUR\D$\$Recycle.Bin\S-1-5-21-1-2-3-1001",
+            r"\\localhost\C$\pagefile.sys",
+            "//localhost/C$/Windows/SysWOW64",
+        ] {
+            assert!(protected_in(Path::new(path), windows, false), "{path}");
+        }
+        for path in [
+            r"\\localhost\C$\Users\Jean\rapport.docx",
+            r"\\localhost\C$",
+            r"\\serveur\partage\Windows\System32",
+            r"\\?\UNC\serveur\docs\$Recycle.Bin",
+            r"\\localhost\C$\Program Files\Ancien logiciel",
+        ] {
+            assert!(!protected_in(Path::new(path), windows, false), "{path}");
+        }
+    }
+
+    #[test]
+    fn program_folders_contents_follow_the_switch() {
+        let windows = Path::new(r"C:\Windows");
+        for folder in ["Program Files", "Program Files (x86)", "ProgramData"] {
+            let top = format!(r"C:\{folder}");
+            let inside = format!(r"C:\{folder}\Ancien logiciel\app.exe");
+            assert!(protected_in(Path::new(&top), windows, false), "{top}");
+            assert!(protected_in(Path::new(&top), windows, true), "{top}");
+            assert!(
+                !protected_in(Path::new(&inside), windows, false),
+                "{inside}"
+            );
+            assert!(protected_in(Path::new(&inside), windows, true), "{inside}");
+        }
+        // Réglage actuel : le contenu de ces dossiers reste proposé.
+        assert!(!is_protected(Path::new(
+            r"C:\Program Files\Ancien logiciel\app.exe"
+        )));
     }
 
     #[test]

@@ -1146,6 +1146,25 @@ pub fn current_user_sid() -> Option<String> {
     Some(sid).filter(|s| s.starts_with("S-"))
 }
 
+/// Dossier Windows du système en marche (%SystemRoot%, en général `C:\Windows`), lu
+/// auprès du système. `None` en cas d'échec.
+pub fn system_root() -> Option<PathBuf> {
+    const SIZE: u32 = 512;
+    let mut buffer = [0u16; SIZE as usize];
+    // SAFETY: tampon valide de SIZE caractères ; la fonction y écrit au plus SIZE
+    // caractères et renvoie la longueur écrite, ou la taille nécessaire si trop petit.
+    let len = unsafe {
+        windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW(
+            buffer.as_mut_ptr(),
+            SIZE,
+        )
+    };
+    let len = usize::try_from(len)
+        .ok()
+        .filter(|&len| len > 0 && len < buffer.len())?;
+    Some(PathBuf::from(String::from_utf16_lossy(&buffer[..len])))
+}
+
 /// Argument de ligne de commande Windows, entre guillemets si nécessaire (règles de
 /// `CommandLineToArgvW` : les barres obliques inverses avant un guillemet sont doublées).
 fn quote_arg(arg: &str) -> String {
