@@ -158,6 +158,10 @@ pub fn trash_target(tree: &Tree, id: NodeId) -> Result<TrashTarget, &'static str
     if tree.root_id().is_none() || root_now != tree.root_id() {
         return Err(text::GUI_TRASH_CHANGED.get());
     }
+    let real_now = std::fs::canonicalize(root).ok();
+    if tree.root_real().is_none() || real_now.as_deref() != tree.root_real() {
+        return Err(text::GUI_TRASH_CHANGED.get());
+    }
     let path = tree.path(id);
     let relative = path
         .strip_prefix(tree.root_path())

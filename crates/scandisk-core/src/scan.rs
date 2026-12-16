@@ -95,6 +95,8 @@ pub(crate) struct Root {
     pub display: PathBuf,
     /// Chemin canonique (liens résolus) : comparable aux points de montage du système.
     pub walk: PathBuf,
+    /// Chemin canonique s'il a pu être obtenu (sinon `walk` est le chemin affiché).
+    pub real: Option<PathBuf>,
     pub meta: Metadata,
 }
 
@@ -110,10 +112,12 @@ impl Root {
         if !meta.is_dir() {
             return Err(ScanError::NotADirectory { path: display });
         }
-        let walk = fs::canonicalize(&display).unwrap_or_else(|_| display.clone());
+        let real = fs::canonicalize(&display).ok();
+        let walk = real.clone().unwrap_or_else(|| display.clone());
         Ok(Root {
             display,
             walk,
+            real,
             meta,
         })
     }
@@ -121,6 +125,7 @@ impl Root {
     pub(crate) fn empty_tree(&self) -> Tree {
         let mut tree = Tree::new(self.display.clone(), platform::modified_secs(&self.meta));
         tree.set_root_id(platform::dir_id(&self.walk, &self.meta));
+        tree.set_root_real(self.real.clone());
         tree
     }
 }

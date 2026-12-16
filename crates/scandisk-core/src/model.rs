@@ -167,6 +167,10 @@ pub struct Tree {
     /// avant d'agir que le chemin mène toujours au même dossier. Inconnue pour une
     /// analyse rouverte.
     root_id: Option<FileId>,
+    /// Chemin réel de la racine (jonctions, liens symboliques et lecteurs substitués
+    /// résolus) au moment de l'analyse : un élément système atteint par un détour est
+    /// ainsi reconnu. Inconnu pour une analyse rouverte, ou si le système ne l'a pas donné.
+    root_real: Option<PathBuf>,
 }
 
 impl Tree {
@@ -178,6 +182,7 @@ impl Tree {
             root_path,
             nodes: vec![root],
             root_id: None,
+            root_real: None,
         }
     }
 
@@ -209,6 +214,29 @@ impl Tree {
 
     pub(crate) fn set_root_id(&mut self, id: Option<FileId>) {
         self.root_id = id;
+    }
+
+    /// Chemin réel de la racine relevé à l'analyse, si connu.
+    pub fn root_real(&self) -> Option<&Path> {
+        self.root_real.as_deref()
+    }
+
+    pub fn set_root_real(&mut self, path: Option<PathBuf>) {
+        self.root_real = path;
+    }
+
+    /// Chemin réel d'un nœud : celui de la racine, suivi des noms depuis la racine. Les
+    /// dossiers sous la racine ne sont pas des liens, sauf ceux suivis, que
+    /// [`Tree::under_link`] signale. `None` si le chemin réel de la racine est inconnu.
+    pub fn real_path(&self, id: NodeId) -> Option<PathBuf> {
+        let real = self.root_real.as_ref()?;
+        let path = self.path(id);
+        let relative = path.strip_prefix(&self.root_path).ok()?;
+        Some(if relative.as_os_str().is_empty() {
+            real.clone()
+        } else {
+            real.join(relative)
+        })
     }
 
     pub fn len(&self) -> usize {

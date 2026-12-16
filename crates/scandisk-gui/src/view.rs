@@ -92,11 +92,12 @@ impl MenuState {
 
     /// Mise à la corbeille proposée : analyse en direct, ni la racine, ni un élément vu à
     /// travers un lien suivi (il est ailleurs sur le disque), ni un élément système
-    /// protégé (voir [`protected`]).
+    /// protégé (voir [`protected`]), ni un élément dont le chemin réel est inconnu.
     pub(crate) fn can_trash(self, tree: &Tree, id: NodeId) -> bool {
         matches!(self, Self::Local)
             && id != NodeId::ROOT
             && !tree.under_link(id)
+            && tree.real_path(id).is_some()
             && !protected(tree, id)
     }
 
@@ -742,9 +743,14 @@ pub(crate) fn context_menu(
 }
 
 /// Élément système de Windows que le menu ne propose jamais de mettre à la corbeille :
-/// la corbeille et son contenu, les dossiers et fichiers du système.
+/// la corbeille et son contenu, les dossiers et fichiers du système, reconnus au chemin
+/// affiché comme au chemin réel (racine analysée à travers une jonction, un lien
+/// symbolique ou un lecteur substitué).
 pub(crate) fn protected(tree: &Tree, id: NodeId) -> bool {
     system_items::is_protected(&tree.path(id))
+        || tree
+            .real_path(id)
+            .is_some_and(|real| system_items::is_protected(&real))
 }
 
 /// Taille en ligne uniquement d'un nœud (0 sans fichier en ligne).
@@ -1360,6 +1366,7 @@ mod tests {
         .tree;
         // Même contenu, vu à la racine d'un lecteur Windows.
         let mut tree = Tree::new(std::path::PathBuf::from(r"C:\"), None);
+        tree.set_root_real(Some(std::path::PathBuf::from(r"C:\")));
         assert!(tree.graft(NodeId::ROOT, scanned));
         let find = |path: &str| {
             let mut id = NodeId::ROOT;
@@ -1404,6 +1411,58 @@ mod tests {
                 "{path} : {texts:?}"
             );
             assert!(MenuState::Local.can_trash(&tree, id), "{path}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn system_folders_reached_through_a_junction_have_no_trash_entry() {
+        let dir =
+            std::env::temp_dir().join(format!("scandisk-gui-jonction-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("System32/drivers")).unwrap();
+        fs::write(dir.join("System32/drivers/disk.sys"), vec![1u8; 300]).unwrap();
+        fs::create_dir_all(dir.join("Temp")).unwrap();
+        fs::write(dir.join("Temp/setup.log"), vec![1u8; 30]).unwrap();
+        let scanned = scan(
+            &dir,
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &Progress::new(),
+        )
+        .unwrap()
+        .tree;
+        // Analyse de D:\Jonction, jonction vers C:\Windows : le chemin affiché ne dit rien.
+        let mut tree = Tree::new(std::path::PathBuf::from(r"D:\Jonction"), None);
+        tree.set_root_real(Some(std::path::PathBuf::from(r"\\?\C:\Windows")));
+        assert!(tree.graft(NodeId::ROOT, scanned));
+        let find = |path: &str| {
+            let mut id = NodeId::ROOT;
+            for name in path.split('/') {
+                id = tree
+                    .children(id)
+                    .find(|&c| tree.get(c).name() == name)
+                    .unwrap_or_else(|| panic!("{path}"));
+            }
+            id
+        };
+        for path in ["System32", "System32/drivers", "System32/drivers/disk.sys"] {
+            let id = find(path);
+            let texts = menu_texts(&tree, id);
+            assert!(
+                !texts.iter().any(|t| t == text::GUI_MENU_TRASH.get()),
+                "{path} : {texts:?}"
+            );
+            assert!(!MenuState::Local.can_trash(&tree, id), "{path}");
+        }
+        let temp = [find("Temp"), find("Temp/setup.log")];
+        for id in temp {
+            assert!(MenuState::Local.can_trash(&tree, id));
+        }
+        // Chemin réel inconnu : rien n'est mis à la corbeille.
+        tree.set_root_real(None);
+        for id in temp {
+            assert!(!MenuState::Local.can_trash(&tree, id));
         }
         fs::remove_dir_all(&dir).unwrap();
     }
