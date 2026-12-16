@@ -2419,6 +2419,45 @@ mod tests {
     }
 
     #[test]
+    fn treemap_back_to_its_size_before_settling_matches_a_direct_layout() {
+        let dir = sample_dir("treemap-back");
+        let mut h = Harness::new(&dir);
+        h.app.session.as_mut().expect("session").show_treemap = true;
+        h.frame(vec![]);
+        h.time += 1.0;
+        h.frame(vec![]);
+        let names = ["Gamma.txt", "big.bin", "Beta"];
+        let ids: Vec<NodeId> = names.iter().map(|n| h.id_of(n)).collect();
+        let direct: Vec<Rect> = ids
+            .iter()
+            .map(|&id| h.session().treemap.tile_rect(id).expect("rectangle"))
+            .collect();
+        let start = h.size;
+        h.size = Vec2::new(start.x + 200.0, start.y + 100.0);
+        h.frame(vec![]);
+        assert_ne!(
+            h.session().treemap.tile_rect(ids[0]),
+            Some(direct[0]),
+            "étirée pendant le redimensionnement"
+        );
+        h.size = start;
+        h.frame(vec![]);
+        let back: Vec<Rect> = ids
+            .iter()
+            .map(|&id| h.session().treemap.tile_rect(id).expect("rectangle"))
+            .collect();
+        assert_eq!(back, direct, "revenue à sa taille avant 150 ms");
+        h.time += 1.0;
+        h.frame(vec![]);
+        let settled: Vec<Rect> = ids
+            .iter()
+            .map(|&id| h.session().treemap.tile_rect(id).expect("rectangle"))
+            .collect();
+        assert_eq!(settled, direct, "après stabilisation");
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
     fn treemap_selection_zoom_and_breadcrumb() {
         let dir = sample_dir("treemap");
         let mut h = Harness::new(&dir);

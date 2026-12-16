@@ -202,7 +202,10 @@ impl TreemapView {
             ],
             opts.basis,
         );
-        if self.key != Some(key) {
+        // Zone revenue à la taille du dernier calcul avant SETTLE : la clé concorde, mais
+        // les rectangles sont encore étirés ailleurs.
+        let back = self.key == Some(key) && self.shown_area != area;
+        if self.key != Some(key) || back {
             let resized = self
                 .key
                 .is_some_and(|(root, _, basis)| root == self.root && basis == opts.basis)
@@ -214,7 +217,7 @@ impl TreemapView {
                 self.resized_at = now;
             }
             let waited = now - self.resized_at;
-            if !resized || waited >= SETTLE {
+            if !resized || back || waited >= SETTLE {
                 self.tiles = layout(tree, self.root, area, opts.basis);
                 self.key = Some(key);
                 self.shown_area = area;
