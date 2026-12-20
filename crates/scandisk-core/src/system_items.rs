@@ -40,13 +40,9 @@ const PROTECTED_ITEMS: [&str; 9] = [
 const PROTECTED_WINDOWS_TREES: [&str; 4] = ["System32", "SysWOW64", "WinSxS", "servicing"];
 
 /// Dossiers des programmes installés et de leurs données, à la racine d'un lecteur : eux-mêmes
-/// ne sont jamais mis à la corbeille ; leur contenu ne l'est pas non plus si
-/// [`PROTECT_PROGRAM_CONTENTS`] est vrai.
+/// ne sont jamais mis à la corbeille ; leur contenu peut l'être, après un avertissement
+/// (voir [`in_program_folder`]).
 const PROGRAM_TREES: [&str; 3] = ["Program Files", "Program Files (x86)", "ProgramData"];
-
-/// Contenu de [`PROGRAM_TREES`] protégé lui aussi. Faux pour l'instant : le dossier qu'un
-/// programme désinstallé laisse derrière lui peut être mis à la corbeille.
-const PROTECT_PROGRAM_CONTENTS: bool = false;
 
 /// Dossier Windows du système en marche (%SystemRoot%), protégé en entier. Sans valeur
 /// du système (Linux), `C:\Windows`, son emplacement par défaut.
@@ -61,10 +57,24 @@ fn system_root() -> &'static Path {
 /// lecteur ou depuis un partage administratif (`\\poste\C$`, `\\poste\ADMIN$`), sans
 /// tenir compte de la casse. Faux hors d'un lecteur Windows.
 pub fn is_protected(path: &Path) -> bool {
-    protected_in(path, system_root(), PROTECT_PROGRAM_CONTENTS)
+    protected_in(path, system_root())
 }
 
-fn protected_in(path: &Path, system_root: &Path, program_contents: bool) -> bool {
+/// Élément rangé dans un dossier de programmes (`Program Files`, `Program Files (x86)`,
+/// `ProgramData` à la racine d'un lecteur, ou derrière `\\poste\C$`) : sa mise à la
+/// corbeille peut casser un programme installé, on avertit avant de la confirmer. Faux pour
+/// ces dossiers eux-mêmes, qui sont protégés, et hors d'un lecteur Windows.
+pub fn in_program_folder(path: &Path) -> bool {
+    let Some((Some(_), names)) = locate(path) else {
+        return false;
+    };
+    match names.as_slice() {
+        [top, _, ..] => PROGRAM_TREES.iter().any(|n| n.eq_ignore_ascii_case(top)),
+        _ => false,
+    }
+}
+
+fn protected_in(path: &Path, system_root: &Path) -> bool {
     let Some((drive, names)) = locate(path) else {
         return false;
     };
@@ -88,7 +98,7 @@ fn protected_in(path: &Path, system_root: &Path, program_contents: bool) -> bool
     let named = |list: &[&str], name: &str| list.iter().any(|n| same(n, name));
     named(&PROTECTED_TREES, top)
         || (rest.is_empty() && named(&PROTECTED_ITEMS, top))
-        || (named(&PROGRAM_TREES, top) && (rest.is_empty() || program_contents))
+        || (rest.is_empty() && named(&PROGRAM_TREES, top))
         || (same(top, "Windows")
             && rest
                 .first()
@@ -259,7 +269,7 @@ mod tests {
             r"\\?\C:\Windows\Fonts",
             "c:/windows/inf",
         ] {
-            assert!(protected_in(Path::new(path), windows, false), "{path}");
+            assert!(protected_in(Path::new(path), windows), "{path}");
         }
         for path in [
             r"C:\Windows.old\Windows\assembly",
@@ -267,26 +277,14 @@ mod tests {
             r"D:\Windows\assembly",
             r"D:\Windows\Temp\setup.log",
         ] {
-            assert!(!protected_in(Path::new(path), windows, false), "{path}");
+            assert!(!protected_in(Path::new(path), windows), "{path}");
         }
         // Système installé ailleurs : c'est ce dossier-là qui est protégé en entier ;
         // un autre dossier Windows garde seulement System32, SysWOW64, WinSxS, servicing.
         let elsewhere = Path::new(r"D:\WINNT");
-        assert!(protected_in(
-            Path::new(r"D:\WINNT\assembly"),
-            elsewhere,
-            false
-        ));
-        assert!(protected_in(
-            Path::new(r"C:\Windows\System32"),
-            elsewhere,
-            false
-        ));
-        assert!(!protected_in(
-            Path::new(r"C:\Windows\assembly"),
-            elsewhere,
-            false
-        ));
+        assert!(protected_in(Path::new(r"D:\WINNT\assembly"), elsewhere));
+        assert!(protected_in(Path::new(r"C:\Windows\System32"), elsewhere));
+        assert!(!protected_in(Path::new(r"C:\Windows\assembly"), elsewhere));
     }
 
     #[test]
@@ -303,7 +301,7 @@ mod tests {
             r"\\localhost\C$\pagefile.sys",
             "//localhost/C$/Windows/SysWOW64",
         ] {
-            assert!(protected_in(Path::new(path), windows, false), "{path}");
+            assert!(protected_in(Path::new(path), windows), "{path}");
         }
         for path in [
             r"\\localhost\C$\Users\Jean\rapport.docx",
@@ -312,28 +310,37 @@ mod tests {
             r"\\?\UNC\serveur\docs\$Recycle.Bin",
             r"\\localhost\C$\Program Files\Ancien logiciel",
         ] {
-            assert!(!protected_in(Path::new(path), windows, false), "{path}");
+            assert!(!protected_in(Path::new(path), windows), "{path}");
         }
     }
 
     #[test]
-    fn program_folders_contents_follow_the_switch() {
+    fn program_folders_contents_come_with_a_warning() {
         let windows = Path::new(r"C:\Windows");
         for folder in ["Program Files", "Program Files (x86)", "ProgramData"] {
             let top = format!(r"C:\{folder}");
-            let inside = format!(r"C:\{folder}\Ancien logiciel\app.exe");
-            assert!(protected_in(Path::new(&top), windows, false), "{top}");
-            assert!(protected_in(Path::new(&top), windows, true), "{top}");
-            assert!(
-                !protected_in(Path::new(&inside), windows, false),
-                "{inside}"
-            );
-            assert!(protected_in(Path::new(&inside), windows, true), "{inside}");
+            assert!(protected_in(Path::new(&top), windows), "{top}");
+            assert!(!in_program_folder(Path::new(&top)), "{top}");
+            for inside in [
+                format!(r"C:\{folder}\Ancien logiciel"),
+                format!(r"D:\{folder}\Ancien logiciel\app.exe"),
+                format!(r"\\?\C:\{}\Ancien logiciel\app.exe", folder.to_uppercase()),
+                format!(r"\\localhost\C$\{folder}\Ancien logiciel\app.exe"),
+            ] {
+                assert!(!protected_in(Path::new(&inside), windows), "{inside}");
+                assert!(in_program_folder(Path::new(&inside)), "{inside}");
+            }
         }
-        // Réglage actuel : le contenu de ces dossiers reste proposé.
-        assert!(!is_protected(Path::new(
-            r"C:\Program Files\Ancien logiciel\app.exe"
-        )));
+        for path in [
+            r"C:\Users\Jean\Program Files\app.exe",
+            r"C:\Windows\Program Files\app.exe",
+            r"C:\Programmes\app.exe",
+            r"\\serveur\partage\Program Files\app.exe",
+            r"\\localhost\ADMIN$\Program Files\app.exe",
+            "/home/jean/Program Files/app.exe",
+        ] {
+            assert!(!in_program_folder(Path::new(path)), "{path}");
+        }
     }
 
     #[test]

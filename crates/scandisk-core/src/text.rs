@@ -352,6 +352,10 @@ pub static GUI_TRASH_FILE_NOTE: Tr = Tr::new(
         "The file will be moved to the trash (nothing is deleted permanently)."
     },
 );
+pub static GUI_TRASH_PROGRAM_WARNING: Tr = Tr::new(
+    "Attention : cet élément se trouve dans un dossier de programmes (Program Files ou ProgramData). Le mettre à la corbeille peut empêcher un programme installé de fonctionner. Pour retirer un programme, mieux vaut le désinstaller depuis Windows : Paramètres › Applications.",
+    "Warning: this item is in a program folder (Program Files or ProgramData). Moving it to the Recycle Bin can stop an installed program from working. To remove a program, uninstall it from Windows instead: Settings › Apps.",
+);
 pub static GUI_TRASH_CONFIRM: Tr = Tr::new(
     "Envoyer à la corbeille",
     if cfg!(windows) {

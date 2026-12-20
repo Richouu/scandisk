@@ -753,6 +753,16 @@ pub(crate) fn protected(tree: &Tree, id: NodeId) -> bool {
             .is_some_and(|real| system_items::is_protected(&real))
 }
 
+/// Élément rangé dans un dossier de programmes (Program Files, ProgramData), au chemin
+/// affiché comme au chemin réel : la confirmation de mise à la corbeille avertit qu'un
+/// programme installé peut cesser de fonctionner.
+pub(crate) fn in_program_folder(tree: &Tree, id: NodeId) -> bool {
+    system_items::in_program_folder(&tree.path(id))
+        || tree
+            .real_path(id)
+            .is_some_and(|real| system_items::in_program_folder(&real))
+}
+
 /// Taille en ligne uniquement d'un nœud (0 sans fichier en ligne).
 fn online_of(online: &[u64], id: NodeId) -> u64 {
     online.get(id.index()).copied().unwrap_or(0)
@@ -1468,6 +1478,74 @@ mod tests {
         tree.set_root_real(None);
         for id in temp {
             assert!(!MenuState::Local.can_trash(&tree, id));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Contenu de Program Files et de ProgramData : « Envoyer à la corbeille… » reste au
+    /// menu, avec un avertissement à la confirmation, qu'on le voie à son chemin, à travers
+    /// une jonction ou par un partage administratif. Les dossiers eux-mêmes restent protégés.
+    #[test]
+    fn program_folders_contents_keep_the_trash_entry_with_a_warning() {
+        let dir =
+            std::env::temp_dir().join(format!("scandisk-gui-programmes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for folder in ["Program Files", "Program Files (x86)", "ProgramData"] {
+            fs::create_dir_all(dir.join(folder).join("Ancien logiciel")).unwrap();
+            fs::write(
+                dir.join(folder).join("Ancien logiciel/app.exe"),
+                vec![1u8; 30],
+            )
+            .unwrap();
+        }
+        fs::create_dir_all(dir.join("Données")).unwrap();
+        fs::write(dir.join("Données/photo.jpg"), vec![1u8; 40]).unwrap();
+        let scanned = scan(
+            &dir,
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &Progress::new(),
+        )
+        .unwrap()
+        .tree;
+        for (shown, real) in [
+            (r"C:\", r"C:\"),
+            (r"D:\Jonction", r"\\?\C:\"),
+            (r"\\localhost\C$", r"\\localhost\C$"),
+        ] {
+            let mut tree = Tree::new(std::path::PathBuf::from(shown), None);
+            tree.set_root_real(Some(std::path::PathBuf::from(real)));
+            assert!(tree.graft(NodeId::ROOT, scanned.clone()));
+            let find = |path: &str| {
+                let mut id = NodeId::ROOT;
+                for name in path.split('/') {
+                    id = tree
+                        .children(id)
+                        .find(|&c| tree.get(c).name() == name)
+                        .unwrap_or_else(|| panic!("{path}"));
+                }
+                id
+            };
+            for folder in ["Program Files", "Program Files (x86)", "ProgramData"] {
+                let top = find(folder);
+                assert!(!MenuState::Local.can_trash(&tree, top), "{shown} {folder}");
+                for path in [
+                    format!("{folder}/Ancien logiciel"),
+                    format!("{folder}/Ancien logiciel/app.exe"),
+                ] {
+                    let id = find(&path);
+                    let texts = menu_texts(&tree, id);
+                    assert!(
+                        texts.iter().any(|t| t == text::GUI_MENU_TRASH.get()),
+                        "{shown} {path} : {texts:?}"
+                    );
+                    assert!(MenuState::Local.can_trash(&tree, id), "{shown} {path}");
+                    assert!(in_program_folder(&tree, id), "{shown} {path}");
+                }
+            }
+            let photo = find("Données/photo.jpg");
+            assert!(MenuState::Local.can_trash(&tree, photo), "{shown}");
+            assert!(!in_program_folder(&tree, photo), "{shown}");
         }
         fs::remove_dir_all(&dir).unwrap();
     }

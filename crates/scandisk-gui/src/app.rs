@@ -218,6 +218,8 @@ pub struct ScanDiskApp {
     trash_request: Option<NodeId>,
     /// Cible vérifiée à l'ouverture de la confirmation, comparée au clic final.
     trash_seen: Option<actions::TrashTarget>,
+    /// Avertissement de la confirmation de mise à la corbeille au dernier affichage (tests).
+    trash_warning: Option<&'static str>,
     /// « Libérer de l'espace » (OneDrive) demandé sur cet élément, en attente de
     /// confirmation, puis la libération en cours.
     free_up_request: Option<NodeId>,
@@ -316,6 +318,7 @@ impl ScanDiskApp {
             },
             trash_request: None,
             trash_seen: None,
+            trash_warning: None,
             free_up_request: None,
             free_up_rx: None,
             free_up_check: platform::free_up_check,
@@ -1211,11 +1214,14 @@ impl ScanDiskApp {
             self.trash_request = None;
             return;
         };
-        let (path, size, is_dir) = {
+        let (path, size, is_dir, warning) = {
             let tree = session.lock();
             let node = tree.get(id);
-            (tree.path(id), node.logical, node.is_dir())
+            let warning = crate::view::in_program_folder(&tree, id)
+                .then(|| text::GUI_TRASH_PROGRAM_WARNING.get());
+            (tree.path(id), node.logical, node.is_dir(), warning)
         };
+        self.trash_warning = warning;
         let mut decision = None;
         egui::Modal::new(egui::Id::unique("trash-confirm")).show(ctx, |ui| {
             ui.set_max_width(520.0);
@@ -1224,6 +1230,10 @@ impl ScanDiskApp {
             ui.label(egui::RichText::new(path.to_string_lossy()).strong());
             ui.label(format_size(size, self.display.units));
             ui.add_space(6.0);
+            if let Some(warning) = warning {
+                ui.label(egui::RichText::new(warning).color(ui.visuals().warn_fg_color));
+                ui.add_space(6.0);
+            }
             ui.label(if is_dir {
                 text::GUI_TRASH_DIR_NOTE.get()
             } else {
@@ -3831,6 +3841,40 @@ mod tests {
             );
             assert_eq!(h.total(None), 12110);
         }
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Confirmation sur un élément d'un dossier de programmes : l'avertissement s'affiche
+    /// au-dessus de la confirmation habituelle, qui reste possible. Rien n'est envoyé à la
+    /// corbeille ici (la boîte est fermée par Échap).
+    #[test]
+    fn trash_confirmation_warns_inside_program_folders() {
+        let dir = sample_dir("programmes");
+        let mut h = Harness::new(&dir);
+        let gamma = h.id_of("Gamma.txt");
+        h.app.trash_request = Some(gamma);
+        h.frame(vec![]);
+        assert_eq!(h.app.trash_request, Some(gamma), "confirmation ouverte");
+        assert_eq!(h.app.trash_warning, None, "dossier ordinaire");
+
+        // Même analyse, la racine étant en réalité C:\Program Files\Ancien logiciel
+        // (jonction, lecteur substitué) : avertissement, sans retirer la confirmation.
+        h.session()
+            .lock()
+            .set_root_real(Some(PathBuf::from(r"C:\Program Files\Ancien logiciel")));
+        h.frame(vec![]);
+        assert_eq!(
+            h.app.trash_request,
+            Some(gamma),
+            "confirmation toujours possible"
+        );
+        assert_eq!(
+            h.app.trash_warning,
+            Some(text::GUI_TRASH_PROGRAM_WARNING.get())
+        );
+        h.key(Key::Escape);
+        assert_eq!(h.app.trash_request, None);
+        assert!(dir.join("Gamma.txt").exists());
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
