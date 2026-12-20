@@ -3849,6 +3849,7 @@ mod tests {
     /// corbeille ici (la boîte est fermée par Échap).
     #[test]
     fn trash_confirmation_warns_inside_program_folders() {
+        use scandisk_core::lang::Lang;
         let dir = sample_dir("programmes");
         let mut h = Harness::new(&dir);
         let gamma = h.id_of("Gamma.txt");
@@ -3872,6 +3873,24 @@ mod tests {
             h.app.trash_warning,
             Some(text::GUI_TRASH_PROGRAM_WARNING.get())
         );
+        // Libellé relu : le chemin est au-dessus, le conseil renvoie aux Paramètres, et
+        // la boîte garde ses deux boutons (confirmer ou annuler).
+        assert_eq!(
+            text::GUI_TRASH_PROGRAM_WARNING.in_lang(Lang::Fr),
+            "Mettre cet élément à la corbeille peut empêcher un programme installé de \
+             fonctionner. Pour retirer un programme, mieux vaut le désinstaller depuis \
+             Windows : Paramètres › Applications."
+        );
+        assert_eq!(
+            text::GUI_TRASH_PROGRAM_WARNING.in_lang(Lang::En),
+            "Moving this item to the Recycle Bin may stop an installed program from \
+             working. To remove a program, use Windows Settings › Apps instead."
+        );
+        assert_eq!(
+            text::GUI_TRASH_CONFIRM.in_lang(Lang::Fr),
+            "Envoyer à la corbeille"
+        );
+        assert_eq!(text::GUI_TRASH_CANCEL.in_lang(Lang::Fr), "Annuler");
         h.key(Key::Escape);
         assert_eq!(h.app.trash_request, None);
         assert!(dir.join("Gamma.txt").exists());
