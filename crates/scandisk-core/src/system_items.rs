@@ -61,11 +61,12 @@ pub fn is_protected(path: &Path) -> bool {
 }
 
 /// Élément rangé dans un dossier de programmes (`Program Files`, `Program Files (x86)`,
-/// `ProgramData` à la racine d'un lecteur, ou derrière `\\poste\C$`) : sa mise à la
-/// corbeille peut casser un programme installé, on avertit avant de la confirmer. Faux pour
-/// ces dossiers eux-mêmes, qui sont protégés, et hors d'un lecteur Windows.
+/// `ProgramData` à la racine d'un lecteur ou d'un partage administratif `\\poste\X$`) :
+/// sa mise à la corbeille peut casser un programme installé, on avertit avant de la
+/// confirmer. Faux pour ces dossiers eux-mêmes, qui sont protégés, et hors d'un lecteur
+/// Windows.
 pub fn in_program_folder(path: &Path) -> bool {
-    let Some((Some(_), names)) = locate(path) else {
+    let Some((Place::Drive(_) | Place::Share(_), names)) = locate(path) else {
         return false;
     };
     match names.as_slice() {
@@ -75,16 +76,17 @@ pub fn in_program_folder(path: &Path) -> bool {
 }
 
 fn protected_in(path: &Path, system_root: &Path) -> bool {
-    let Some((drive, names)) = locate(path) else {
+    let Some((place, names)) = locate(path) else {
         return false;
     };
-    // `\\poste\ADMIN$` : le dossier Windows de ce poste.
-    let Some(drive) = drive else {
-        return true;
+    let letter = match place {
+        // `\\poste\ADMIN$` : le dossier Windows de ce poste.
+        Place::AdminWindows => return true,
+        Place::Drive(letter) | Place::Share(letter) => letter,
     };
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
-    let in_system_root = locate(system_root).is_some_and(|(root_drive, root_names)| {
-        root_drive.is_some_and(|root_drive| same(&root_drive, &drive))
+    let in_system_root = locate(system_root).is_some_and(|(root_place, root_names)| {
+        matches!(root_place, Place::Drive(root) if root.eq_ignore_ascii_case(&letter))
             && !root_names.is_empty()
             && names.len() >= root_names.len()
             && root_names.iter().zip(&names).all(|(a, b)| same(a, b))
@@ -95,6 +97,11 @@ fn protected_in(path: &Path, system_root: &Path) -> bool {
     let [top, rest @ ..] = names.as_slice() else {
         return false;
     };
+    // Sur un partage administratif, la lettre du système du serveur est inconnue : tout
+    // dossier `Windows` à la racine du partage est protégé en entier.
+    if matches!(place, Place::Share(_)) && same(top, "Windows") {
+        return true;
+    }
     let named = |list: &[&str], name: &str| list.iter().any(|n| same(n, name));
     named(&PROTECTED_TREES, top)
         || (rest.is_empty() && named(&PROTECTED_ITEMS, top))
@@ -105,11 +112,21 @@ fn protected_in(path: &Path, system_root: &Path) -> bool {
                 .is_some_and(|name| named(&PROTECTED_WINDOWS_TREES, name)))
 }
 
-/// Lecteur d'un chemin Windows et noms qui suivent. Un partage administratif
-/// (`\\poste\C$\…`, aussi sous la forme `\\?\UNC\…`) compte comme le lecteur `C:`, et
-/// `\\poste\ADMIN$\…` comme le dossier Windows de ce poste (lecteur `None`). Sans lecteur
-/// ni partage administratif (chemin Linux, partage ordinaire), `None`.
-fn locate(path: &Path) -> Option<(Option<String>, Vec<String>)> {
+/// Où mène un chemin Windows.
+enum Place {
+    /// Lecteur local (`C:\…`).
+    Drive(char),
+    /// Partage administratif d'un lecteur (`\\poste\C$\…`), d'un poste qui peut être
+    /// un autre.
+    Share(char),
+    /// `\\poste\ADMIN$\…` : le dossier Windows du poste.
+    AdminWindows,
+}
+
+/// Lecteur ou partage administratif d'un chemin Windows (aussi sous la forme
+/// `\\?\UNC\…`), et noms qui suivent. Sans lecteur ni partage administratif (chemin
+/// Linux, partage ordinaire), `None`.
+fn locate(path: &Path) -> Option<(Place, Vec<String>)> {
     let text = path.to_string_lossy().replace('/', "\\");
     let names = |rest: &str| -> Vec<String> {
         rest.split('\\')
@@ -127,21 +144,22 @@ fn locate(path: &Path) -> Option<(Option<String>, Vec<String>)> {
         let share = parts.next()?;
         let rest: Vec<String> = parts.collect();
         if share.eq_ignore_ascii_case("ADMIN$") {
-            return Some((None, rest));
+            return Some((Place::AdminWindows, rest));
         }
-        let letter = match share.as_bytes() {
-            [letter, b'$'] if letter.is_ascii_alphabetic() => char::from(*letter),
-            _ => return None,
+        return match share.as_bytes() {
+            [letter, b'$'] if letter.is_ascii_alphabetic() => {
+                Some((Place::Share(char::from(*letter)), rest))
+            }
+            _ => None,
         };
-        return Some((Some(format!("{letter}:")), rest));
     }
     let mut parts = names(local);
-    match parts.first().map(String::as_bytes) {
-        Some([letter, b':']) if letter.is_ascii_alphabetic() => {}
+    let letter = match parts.first().map(String::as_bytes) {
+        Some([letter, b':']) if letter.is_ascii_alphabetic() => char::from(*letter),
         _ => return None,
-    }
-    let drive = parts.remove(0);
-    Some((Some(drive), parts))
+    };
+    parts.remove(0);
+    Some((Place::Drive(letter), parts))
 }
 
 /// Élément que l'Explorateur ne montre que dans sa Corbeille : le dossier `$Recycle.Bin`
@@ -312,6 +330,51 @@ mod tests {
         ] {
             assert!(!protected_in(Path::new(path), windows), "{path}");
         }
+    }
+
+    /// Partage administratif d'une autre lettre que celle du système de ce poste : le
+    /// serveur peut avoir son système sur D:, son dossier Windows est protégé en entier, et
+    /// ses dossiers de programmes donnent l'avertissement.
+    #[test]
+    fn administrative_shares_of_any_letter_protect_windows_and_warn_for_programs() {
+        let windows = Path::new(r"C:\Windows");
+        for path in [
+            r"\\serveur\D$\Windows",
+            r"\\serveur\D$\Windows\Installer\1a2b3c.msi",
+            r"\\?\UNC\serveur\e$\WINDOWS\assembly\x.dll",
+            r"\\serveur\D$\Windows\Temp\setup.log",
+        ] {
+            assert!(protected_in(Path::new(path), windows), "{path}");
+        }
+        for path in [
+            r"\\serveur\D$\Program Files\Ancien logiciel\app.exe",
+            r"\\?\UNC\serveur\E$\ProgramData\Éditeur\cache.bin",
+            r"\\serveur\D$\Program Files (x86)\Outil",
+        ] {
+            assert!(!protected_in(Path::new(path), windows), "{path}");
+            assert!(in_program_folder(Path::new(path)), "{path}");
+        }
+        assert!(protected_in(
+            Path::new(r"\\serveur\D$\Program Files"),
+            windows
+        ));
+        assert!(!in_program_folder(Path::new(
+            r"\\serveur\ADMIN$\Program Files\x"
+        )));
+        for path in [
+            r"\\serveur\D$\Données\Windows\Installer\x.msi",
+            r"\\serveur\D$\Windows.old\Users\x.txt",
+            r"\\serveur\partage\Windows\Installer\x.msi",
+        ] {
+            assert!(!protected_in(Path::new(path), windows), "{path}");
+        }
+        // Un autre dossier Windows sur un lecteur local garde la liste (ancienne
+        // installation, disque d'un autre poste branché ici).
+        assert!(!protected_in(
+            Path::new(r"D:\Windows\Installer\x.msi"),
+            windows
+        ));
+        assert!(protected_in(Path::new(r"D:\Windows\System32"), windows));
     }
 
     #[test]
