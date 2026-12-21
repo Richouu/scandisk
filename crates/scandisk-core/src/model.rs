@@ -4,7 +4,6 @@
 //! demande en remontant les parents. Les enfants d'un dossier sont chaînés par
 //! `first_child` / `next_sibling` et insérés en une seule fois (un lot par dossier lu).
 
-use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -567,39 +566,6 @@ impl Tree {
         current == NodeId::ROOT
     }
 
-    /// Identifiants actuels d'éléments relevés plus tôt : le même s'il est toujours dans
-    /// l'arbre, celui qui a le même chemin si une réanalyse l'a remplacé, `None` s'il a
-    /// disparu ou s'il a été retiré ([`Tree::detach`]).
-    pub fn current_ids(&self, ids: &[NodeId]) -> Vec<Option<NodeId>> {
-        let mut by_name: HashMap<NodeId, HashMap<&OsStr, NodeId>> = HashMap::new();
-        let mut current_id = |id: NodeId| {
-            if self.is_attached(id) {
-                return Some(id);
-            }
-            let mut names = Vec::new();
-            let mut current = id;
-            while let Some(parent) = self.get(current).parent() {
-                names.push(self.get(current).name());
-                current = parent;
-            }
-            if current != NodeId::ROOT {
-                return None;
-            }
-            names.iter().rev().try_fold(NodeId::ROOT, |dir, name| {
-                by_name
-                    .entry(dir)
-                    .or_insert_with(|| {
-                        self.children(dir)
-                            .map(|child| (self.get(child).name(), child))
-                            .collect()
-                    })
-                    .get(name)
-                    .copied()
-            })
-        };
-        ids.iter().map(|&id| current_id(id)).collect()
-    }
-
     /// Parcours en profondeur de `id` et de tous ses descendants atteignables
     /// (ignore les nœuds détachés, contrairement à [`Tree::iter`]).
     pub fn descendants(&self, id: NodeId) -> Descendants<'_> {
@@ -793,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn replaced_nodes_leave_the_tree_and_find_their_successor() {
+    fn replaced_nodes_leave_the_tree() {
         let (mut tree, d, x) = sample();
         let y = x.offset(1);
         let z = d.offset(1);
@@ -804,16 +770,8 @@ mod tests {
         assert!(!tree.is_attached(x), "remplacé par la réanalyse");
         assert!(!tree.is_attached(y), "remplacé par la réanalyse");
         assert_eq!(tree.path(x), PathBuf::from("/r/d/x"), "chemin lisible");
-        let new_y = tree
-            .children(d)
-            .find(|&c| tree.get(c).name() == OsStr::new("y"))
-            .expect("y");
-        assert_eq!(
-            tree.current_ids(&[x, y, z, d]),
-            [None, Some(new_y), Some(z), Some(d)]
-        );
-        assert!(tree.detach(new_y));
-        assert_eq!(tree.current_ids(&[y, new_y]), [None, None]);
+        assert!(tree.is_attached(z) && tree.is_attached(d));
+        assert!(tree.children(d).all(|child| tree.is_attached(child)));
     }
 
     #[test]

@@ -863,6 +863,10 @@ pub static GUI_DUP_CANCELLED: Tr = Tr::new(
     "Recherche interrompue : résultats incomplets.",
     "Search interrupted: incomplete results.",
 );
+pub static DUP_OUTDATED: Tr = Tr::new(
+    "Les fichiers réanalysés depuis cette recherche ne figurent plus dans ces résultats. Relancer la recherche pour les comparer de nouveau.",
+    "Files rescanned since this search are no longer included in these results. Search again to compare them.",
+);
 pub static GUI_DUP_COPIES: Tr = Tr::new("exemplaires de", "copies of");
 pub static GUI_DUP_READ: Tr = Tr::new(
     "fichiers comparés sur leurs 64 premiers Kio",

@@ -682,7 +682,7 @@ impl ScanDiskApp {
                 let tree = Arc::clone(&session.tree);
                 session
                     .duplicates
-                    .refresh(&tree.lock().unwrap_or_else(PoisonError::into_inner));
+                    .rescanned(&tree.lock().unwrap_or_else(PoisonError::into_inner));
                 if job.after_trash {
                     if !grafted {
                         self.add_to_message(text::GUI_RESCAN_FAILED.get());
@@ -2374,7 +2374,10 @@ fn forget_removed(session: &mut Session, id: NodeId) {
     session.cleanup.list.forget(id);
     session.cleanup.cancel_empty();
     session.search.list.forget(id);
-    session.duplicates.forget(id);
+    let tree = Arc::clone(&session.tree);
+    session
+        .duplicates
+        .forget_removed(&tree.lock().unwrap_or_else(PoisonError::into_inner));
 }
 
 /// Échec d'une mise à la corbeille, en précisant que l'élément est toujours à son emplacement
@@ -3373,21 +3376,27 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
-    /// Réanalyse d'un dossier après la recherche : un exemplaire supprimé entre-temps quitte
-    /// son groupe, ceux qui sont toujours là y restent, avec leur nouvel identifiant.
+    /// Réanalyse d'un dossier après la recherche : ses fichiers quittent leur groupe, même
+    /// remplacés par un fichier de même taille et de même date, et l'écran propose de
+    /// relancer la recherche. Un groupe réduit à un fichier ne compte plus nulle part.
     #[test]
-    fn duplicates_follow_a_rescan() {
+    fn duplicates_forget_what_a_rescan_replaced() {
         use crate::duplicates_view::DupRow;
         let dir = sample_dir("doublons-reanalyse");
-        for name in ["alpha/un.bin", "alpha/deux.bin", "Beta/trois.bin"] {
-            fs::write(dir.join(name), vec![7u8; 4000]).expect("écriture");
+        let sized = |name: &str, size: usize| {
+            fs::write(dir.join(name), vec![7u8; size]).expect("écriture");
+        };
+        for name in ["alpha/un.bin", "Beta/deux.bin", "Beta/trois.bin"] {
+            sized(name, 4000);
         }
+        sized("alpha/quatre.bin", 3000);
+        sized("Beta/cinq.bin", 3000);
         let mut h = Harness::new(&dir);
         let ctx = h.ctx.clone();
         {
             let session = h.app.session.as_mut().expect("session");
             session.tab = Tab::Duplicates;
-            session.duplicates.min_size = "1000".into();
+            session.duplicates.min_size = "2000".into();
             let tree = Arc::clone(&session.tree);
             let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
             session.duplicates.start(&tree, &ctx);
@@ -3400,37 +3409,39 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         h.frame(vec![]);
-        let groups = |h: &Harness| -> Vec<DupRow> {
-            h.session()
-                .duplicates
-                .row_rects
-                .iter()
-                .map(|(row, _)| *row)
-                .collect()
+        let rows = |h: &Harness| -> Vec<DupRow> {
+            let rects = &h.session().duplicates.row_rects;
+            rects.iter().map(|(row, _)| *row).collect()
         };
-        assert_eq!(groups(&h), [DupRow::Group(0, 3)]);
+        assert_eq!(rows(&h), [DupRow::Group(0, 3), DupRow::Group(1, 2)]);
 
-        fs::remove_file(dir.join("alpha/deux.bin")).expect("suppression");
+        // Même nom, même taille, même date, autre contenu.
+        let replaced = dir.join("alpha/un.bin");
+        let date = fs::metadata(&replaced)
+            .and_then(|meta| meta.modified())
+            .expect("date");
+        fs::write(&replaced, vec![8u8; 4000]).expect("écriture");
+        fs::File::options()
+            .write(true)
+            .open(&replaced)
+            .and_then(|file| file.set_modified(date))
+            .expect("date");
         let alpha = h.id_of("alpha");
         h.app.start_rescan(alpha);
         h.wait_idle();
         h.frame(vec![]);
-        assert_eq!(groups(&h), [DupRow::Group(0, 2)], "exemplaire disparu");
-        let session = h.session();
-        let report = session.duplicates.current_report().expect("résultat");
-        let tree = session.lock();
-        let mut paths: Vec<PathBuf> = report.groups[0]
-            .files
-            .iter()
-            .filter(|&&id| tree.is_attached(id))
-            .map(|&id| tree.path(id))
-            .collect();
-        paths.sort();
-        drop(tree);
-        assert_eq!(
-            paths,
-            [dir.join("Beta/trois.bin"), dir.join("alpha/un.bin")]
-        );
+        assert_eq!(rows(&h), [DupRow::Group(0, 2)]);
+        let report = h.session().duplicates.current_report().expect("résultat");
+        assert!(report.outdated);
+        assert_eq!((report.groups.len(), report.wasted()), (1, 4000));
+
+        let beta = h.id_of("Beta");
+        h.app.start_rescan(beta);
+        h.wait_idle();
+        h.frame(vec![]);
+        let report = h.session().duplicates.current_report().expect("résultat");
+        assert_eq!((report.groups.len(), report.wasted()), (0, 0));
+        assert!(rows(&h).is_empty());
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

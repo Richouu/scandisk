@@ -605,6 +605,15 @@ fn duplicates_section(layout: &mut Layout, input: &ReportInput<'_>) {
     layout
         .doc
         .text(LEFT, layout.y, 8.5, Font::Regular, INK, &line);
+    if dups.outdated {
+        let notice = text::DUP_OUTDATED.get();
+        for line in wrap(notice, RIGHT - LEFT, SMALL, Font::Regular) {
+            layout.next_row(&[]);
+            layout
+                .doc
+                .text(LEFT, layout.y, SMALL, Font::Regular, WEAK, &line);
+        }
+    }
     for group in dups.groups.iter().take(TOP_DUPLICATES) {
         let present: Vec<NodeId> = group
             .files

@@ -88,20 +88,30 @@ impl DuplicatesView {
         self.report.as_ref()
     }
 
-    /// Un élément a été retiré : il disparaît de la sélection (les groupes, eux, ne
-    /// gardent à l'affichage que les fichiers encore présents dans l'arbre).
-    pub fn forget(&mut self, id: NodeId) {
-        if self.selected == Some(id) {
-            self.selected = None;
-        }
+    /// Des éléments ont été retirés de l'arbre : ils quittent la sélection et le résultat.
+    /// Renvoie vrai si le résultat a changé.
+    pub fn forget_removed(&mut self, tree: &Tree) -> bool {
+        self.selected = self.selected.filter(|&id| tree.is_attached(id));
+        let Some(kept) = self.report.as_mut().and_then(|report| report.prune(tree)) else {
+            return false;
+        };
+        self.expanded = kept
+            .iter()
+            .enumerate()
+            .filter(|(_, old)| self.expanded.contains(old))
+            .map(|(new, _)| new)
+            .collect();
+        true
     }
 
-    /// Une partie de l'arbre a été réanalysée : le résultat suit les fichiers à leur chemin.
-    pub fn refresh(&mut self, tree: &Tree) {
-        if let Some(report) = &mut self.report {
-            report.refresh(tree);
+    /// Une partie de l'arbre a été réanalysée : ses fichiers quittent le résultat, qu'il faut
+    /// refaire pour les comparer de nouveau.
+    pub fn rescanned(&mut self, tree: &Tree) {
+        if self.forget_removed(tree)
+            && let Some(report) = &mut self.report
+        {
+            report.outdated = true;
         }
-        self.selected = self.selected.filter(|&id| tree.is_attached(id));
     }
 
     /// Démarre la recherche : relève les candidats (rapide, sous le verrou déjà pris
@@ -140,7 +150,7 @@ impl DuplicatesView {
     fn poll(&mut self, tree: &Tree) {
         let Some(job) = &self.job else { return };
         if let Ok(mut report) = job.result.try_recv() {
-            report.refresh(tree);
+            report.outdated = report.prune(tree).is_some();
             self.elapsed = job.started.elapsed().as_secs_f64();
             self.report = Some(report);
             self.job = None;
@@ -347,6 +357,12 @@ impl DuplicatesView {
         let (rows, groups, _, keep) = self.rows(tree, report);
         if report.cancelled {
             ui.colored_label(ui.visuals().warn_fg_color, text::GUI_DUP_CANCELLED.get());
+        }
+        if report.outdated {
+            ui.colored_label(ui.visuals().warn_fg_color, text::DUP_OUTDATED.get());
+        }
+        if groups == 0 && report.outdated {
+            return;
         }
         if groups == 0 {
             crate::view::empty_state(

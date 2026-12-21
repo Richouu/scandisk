@@ -299,6 +299,26 @@ fn duplicates_ignore_files_changed_or_removed_after_the_scan() {
     );
 }
 
+/// Deux exemplaires, puis un retiré de l'arbre : plus aucun groupe dans le résultat ni dans le
+/// rapport.
+#[test]
+fn a_group_with_one_file_left_is_dropped_from_the_reports() {
+    let tmp = TempDir::new();
+    fs::write(tmp.path().join("a.bin"), vec![1u8; 500]).unwrap();
+    fs::write(tmp.path().join("b.bin"), vec![1u8; 500]).unwrap();
+    let mut tree = scan_tree(tmp.path());
+    let candidates = collect_candidates(&tree, NodeId::ROOT, DuplicateOptions::default());
+    let progress = DuplicateProgress::default();
+    let mut report = find_duplicates(candidates, &CancelToken::new(), &progress);
+    assert_eq!(report.groups.len(), 1);
+    assert_eq!(report.prune(&tree), None, "rien de retiré");
+    let removed = report.groups[0].files[0];
+    assert!(tree.detach(removed));
+    assert_eq!(report.prune(&tree), Some(vec![]));
+    assert!(report.groups.is_empty());
+    assert_eq!(report.wasted(), 0);
+}
+
 #[test]
 fn duplicate_groups_are_sorted_by_wasted_space() {
     let tmp = TempDir::new();

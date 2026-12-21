@@ -467,7 +467,7 @@ impl ScanDiskApp {
                 let duplicates = session
                     .duplicates
                     .current_report()
-                    .map(|r| (r.groups.len(), r.wasted()));
+                    .map(|r| (r.groups.len(), r.wasted(), r.outdated));
                 let disk = session
                     .disk
                     .as_ref()
@@ -575,7 +575,7 @@ impl ScanDiskApp {
                     if whole {
                         section(ui, text::GUI_REPORT_PREVIEW_DUPLICATES.get());
                         let summary = match duplicates {
-                            Some((groups, wasted)) => format!(
+                            Some((groups, wasted, _)) => format!(
                                 "{} {} · {} {}",
                                 format::count(groups as u64),
                                 text::plural(
@@ -589,6 +589,9 @@ impl ScanDiskApp {
                             _ => text::GUI_REPORT_PREVIEW_NO_DUPLICATES.get().to_string(),
                         };
                         ui.label(summary);
+                        if duplicates.is_some_and(|(_, _, outdated)| outdated) {
+                            ui.label(small(text::DUP_OUTDATED.get()));
+                        }
                     }
                     if errors > 0 {
                         section(ui, text::REPORT_ERRORS.get());

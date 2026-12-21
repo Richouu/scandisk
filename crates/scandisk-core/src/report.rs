@@ -495,6 +495,9 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
             size(dups.wasted()),
             text::GUI_DUP_RECOVERABLE.get()
         )?;
+        if dups.outdated {
+            writeln!(w, "<p>{}</p>", text::DUP_OUTDATED.get())?;
+        }
         if !dups.groups.is_empty() {
             writeln!(
                 w,

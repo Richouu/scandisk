@@ -169,6 +169,8 @@ pub struct DuplicateReport {
     pub groups: Vec<DuplicateGroup>,
     /// Vrai si la recherche a été interrompue (résultat partiel ou vide).
     pub cancelled: bool,
+    /// Vrai si des fichiers ont été réanalysés depuis : ils ne sont plus comparés aux autres.
+    pub outdated: bool,
     /// Fichiers ignorés (illisibles, verrouillés, modifiés ou supprimés depuis le scan).
     pub errors: u64,
     /// Nombre de fichiers lus à chaque étape (partielle, complète).
@@ -182,39 +184,24 @@ impl DuplicateReport {
         self.groups.iter().map(DuplicateGroup::wasted).sum()
     }
 
-    /// Après une réanalyse d'une partie de l'arbre : chaque fichier est retrouvé à son
-    /// chemin. Celui qui a disparu, ou dont la taille ou la date a changé, quitte son groupe.
-    /// Les groupes gardent leur place, même s'il y reste moins de deux fichiers.
-    pub fn refresh(&mut self, tree: &Tree) {
-        let ids: Vec<NodeId> = self
-            .groups
-            .iter()
-            .flat_map(|group| group.files.iter().copied())
-            .collect();
-        let mut current = ids.iter().zip(tree.current_ids(&ids));
-        let excluded = [
-            NodeFlags::DIR,
-            NodeFlags::LINK,
-            NodeFlags::CLOUD,
-            NodeFlags::ERROR,
-            NodeFlags::HARDLINK_DUP,
-        ];
-        for group in &mut self.groups {
-            let size = group.size;
-            group.files = current
-                .by_ref()
-                .take(group.files.len())
-                .filter_map(|(&old, now)| {
-                    let now = now?;
-                    let node = tree.get(now);
-                    let same = now == old
-                        || (node.logical == size
-                            && node.modified == tree.get(old).modified
-                            && !excluded.iter().any(|&f| node.flags.contains(f)));
-                    same.then_some(now)
-                })
-                .collect();
+    /// Retire les fichiers qui ne sont plus dans l'arbre (mis à la corbeille ou réanalysés), et
+    /// les groupes où il reste moins de deux fichiers. Un fichier réanalysé n'est pas repris,
+    /// même s'il a la même taille et la même date : son contenu a pu changer. Renvoie les
+    /// anciennes positions des groupes gardés, ou `None` si rien n'a changé.
+    pub fn prune(&mut self, tree: &Tree) -> Option<Vec<usize>> {
+        let gone = |id: &NodeId| !tree.is_attached(*id);
+        if !self.groups.iter().any(|group| group.files.iter().any(gone)) {
+            return None;
         }
+        let mut kept = Vec::new();
+        for (index, mut group) in std::mem::take(&mut self.groups).into_iter().enumerate() {
+            group.files.retain(|id| !gone(id));
+            if group.files.len() > 1 {
+                kept.push(index);
+                self.groups.push(group);
+            }
+        }
+        Some(kept)
     }
 }
 
