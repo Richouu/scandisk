@@ -162,6 +162,15 @@ fn locate(path: &Path) -> Option<(Place, Vec<String>)> {
     Some((Place::Drive(letter), parts))
 }
 
+/// Lettre et noms d'un chemin d'un lecteur (`C:\…`, `\\?\C:\…`). `None` pour un partage, même
+/// administratif, et hors de Windows.
+pub(crate) fn local_parts(path: &Path) -> Option<(char, Vec<String>)> {
+    match locate(path)? {
+        (Place::Drive(letter), names) => Some((letter, names)),
+        _ => None,
+    }
+}
+
 /// Élément que l'Explorateur ne montre que dans sa Corbeille : le dossier `$Recycle.Bin`
 /// d'un lecteur, ou la corbeille du compte `sid` et son contenu. La corbeille d'un autre
 /// compte reste visible dans `$Recycle.Bin`.

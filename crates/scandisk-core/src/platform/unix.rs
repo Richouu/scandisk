@@ -14,6 +14,7 @@ use super::{
 };
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
+use crate::programs::RawList;
 use crate::text::COLON;
 
 /// Taille d'un bloc pour `st_blocks` (toujours 512 octets, quelle que soit la taille de
@@ -815,6 +816,16 @@ pub fn can_elevate() -> bool {
 
 /// Sans objet sous Unix : pas de dossier Windows du système.
 pub fn system_root() -> Option<PathBuf> {
+    None
+}
+
+/// Sans objet sous Unix : les paquets relèvent du gestionnaire de paquets.
+pub fn uninstall_entries() -> RawList {
+    RawList::default()
+}
+
+/// Sans objet sous Unix (voir [`uninstall_entries`]).
+pub fn final_local_path(_path: &Path) -> Option<PathBuf> {
     None
 }
 

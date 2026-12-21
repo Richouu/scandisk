@@ -11,6 +11,8 @@
 //! - `list_volumes` : volumes montés / lecteurs, avec leur espace total et libre ;
 //! - `machine` : nom de l'ordinateur et session de l'utilisateur ;
 //! - `work_area` : écran d'une fenêtre (Windows ; inconnu ailleurs) ;
+//! - `uninstall_entries` : entrées de désinstallation du registre (Windows ; aucune ailleurs) ;
+//! - `final_local_path` : chemin final d'un élément d'un disque local (Windows) ;
 //! - `smb_share_path` : chemin local d'un partage `smb://serveur/partage`.
 
 #[cfg(unix)]
@@ -19,7 +21,11 @@ mod unix;
 pub use unix::*;
 
 #[cfg(windows)]
+mod registry;
+#[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use registry::{uninstall_entries, uninstall_entry};
 #[cfg(windows)]
 pub use windows::*;
 

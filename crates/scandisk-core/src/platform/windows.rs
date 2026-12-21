@@ -1,7 +1,8 @@
 //! Implémentation Windows : tailles allouées réelles (compression NTFS, fichiers creux,
 //! WOF/CompactOS, placeholders OneDrive) et identité des fichiers pour les liens durs.
 //!
-//! Seul module autorisé à contenir de l'`unsafe` (appels FFI Win32).
+//! Avec [`super::registry`], seul module autorisé à contenir de l'`unsafe` (appels FFI
+//! Win32).
 #![allow(unsafe_code)]
 
 use std::fs::{DirEntry, Metadata};
@@ -355,6 +356,27 @@ const DRIVE_CDROM: u32 = 5;
 /// Chaîne UTF-16 terminée par NUL (pour les racines courtes du type `C:\`).
 fn wide_str(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Chemin final de `path` (jonctions, liens et noms courts résolus), sans préfixe `\\?\`, s'il
+/// est sur un disque fixe à lettre. `None` pour un partage, un lecteur réseau ou amovible, un
+/// chemin relatif et un élément absent. Le lecteur est contrôlé avant tout accès : un partage
+/// déconnecté ferait attendre.
+pub fn final_local_path(path: &Path) -> Option<PathBuf> {
+    let fixed = |path: &Path| {
+        let (letter, _) = crate::system_items::local_parts(path)?;
+        let root = wide_str(&format!("{letter}:\\"));
+        // SAFETY: `root` est une chaîne UTF-16 terminée par NUL.
+        (unsafe { GetDriveTypeW(root.as_ptr()) } == DRIVE_FIXED).then_some(())
+    };
+    fixed(path)?;
+    if !path.is_absolute() {
+        return None;
+    }
+    let real = std::fs::canonicalize(path).ok()?;
+    fixed(&real)?;
+    let text = real.to_str()?;
+    Some(PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text)))
 }
 
 /// Racines des lecteurs (`C:\`, `D:\`…).
@@ -1784,6 +1806,28 @@ mod tests {
             .find(|v| v.mount_point.to_string_lossy().eq_ignore_ascii_case("C:\\"));
         let c = c.expect("lecteur C: absent");
         assert!(c.space.is_some_and(|s| s.total > 0 && s.free <= s.total));
+    }
+
+    #[test]
+    fn final_paths_follow_junction_free_local_drives_only() {
+        let root = system_root().unwrap();
+        let letter = root.to_string_lossy().chars().next().unwrap();
+        let found = final_local_path(&root).unwrap();
+        assert!(
+            found
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&root.to_string_lossy()),
+            "{}",
+            found.display()
+        );
+        for path in [
+            r"\\localhost\C$\Windows".to_string(),
+            "Windows".to_string(),
+            format!("{letter}:Windows"),
+            format!(r"{letter}:\absent-{}", std::process::id()),
+        ] {
+            assert_eq!(final_local_path(Path::new(&path)), None, "{path}");
+        }
     }
 
     #[test]

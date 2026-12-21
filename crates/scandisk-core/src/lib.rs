@@ -24,6 +24,7 @@ mod nfd;
 pub mod pdf;
 pub mod pdf_report;
 pub mod platform;
+pub mod programs;
 pub mod progress;
 pub mod report;
 pub mod scan;
