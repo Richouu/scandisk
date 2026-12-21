@@ -2241,8 +2241,8 @@ fn forget_removed(session: &mut Session, id: NodeId) {
     session.duplicates.forget(id);
 }
 
-/// Échec d'une mise à la corbeille, avec « Rien n'a été supprimé. » quand l'élément est
-/// toujours à sa place : on ne l'affirme pas sans l'avoir constaté.
+/// Échec d'une mise à la corbeille, en précisant que l'élément est toujours à son emplacement
+/// quand il y est encore : on ne l'affirme pas sans l'avoir constaté.
 fn trash_failed_message(path: &Path, reason: &str, still_there: bool) -> String {
     let mut message = format!(
         "{} {}{COLON}{reason}",
@@ -2251,7 +2251,7 @@ fn trash_failed_message(path: &Path, reason: &str, still_there: bool) -> String 
     );
     if still_there {
         message.push_str(". ");
-        message.push_str(text::GUI_TRASH_NOTHING_DELETED.get());
+        message.push_str(text::GUI_TRASH_STILL_THERE.get());
     }
     message
 }
@@ -4033,22 +4033,93 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
-    /// Un échec de mise à la corbeille dit « Rien n'a été supprimé. » seulement quand
-    /// l'élément est toujours là.
+    /// Libellés relus de la suppression sans corbeille : la raison, puis ce qui se passera
+    /// si la suppression est confirmée.
     #[test]
-    fn trash_failure_says_nothing_was_deleted_only_when_it_is_still_there() {
+    fn permanent_deletion_texts_as_reviewed() {
+        use scandisk_core::lang::Lang;
+        let fr = |t: &text::Tr| t.in_lang(Lang::Fr);
+        let en = |t: &text::Tr| t.in_lang(Lang::En);
+        assert_eq!(
+            fr(&text::NO_BIN_NETWORK),
+            "La mise à la corbeille n'est pas disponible pour cet emplacement réseau. Si la \
+             suppression est confirmée, elle sera définitive."
+        );
+        assert_eq!(
+            en(&text::NO_BIN_NETWORK),
+            "The Recycle Bin isn't available for this network location. If confirmed, the \
+             item will be permanently deleted."
+        );
+        assert_eq!(
+            fr(&text::NO_BIN_REMOVABLE),
+            "La mise à la corbeille n'est pas disponible pour ce lecteur amovible. Si la \
+             suppression est confirmée, elle sera définitive."
+        );
+        assert_eq!(
+            en(&text::NO_BIN_REMOVABLE),
+            "The Recycle Bin isn't available for this removable drive. If confirmed, the \
+             item will be permanently deleted."
+        );
+        assert_eq!(
+            fr(&text::NO_BIN_DISABLED),
+            "La corbeille est désactivée pour ce lecteur. Si la suppression est confirmée, \
+             elle sera définitive."
+        );
+        assert_eq!(
+            en(&text::NO_BIN_DISABLED),
+            "The Recycle Bin is turned off for this drive. If confirmed, the item will be \
+             permanently deleted."
+        );
+        assert_eq!(
+            fr(&text::NO_BIN_TOO_LARGE),
+            "Cet élément est trop volumineux pour la corbeille. Si la suppression est \
+             confirmée, elle sera définitive."
+        );
+        assert_eq!(
+            en(&text::NO_BIN_TOO_LARGE),
+            "This item is too large for the Recycle Bin. If confirmed, the item will be \
+             permanently deleted."
+        );
+        assert_eq!(
+            fr(&text::NO_BIN_REFUSED),
+            "Windows ne peut pas mettre cet élément à la corbeille. Si la suppression est \
+             confirmée, elle sera définitive."
+        );
+        assert_eq!(
+            en(&text::NO_BIN_REFUSED),
+            "Windows can't move this item to the Recycle Bin. If confirmed, the item will be \
+             permanently deleted."
+        );
+        assert_eq!(fr(&text::GUI_DELETE_TITLE), "Supprimer définitivement ?");
+        assert_eq!(en(&text::GUI_DELETE_TITLE), "Delete permanently?");
+        assert_eq!(fr(&text::GUI_DELETE_CONFIRM), "Supprimer définitivement");
+        assert_eq!(en(&text::GUI_DELETE_CONFIRM), "Delete permanently");
+        assert_eq!(fr(&text::GUI_DELETE_DONE), "Supprimé définitivement :");
+        assert_eq!(en(&text::GUI_DELETE_DONE), "Deleted permanently:");
+        assert_eq!(
+            fr(&text::GUI_DELETE_PARTIAL),
+            "Une partie du contenu a pu être supprimée."
+        );
+        assert_eq!(
+            fr(&text::GUI_TRASH_STILL_THERE),
+            "L'élément est toujours à son emplacement d'origine."
+        );
+        assert_eq!(
+            en(&text::GUI_TRASH_STILL_THERE),
+            "The item is still in its original location."
+        );
+    }
+
+    /// Un échec de mise à la corbeille dit que l'élément est toujours à son emplacement
+    /// seulement quand il y est encore.
+    #[test]
+    fn trash_failure_says_the_item_is_still_there_only_when_it_is() {
         let path = Path::new("/mnt/nas/photos/2019");
         let kept = trash_failed_message(path, "refusé", true);
         assert!(kept.starts_with(text::GUI_TRASH_FAILED.get()), "{kept}");
-        assert!(
-            kept.ends_with(text::GUI_TRASH_NOTHING_DELETED.get()),
-            "{kept}"
-        );
+        assert!(kept.ends_with(text::GUI_TRASH_STILL_THERE.get()), "{kept}");
         let gone = trash_failed_message(path, "refusé", false);
-        assert!(
-            !gone.contains(text::GUI_TRASH_NOTHING_DELETED.get()),
-            "{gone}"
-        );
+        assert!(!gone.contains(text::GUI_TRASH_STILL_THERE.get()), "{gone}");
     }
 
     #[test]

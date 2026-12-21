@@ -374,24 +374,24 @@ pub static GUI_TRASH_DONE: Tr = Tr::new(
     },
 );
 pub static NO_BIN_NETWORK: Tr = Tr::new(
-    "Cet emplacement réseau n'a pas de corbeille : la suppression sera définitive.",
-    "This network location has no Recycle Bin: the deletion will be permanent.",
+    "La mise à la corbeille n'est pas disponible pour cet emplacement réseau. Si la suppression est confirmée, elle sera définitive.",
+    "The Recycle Bin isn't available for this network location. If confirmed, the item will be permanently deleted.",
 );
 pub static NO_BIN_REMOVABLE: Tr = Tr::new(
-    "Ce lecteur amovible n'a pas de corbeille : la suppression sera définitive.",
-    "This removable drive has no Recycle Bin: the deletion will be permanent.",
+    "La mise à la corbeille n'est pas disponible pour ce lecteur amovible. Si la suppression est confirmée, elle sera définitive.",
+    "The Recycle Bin isn't available for this removable drive. If confirmed, the item will be permanently deleted.",
 );
 pub static NO_BIN_DISABLED: Tr = Tr::new(
-    "La corbeille est désactivée pour ce lecteur : la suppression sera définitive.",
-    "The Recycle Bin is turned off for this drive: the deletion will be permanent.",
+    "La corbeille est désactivée pour ce lecteur. Si la suppression est confirmée, elle sera définitive.",
+    "The Recycle Bin is turned off for this drive. If confirmed, the item will be permanently deleted.",
 );
 pub static NO_BIN_TOO_LARGE: Tr = Tr::new(
-    "Cet élément est trop volumineux pour la corbeille : la suppression sera définitive.",
-    "This item is too large for the Recycle Bin: the deletion will be permanent.",
+    "Cet élément est trop volumineux pour la corbeille. Si la suppression est confirmée, elle sera définitive.",
+    "This item is too large for the Recycle Bin. If confirmed, the item will be permanently deleted.",
 );
 pub static NO_BIN_REFUSED: Tr = Tr::new(
-    "Windows ne peut pas mettre cet élément à la corbeille : la suppression sera définitive.",
-    "Windows cannot move this item to the Recycle Bin: the deletion will be permanent.",
+    "Windows ne peut pas mettre cet élément à la corbeille. Si la suppression est confirmée, elle sera définitive.",
+    "Windows can't move this item to the Recycle Bin. If confirmed, the item will be permanently deleted.",
 );
 pub static GUI_DELETE_TITLE: Tr = Tr::new("Supprimer définitivement ?", "Delete permanently?");
 pub static GUI_DELETE_CONFIRM: Tr = Tr::new("Supprimer définitivement", "Delete permanently");
@@ -405,8 +405,10 @@ pub static GUI_DELETE_PARTIAL: Tr = Tr::new(
     "Part of the contents may have been deleted.",
 );
 pub static GUI_TRASH_ABORTED: Tr = Tr::new("opération interrompue", "operation interrupted");
-pub static GUI_TRASH_NOTHING_DELETED: Tr =
-    Tr::new("Rien n'a été supprimé.", "Nothing was deleted.");
+pub static GUI_TRASH_STILL_THERE: Tr = Tr::new(
+    "L'élément est toujours à son emplacement d'origine.",
+    "The item is still in its original location.",
+);
 pub static GUI_TRASH_FAILED: Tr = Tr::new(
     "Impossible d'envoyer à la corbeille",
     if cfg!(windows) {
