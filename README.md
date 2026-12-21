@@ -14,7 +14,7 @@ Current version: **0.5.1** (what's new: `CHANGELOG.md`, or Settings › What's n
 - Duplicate finder that narrows down step by step: same size, then same start of file, then a `blake3` hash.
 - PDF (A4) and self-contained HTML reports with the client, computer and session names, plus CSV and JSON exports, for a selection or a whole tree.
 - Saved scans (`.scandisk`) and comparison of two scans to see what grew.
-- Cleanup: what can free up space (temporary files, caches, Recycle Bin, Windows.old, restore points…). These are leads to check: deleting Windows.old or restore points removes the option to roll back. Follow the suggested action for each item. ScanDisk only deletes files when you confirm that you want to empty the Recycle Bin. Reports start with these recommendations and their sizes.
+- Cleanup: what can free up space (temporary files, caches, Recycle Bin, Windows.old, restore points…). These are leads to check: deleting Windows.old or restore points removes the option to roll back. Follow the suggested action for each item. On this screen, ScanDisk only deletes files when you confirm that you want to empty the Recycle Bin. Reports start with these recommendations and their sizes.
 - Migration: copy problems (paths too long, files too large for FAT32, names OneDrive refuses), estimated copy time, then checking the copy (`--verify-copy`).
 - OneDrive "online-only" files counted separately, disk health (SMART) in the sidebar, "Scan with ScanDisk" ("Analyser avec ScanDisk" when installed in French) in the Explorer right-click menu (installed version), `smb://server/share` network shares.
 
@@ -45,6 +45,8 @@ sudo dnf install ./scandisk-0.5.1-1.fc44.x86_64.rpm
 Tested on Fedora 44. To uninstall: `sudo dnf remove scandisk`.
 
 ### Windows 10 and 11 (64-bit)
+
+If you're using ScanDisk 0.5.0 or earlier on Windows, update to 0.5.1 before using 'Move to Recycle Bin' on a network share or USB drive.
 
 - **Installer** `scandisk-0.5.1-windows-x64-setup.exe` (Inno Setup): double-click the file, choose English or French, then follow the wizard. ScanDisk then appears in the Start menu, and "Scan with ScanDisk" ("Analyser avec ScanDisk" when installed in French) in the Explorer right-click menu. The installer adds a marker (`scandisk-installe.txt`) so the installed copy stores its preferences in `%APPDATA%\ScanDisk`; it also records the language chosen, which ScanDisk uses at startup as long as no language is saved in its preferences (Settings › Language).
 - **Portable version, archive**: extract `scandisk-0.5.1-windows-x64.zip` into a folder you can write to (a USB stick works too), then open `scandisk.exe` in the `scandisk-0.5.1-windows-x64` subfolder created by the extraction.

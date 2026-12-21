@@ -14,7 +14,7 @@ Version actuelle : **0.5.1** (nouveautés : `CHANGELOG.fr.md`, ou Réglages › 
 - Recherche de doublons, par entonnoir : même taille, puis début du fichier, puis hash `blake3`.
 - Rapports PDF (A4) et HTML autonome avec le nom du client, du PC et de la session, et exports CSV et JSON, d'une sélection ou d'une arborescence complète.
 - Analyses enregistrées (`.scandisk`) et comparaison de deux analyses pour voir ce qui a grossi.
-- Nettoyage : ce qui peut libérer de la place (fichiers temporaires, caches, corbeille, Windows.old, points de restauration…), avec un renvoi vers l'outil de Windows. Ce sont des pistes à vérifier : supprimer Windows.old ou les points de restauration retire la possibilité de revenir en arrière. ScanDisk ne supprime rien lui-même, sauf la corbeille après confirmation. Les rapports commencent par ces recommandations chiffrées.
+- Nettoyage : ce qui peut libérer de la place (fichiers temporaires, caches, corbeille, Windows.old, points de restauration…), avec un renvoi vers l'outil de Windows. Ce sont des pistes à vérifier : supprimer Windows.old ou les points de restauration retire la possibilité de revenir en arrière. Dans cet écran, ScanDisk ne supprime rien lui-même, sauf la corbeille après confirmation. Les rapports commencent par ces recommandations chiffrées.
 - Migration : problèmes de copie (chemins trop longs, fichiers trop gros pour le FAT32, noms refusés par OneDrive), durée de copie estimée, puis vérification de la copie (`--verify-copy`).
 - Fichiers OneDrive « en ligne uniquement » comptés à part, santé du disque (SMART) dans la barre latérale, « Analyser avec ScanDisk » (« Scan with ScanDisk » si l'installation est en anglais) dans le clic droit de l'Explorateur (version installée), partages `smb://serveur/partage`.
 
@@ -45,6 +45,8 @@ sudo dnf install ./scandisk-0.5.1-1.fc44.x86_64.rpm
 Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 
 ### Windows 10 et 11 (64 bits)
+
+Si vous utilisez ScanDisk 0.5.0 ou une version antérieure sous Windows, passez à la 0.5.1 avant d'utiliser « Envoyer à la corbeille » sur un partage réseau ou une clé USB.
 
 - **Installateur** `scandisk-0.5.1-windows-x64-setup.exe` (Inno Setup) : double-cliquer sur le fichier, choisir le français ou l'anglais, puis suivre l'assistant. ScanDisk apparaît alors dans le menu Démarrer, et « Analyser avec ScanDisk » (« Scan with ScanDisk » si l'installation est en anglais) dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk` ; ce marqueur note aussi la langue choisie, que ScanDisk reprend au démarrage tant qu'aucune langue n'est enregistrée dans ses préférences (Réglages › Langue).
 - **Version portable, archive** : extraire `scandisk-0.5.1-windows-x64.zip` dans un dossier accessible en écriture, clé USB comprise, puis ouvrir `scandisk.exe` dans le sous-dossier `scandisk-0.5.1-windows-x64` créé par l'extraction.
