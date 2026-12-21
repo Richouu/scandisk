@@ -32,6 +32,7 @@ pub mod snapshot;
 pub mod system_items;
 pub mod text;
 pub mod treemap;
+pub mod uninstall;
 pub mod units;
 
 pub use analysis::SizeKind;

@@ -1,8 +1,8 @@
 //! Implémentation Windows : tailles allouées réelles (compression NTFS, fichiers creux,
 //! WOF/CompactOS, placeholders OneDrive) et identité des fichiers pour les liens durs.
 //!
-//! Avec [`super::registry`], seul module autorisé à contenir de l'`unsafe` (appels FFI
-//! Win32).
+//! Avec [`super::registry`] et [`super::launch`], seul module autorisé à contenir de
+//! l'`unsafe` (appels FFI Win32).
 #![allow(unsafe_code)]
 
 use std::fs::{DirEntry, Metadata};
@@ -363,20 +363,25 @@ fn wide_str(s: &str) -> Vec<u16> {
 /// chemin relatif et un élément absent. Le lecteur est contrôlé avant tout accès : un partage
 /// déconnecté ferait attendre.
 pub fn final_local_path(path: &Path) -> Option<PathBuf> {
+    resolve_local(path).ok()
+}
+
+/// Comme [`final_local_path`], avec la raison du refus : `NotFound` pour un élément absent.
+pub(super) fn resolve_local(path: &Path) -> std::io::Result<PathBuf> {
+    let unsuitable = || std::io::Error::from(std::io::ErrorKind::Unsupported);
     let fixed = |path: &Path| {
         let (letter, _) = crate::system_items::local_parts(path)?;
         let root = wide_str(&format!("{letter}:\\"));
         // SAFETY: `root` est une chaîne UTF-16 terminée par NUL.
         (unsafe { GetDriveTypeW(root.as_ptr()) } == DRIVE_FIXED).then_some(())
     };
-    fixed(path)?;
-    if !path.is_absolute() {
-        return None;
-    }
-    let real = std::fs::canonicalize(path).ok()?;
-    fixed(&real)?;
-    let text = real.to_str()?;
-    Some(PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text)))
+    fixed(path)
+        .filter(|()| path.is_absolute())
+        .ok_or_else(unsuitable)?;
+    let real = std::fs::canonicalize(path)?;
+    fixed(&real).ok_or_else(unsuitable)?;
+    let text = real.to_str().ok_or_else(unsuitable)?;
+    Ok(PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text)))
 }
 
 /// Racines des lecteurs (`C:\`, `D:\`…).
@@ -1361,19 +1366,22 @@ fn filter_knows_placeholder(handle: &OwnedHandle) -> bool {
 /// Le processus a-t-il les droits administrateur (jeton élevé) ? Sans eux, la lecture
 /// directe de la MFT est impossible et l'analyse passe par le parcours classique.
 pub fn is_elevated() -> bool {
+    elevation().unwrap_or(false)
+}
+
+/// Le jeton du processus est-il élevé ? `None` s'il est illisible.
+pub(super) fn elevation() -> Option<bool> {
     let mut token: HANDLE = ptr::null_mut();
     // SAFETY: pseudo-poignée du processus courant (pas à fermer) ; `token` reçoit une
     // poignée valide en cas de succès, fermée par `OwnedHandle`.
     let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
     if opened == 0 {
-        return false;
+        return None;
     }
     let token = OwnedHandle(token);
     let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
     let mut returned = 0u32;
-    let Ok(size) = u32::try_from(std::mem::size_of::<TOKEN_ELEVATION>()) else {
-        return false;
-    };
+    let size = u32::try_from(std::mem::size_of::<TOKEN_ELEVATION>()).ok()?;
     // SAFETY: poignée de jeton valide ; `elevation` est une sortie locale de la taille
     // annoncée ; `returned` est une variable locale.
     let ok = unsafe {
@@ -1385,7 +1393,7 @@ pub fn is_elevated() -> bool {
             &mut returned,
         )
     };
-    ok != 0 && elevation.TokenIsElevated != 0
+    (ok != 0).then_some(elevation.TokenIsElevated != 0)
 }
 
 /// La session est celle d'un administrateur sous contrôle de compte, avec un jeton filtré :

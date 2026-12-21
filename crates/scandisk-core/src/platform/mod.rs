@@ -13,6 +13,7 @@
 //! - `work_area` : écran d'une fenêtre (Windows ; inconnu ailleurs) ;
 //! - `uninstall_entries` : entrées de désinstallation du registre (Windows ; aucune ailleurs) ;
 //! - `final_local_path` : chemin final d'un élément d'un disque local (Windows) ;
+//! - `NativeSystem` : lancement d'un désinstalleur (Windows ; tout est refusé ailleurs) ;
 //! - `smb_share_path` : chemin local d'un partage `smb://serveur/partage`.
 
 #[cfg(unix)]
@@ -21,9 +22,13 @@ mod unix;
 pub use unix::*;
 
 #[cfg(windows)]
+mod launch;
+#[cfg(windows)]
 mod registry;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use launch::NativeSystem;
 #[cfg(windows)]
 pub use registry::{uninstall_entries, uninstall_entry};
 #[cfg(windows)]

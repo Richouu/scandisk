@@ -1809,6 +1809,45 @@ pub static GUI_FILE_PREFIX_REPORT: Tr = Tr::new("rapport-scandisk", "scandisk-re
 pub static GUI_FILE_PREFIX_SNAPSHOT: Tr = Tr::new("analyse", "scan");
 pub static GUI_MS_PER_FILE_SUFFIX: Tr = Tr::new(" ms/fichier", " ms/file");
 
+// --- Programmes installés ------------------------------------------------------------------
+
+pub static UNINSTALL_ITSELF: Tr = Tr::new(
+    "Pour désinstaller ScanDisk, passer par Windows : Paramètres › Applications.",
+    "To uninstall ScanDisk, use Windows Settings › Apps.",
+);
+pub static UNINSTALL_NOT_OFFERED: Tr = Tr::new(
+    "La désinstallation de ce programme n'est pas proposée dans ScanDisk.",
+    "ScanDisk doesn't offer to uninstall this program.",
+);
+pub static UNINSTALL_NO_COMMAND: Tr = Tr::new(
+    "ScanDisk n'a pas trouvé de commande de désinstallation pour ce programme. Essayer depuis \
+     Windows : Paramètres › Applications.",
+    "ScanDisk couldn't find an uninstall command for this program. Try Windows Settings › Apps.",
+);
+pub static UNINSTALL_MISSING: Tr = Tr::new(
+    "Le désinstalleur de ce programme est introuvable. Essayer depuis Windows : Paramètres › \
+     Applications.",
+    "This program's uninstaller couldn't be found. Try Windows Settings › Apps.",
+);
+pub static UNINSTALL_UNSUPPORTED: Tr = Tr::new(
+    "ScanDisk ne lance pas ce désinstalleur. Pour désinstaller ce programme, passer par \
+     Windows : Paramètres › Applications.",
+    "ScanDisk won't run this uninstaller. To uninstall this program, use Windows Settings › Apps.",
+);
+pub static UNINSTALL_ELEVATED_USER: Tr = Tr::new(
+    "ScanDisk est lancé en tant qu'administrateur. Il ne lance pas le désinstalleur de ce \
+     programme, installé pour un seul compte Windows. Passer par Windows : Paramètres › \
+     Applications.",
+    "ScanDisk is running as an administrator. It won't run the uninstaller for this program, \
+     which was installed for one Windows account only. Use Windows Settings › Apps.",
+);
+pub static UNINSTALL_ELEVATED: Tr = Tr::new(
+    "ScanDisk est lancé en tant qu'administrateur. Il ne lance pas le désinstalleur de ce \
+     programme. Passer par Windows : Paramètres › Applications.",
+    "ScanDisk is running as an administrator. It won't run the uninstaller for this program. Use \
+     Windows Settings › Apps.",
+);
+
 // --- Démarrage et plantages : journal crash.log et boîte d'erreur -----------------------
 
 pub static CRASH_FALLBACK: Tr = Tr::new(

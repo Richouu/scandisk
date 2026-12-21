@@ -14,8 +14,9 @@ use super::{
 };
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
-use crate::programs::RawList;
+use crate::programs::{EntryId, EntryState, RawList};
 use crate::text::COLON;
+use crate::uninstall::{Guarded, MsiContext, MsiState, Outcome, Refusal, System};
 
 /// Taille d'un bloc pour `st_blocks` (toujours 512 octets, quelle que soit la taille de
 /// bloc du système de fichiers).
@@ -827,6 +828,39 @@ pub fn uninstall_entries() -> RawList {
 /// Sans objet sous Unix (voir [`uninstall_entries`]).
 pub fn final_local_path(_path: &Path) -> Option<PathBuf> {
     None
+}
+
+/// Sans objet sous Unix (voir [`uninstall_entries`]) : tout est refusé.
+pub struct NativeSystem;
+
+impl System for NativeSystem {
+    fn elevated(&self) -> bool {
+        true
+    }
+
+    fn entry(&self, _id: &EntryId) -> EntryState {
+        EntryState::Unreadable
+    }
+
+    fn msi(&self, _product: &str, _context: MsiContext) -> MsiState {
+        MsiState::Unreadable
+    }
+
+    fn msiexec(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn guard(&self, _path: &Path) -> Result<Guarded, Refusal> {
+        Err(Refusal::Unsupported)
+    }
+
+    fn run_msi(&self, _msiexec: &Path, _product: &str) -> Outcome {
+        Outcome::Unconfirmed
+    }
+
+    fn run_exe(&self, _file: &Guarded, _argument: Option<&str>) -> Outcome {
+        Outcome::Unconfirmed
+    }
 }
 
 /// Sans objet sous Unix : pas de `$Recycle.Bin` par compte.
