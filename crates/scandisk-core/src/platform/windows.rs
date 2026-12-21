@@ -384,6 +384,39 @@ pub(super) fn resolve_local(path: &Path) -> std::io::Result<PathBuf> {
     Ok(PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text)))
 }
 
+/// Dossiers où les programmes rangent leurs données : Local, Local\Programs, LocalLow et
+/// Roaming du compte qui exécute ScanDisk, puis ProgramData.
+pub fn app_data_dirs() -> Vec<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{
+        FOLDERID_LocalAppData, FOLDERID_LocalAppDataLow, FOLDERID_ProgramData,
+        FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+    };
+    let folder = |id: &windows::core::GUID| {
+        // SAFETY: identifiant de dossier constant, sans jeton : le compte courant.
+        let raw = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
+        // SAFETY: chaîne terminée par NUL, copiée puis libérée une seule fois.
+        let text = unsafe {
+            let text = raw.to_string();
+            CoTaskMemFree(Some(raw.as_ptr().cast()));
+            text
+        };
+        text.ok().map(PathBuf::from)
+    };
+    let local = folder(&FOLDERID_LocalAppData);
+    let programs = local.as_ref().map(|dir| dir.join("Programs"));
+    [
+        local,
+        programs,
+        folder(&FOLDERID_LocalAppDataLow),
+        folder(&FOLDERID_RoamingAppData),
+        folder(&FOLDERID_ProgramData),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// Racines des lecteurs (`C:\`, `D:\`…).
 fn drive_roots() -> Vec<String> {
     let mut buf = vec![0u16; 512];
@@ -1817,7 +1850,16 @@ mod tests {
     }
 
     #[test]
-    fn final_paths_follow_junction_free_local_drives_only() {
+    fn data_folders_of_programs_come_from_windows() {
+        let dirs = app_data_dirs();
+        assert_eq!(dirs.len(), 5, "{dirs:?}");
+        assert!(dirs.iter().all(|dir| dir.is_absolute()), "{dirs:?}");
+        assert!(dirs[1].ends_with("Programs") && dirs[1].starts_with(&dirs[0]));
+        assert!(dirs[4].ends_with("ProgramData"), "{dirs:?}");
+    }
+
+    #[test]
+    fn final_paths_exist_only_on_local_drives() {
         let root = system_root().unwrap();
         let letter = root.to_string_lossy().chars().next().unwrap();
         let found = final_local_path(&root).unwrap();

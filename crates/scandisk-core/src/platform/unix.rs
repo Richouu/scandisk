@@ -830,6 +830,11 @@ pub fn final_local_path(_path: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Sans objet sous Unix (voir [`uninstall_entries`]).
+pub fn app_data_dirs() -> Vec<PathBuf> {
+    Vec::new()
+}
+
 /// Sans objet sous Unix (voir [`uninstall_entries`]) : tout est refusé.
 pub struct NativeSystem;
 
