@@ -4,7 +4,7 @@
 # un conteneur Arch : un makepkg.conf réglé sur `-C target-cpu=native` (CachyOS) produirait
 # un binaire qui peut planter sur un autre processeur.
 pkgname=scandisk
-pkgver=0.5.0
+pkgver=0.5.1
 pkgrel=1
 pkgdesc="Analyse de l'occupation disque : arborescence, carte, types, doublons (équivalent de TreeSize)"
 arch=('x86_64')

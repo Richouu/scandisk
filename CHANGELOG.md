@@ -3,6 +3,15 @@
 This file is shown as is in Settings › What's new: one "##" heading per version, then one
 "-" line per change. French version: CHANGELOG.fr.md.
 
+## 0.5.1 — December 21, 2026
+
+- Cleanup now counts your own Recycle Bin separately. On Windows, the Cleanup screen used to add up every Recycle Bin on the drive: yours, those of the other accounts on the computer, and those left over from a deleted account or a previous Windows installation. "Recycle Bin" now counts only the Recycle Bin of the account running ScanDisk. The other bins are listed apart, under "Other accounts' Recycle Bins", with an explanation; ScanDisk does not empty them.
+- No "Move to Recycle Bin…" on the Recycle Bin or on protected system items: the Recycle Bin and its contents, System Volume Information, pagefile.sys and other system files, and the Windows folder of the running system with everything inside it, even when reached through a link, a drive letter pointing to that folder, or a Windows administrative share. The Program Files, Program Files (x86) and ProgramData folders themselves are also protected. To free space in Windows\Temp, the Cleanup screen still points to the Windows Disk Cleanup tool.
+- The contents of Program Files, Program Files (x86) and ProgramData can still be moved to the Recycle Bin, but the confirmation now warns first that an installed program may stop working, and suggests uninstalling the program from Windows instead.
+- On Windows, ScanDisk 0.5.0 and earlier could permanently delete an item on a network share or USB drive while reporting "Moved to the Recycle Bin." Starting with 0.5.1, if Windows can't move the item to the Recycle Bin, ScanDisk explains why and only deletes it permanently if you explicitly confirm. Cancel is selected by default. On Linux, ScanDisk does not offer permanent deletion when moving an item to the trash fails.
+- "Show in file manager" on your Recycle Bin now opens the Windows Recycle Bin. Before, File Explorer opened the parent folder without showing anything, because it hides these folders.
+- Smoother resizing with the size map open: ScanDisk reuses the existing layout while you resize and recalculates it when the window size settles. The map is also much lighter to draw.
+
 ## 0.5.0 — December 14, 2026
 
 - ScanDisk is now available in English as well as French: menus, messages, errors, HTML and PDF reports, CSV export and this list. Settings › Language offers System (the default: French for a French system, English otherwise), Français and English; the change applies at once, without restarting.

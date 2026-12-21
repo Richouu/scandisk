@@ -3,6 +3,15 @@
 Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
 puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 
+## 0.5.1 — 21 décembre 2026
+
+- La corbeille du compte est comptée à part dans le Nettoyage. Sous Windows, l'écran Nettoyage additionnait toutes les corbeilles du lecteur : celle du compte, celles des autres comptes du PC et celles laissées par un ancien compte ou une ancienne installation de Windows. « Corbeille » ne compte plus que celle du compte qui lance ScanDisk. Les autres apparaissent à part, sous « Corbeilles des autres comptes », avec une explication ; ScanDisk ne les vide pas.
+- Plus de « Envoyer à la corbeille… » sur la corbeille ni sur les éléments système protégés : la corbeille et son contenu, System Volume Information, pagefile.sys et les autres fichiers système, et le dossier de l'installation de Windows en cours d'utilisation avec tout son contenu, même atteint par un lien, une lettre de lecteur qui pointe vers ce dossier ou un partage administratif Windows. Les dossiers Program Files, Program Files (x86) et ProgramData eux-mêmes sont aussi protégés. Pour faire de la place dans Windows\Temp, l'écran Nettoyage renvoie toujours vers le Nettoyage de disque de Windows.
+- Le contenu de Program Files, Program Files (x86) et ProgramData peut toujours être mis à la corbeille, mais la confirmation commence par un avertissement : un programme installé peut cesser de fonctionner, et il vaut mieux le désinstaller depuis Windows.
+- Sous Windows, ScanDisk 0.5.0 et les versions antérieures pouvaient supprimer définitivement un élément sur un partage réseau ou une clé USB tout en affichant « Envoyé à la corbeille ». Depuis la 0.5.1, si Windows ne peut pas mettre l'élément à la corbeille, ScanDisk en explique la raison et ne le supprime définitivement qu'après confirmation explicite. Annuler est le choix par défaut. Sous Linux, ScanDisk ne propose pas de suppression définitive lorsque la mise à la corbeille échoue.
+- « Afficher dans le gestionnaire de fichiers » sur la corbeille du compte ouvre maintenant la Corbeille de Windows. Avant, l'Explorateur ouvrait le dossier parent sans rien montrer, parce qu'il cache ces dossiers.
+- Redimensionnement plus fluide avec la carte des tailles : pendant le mouvement, ScanDisk étire la disposition déjà calculée et ne la recalcule qu'une fois la taille stabilisée. La carte est aussi beaucoup plus légère à dessiner.
+
 ## 0.5.0 — 14 décembre 2026
 
 - ScanDisk est désormais disponible en anglais comme en français : menus, messages, erreurs, rapports HTML et PDF, export CSV et cette liste. Réglages › Langue propose Système (le choix par défaut : le français pour un système en français, l'anglais sinon), Français et English ; le changement s'applique aussitôt, sans redémarrer.

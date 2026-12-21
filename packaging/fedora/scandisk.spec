@@ -4,7 +4,7 @@
 # À construire sur la version de Fedora visée (glibc de la cible), par exemple en conteneur.
 
 Name:           scandisk
-Version:        0.5.0
+Version:        0.5.1
 Release:        1%{?dist}
 Summary:        Disk usage analyzer: size tree, size map, file types, duplicates
 Summary(fr):    Analyse de l'occupation disque : arborescence, carte, types, doublons
@@ -105,6 +105,12 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 %{_metainfodir}/org.scandisk.ScanDisk.metainfo.xml
 
 %changelog
+* Mon Dec 21 2026 ScanDisk <scandisk@localhost> - 0.5.1-1
+- Windows : corbeille du compte comptée à part dans le Nettoyage, corbeilles des autres comptes listées à part
+- Windows : pas de mise à la corbeille de la corbeille, des fichiers système ni du dossier Windows du système ; avertissement avant de toucher aux dossiers de programmes
+- Suppression définitive seulement après confirmation explicite quand Windows ne peut pas mettre l'élément à la corbeille ; sous Linux, pas de copie vers une corbeille d'un autre volume
+- Redimensionnement plus fluide avec la carte des tailles
+
 * Mon Dec 14 2026 ScanDisk <scandisk@localhost> - 0.5.0-1
 - Interface en français et en anglais (Réglages › Langue), rapports et exports compris
 - Ligne de commande dans la langue du système, ou --lang fr / --lang en ; codes de sortie et JSON inchangés

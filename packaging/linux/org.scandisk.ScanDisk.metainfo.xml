@@ -25,6 +25,25 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.1" date="2026-12-21">
+      <description>
+        <p>On Windows, ScanDisk 0.5.0 and earlier could permanently delete an item on a network
+          share or USB drive while reporting "Moved to the Recycle Bin." Starting with 0.5.1, if
+          Windows can't move the item to the Recycle Bin, ScanDisk explains why and only deletes
+          it permanently if you explicitly confirm. On Linux, ScanDisk does not offer permanent
+          deletion when moving an item to the trash fails. Cleanup counts your own Recycle Bin
+          separately, system items cannot be moved to the Recycle Bin, and resizing with the
+          size map is smoother.</p>
+        <p xml:lang="fr">Sous Windows, ScanDisk 0.5.0 et les versions antérieures pouvaient
+          supprimer définitivement un élément sur un partage réseau ou une clé USB tout en
+          affichant « Envoyé à la corbeille ». Depuis la 0.5.1, si Windows ne peut pas mettre
+          l'élément à la corbeille, ScanDisk en explique la raison et ne le supprime
+          définitivement qu'après confirmation explicite. Sous Linux, ScanDisk ne propose pas de
+          suppression définitive lorsque la mise à la corbeille échoue. Le Nettoyage compte à
+          part la corbeille du compte, les éléments système ne peuvent plus être mis à la
+          corbeille et le redimensionnement avec la carte des tailles est plus fluide.</p>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-14">
       <description>
         <p>ScanDisk is now available in English as well as French: menus, messages, errors,
