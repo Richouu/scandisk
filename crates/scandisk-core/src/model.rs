@@ -414,6 +414,12 @@ impl Tree {
     }
 
     /// Marque un nœud déjà inséré.
+    /// Marque `id` comme illisible (sa dernière lecture a échoué), sans toucher à son
+    /// contenu déjà connu.
+    pub fn mark_unreadable(&mut self, id: NodeId) {
+        self.add_flags(id, NodeFlags::ERROR);
+    }
+
     pub(crate) fn add_flags(&mut self, id: NodeId, flags: NodeFlags) {
         self.get_mut(id).flags.insert(flags);
     }

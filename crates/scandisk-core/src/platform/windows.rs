@@ -1081,7 +1081,7 @@ mod recycle {
         let message = error.message();
         let message = message.trim();
         if message.is_empty() {
-            format!("0x{:08X}", error.code().0 as u32)
+            crate::text::WINDOWS_ERROR_CODE.fill(format!("0x{:08X}", error.code().0 as u32))
         } else {
             message.to_string()
         }

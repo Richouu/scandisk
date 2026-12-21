@@ -410,9 +410,12 @@ pub static TRASH_OTHER_VOLUME: Tr = Tr::new(
     "no trash is available on the same volume as this item",
 );
 pub static GUI_TRASH_UNKNOWN: Tr = Tr::new(
-    "Issue inconnue de la mise à la corbeille de {} : vérifiez l'emplacement.",
-    "Unknown outcome when moving {} to the Recycle Bin: check the location.",
+    "ScanDisk n'a pas pu confirmer ce qu'il est advenu de « {} ». Vérifiez son emplacement d'origine et la Corbeille. ScanDisk relance l'analyse de l'emplacement d'origine.",
+    "ScanDisk couldn't confirm what happened to '{}'. Check its original location and the Recycle Bin. ScanDisk will scan the original location again.",
 );
+/// Erreur de Windows sans message, donnée par son seul code.
+pub static WINDOWS_ERROR_CODE: Tr =
+    Tr::new("Erreur Windows (code {}).", "Windows error (code {}).");
 pub static GUI_TRASH_PARTIAL_RECYCLED: Tr = Tr::new(
     "Déjà envoyés à la corbeille avant l'arrêt : {}.",
     "Already moved to the Recycle Bin before it stopped: {}.",

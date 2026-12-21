@@ -66,6 +66,10 @@ const TICK: Duration = Duration::from_millis(120);
 struct Job {
     /// `None` : scan complet ; `Some(id)` : réanalyse du dossier `id`.
     rescan: Option<NodeId>,
+    /// Réanalyse après une mise à la corbeille incertaine ou partielle : son bilan ne
+    /// remplace pas l'avertissement affiché, et un dossier devenu illisible garde son
+    /// contenu connu, marqué illisible.
+    after_trash: bool,
     handle: ScanHandle,
     progress: ProgressSnapshot,
 }
@@ -448,6 +452,7 @@ impl ScanDiskApp {
                 let tree = Arc::clone(handle.tree());
                 let job = Job {
                     rescan: None,
+                    after_trash: false,
                     handle,
                     progress: ProgressSnapshot::default(),
                 };
@@ -461,6 +466,27 @@ impl ScanDiskApp {
     }
 
     fn start_rescan(&mut self, id: NodeId) {
+        self.start_rescan_job(id, false);
+    }
+
+    /// Après une mise à la corbeille incertaine ou partielle : réanalyse de l'élément s'il
+    /// est encore un dossier, sinon de son dossier parent (emplacement d'origine). Le
+    /// message affiché reste.
+    fn rescan_after_trash(&mut self, id: NodeId, path: &Path) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let still_dir = std::fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink());
+        let target = if still_dir {
+            id
+        } else {
+            session.lock().get(id).parent().unwrap_or(NodeId::ROOT)
+        };
+        self.start_rescan_job(target, true);
+    }
+
+    fn start_rescan_job(&mut self, id: NodeId, after_trash: bool) {
         if self.busy() {
             return;
         }
@@ -472,6 +498,7 @@ impl ScanDiskApp {
             Ok(handle) => {
                 session.job = Some(Job {
                     rescan: Some(id),
+                    after_trash,
                     handle,
                     progress: ProgressSnapshot::default(),
                 });
@@ -615,9 +642,27 @@ impl ScanDiskApp {
                 let sub = job.handle.join();
                 let mut tree = session.lock();
                 let path = tree.path(id);
-                let grafted = tree.graft(id, sub);
+                let unreadable = sub
+                    .get(NodeId::ROOT)
+                    .flags
+                    .contains(scandisk_core::NodeFlags::ERROR)
+                    && sub.children(NodeId::ROOT).next().is_none()
+                    && tree.children(id).next().is_some();
+                let grafted = if job.after_trash && unreadable {
+                    tree.mark_unreadable(id);
+                    true
+                } else {
+                    tree.graft(id, sub)
+                };
                 drop(tree);
-                if grafted {
+                if job.after_trash {
+                    if !grafted {
+                        if let Some(message) = self.message.as_mut() {
+                            message.text.push(' ');
+                            message.text.push_str(text::GUI_RESCAN_FAILED.get());
+                        }
+                    }
+                } else if grafted {
                     self.info(format!(
                         "{} {}",
                         text::GUI_RESCAN_DONE.get(),
@@ -1124,38 +1169,26 @@ impl ScanDiskApp {
                 let still_there = std::fs::symlink_metadata(&path).is_ok();
                 self.error(trash_failed_message(&path, &err, still_there));
             }
-            // Le système n'a rendu compte de rien : ni réussite ni échec annoncés, l'élément
-            // est réanalysé (ou retiré s'il n'est plus là).
+            // Le système n'a rendu compte de rien : ni réussite ni échec annoncés, et
+            // l'élément (dossier) ou son emplacement d'origine (fichier) est réanalysé.
             Err(actions::TrashError::Unknown) => {
-                let gone = std::fs::symlink_metadata(&path).is_err();
-                if gone {
-                    forget_removed(session, id);
-                }
                 self.error(text::GUI_TRASH_UNKNOWN.fill(path.display()));
-                if !gone {
-                    self.start_rescan(id);
-                }
+                self.rescan_after_trash(id, &path);
             }
-            // Une partie a déjà été traitée : le message dit quoi, la session est relancée
-            // sur ce dossier pour montrer ce qui reste.
+            // Une partie a déjà été traitée : le message dit quoi, et l'élément ou son
+            // emplacement d'origine est réanalysé pour montrer ce qui reste.
             Err(actions::TrashError::Partial {
                 recycled,
                 deleted,
                 reason,
             }) => {
-                let gone = std::fs::symlink_metadata(&path).is_err();
-                if gone {
-                    forget_removed(session, id);
-                }
                 self.error(partial_trash_message(
                     &path,
                     reason.as_deref(),
                     recycled,
                     deleted,
                 ));
-                if !gone {
-                    self.start_rescan(id);
-                }
+                self.rescan_after_trash(id, &path);
             }
         }
     }
@@ -2327,10 +2360,19 @@ fn trash_failed_message(path: &Path, reason: &str, still_there: bool) -> String 
         message.push_str(&format!("{COLON}{reason}"));
     }
     if still_there {
-        message.push_str(". ");
+        end_sentence(&mut message);
+        message.push(' ');
         message.push_str(text::GUI_TRASH_STILL_THERE.get());
     }
     message
+}
+
+/// Termine la phrase par un point, sauf si la raison en a déjà un (« Erreur Windows
+/// (code 0x…). »).
+fn end_sentence(message: &mut String) {
+    if !message.ends_with('.') {
+        message.push('.');
+    }
 }
 
 /// Mise à la corbeille arrêtée après un effet partiel : la raison, puis ce qui a déjà été
@@ -2340,7 +2382,7 @@ fn partial_trash_message(path: &Path, reason: Option<&str>, recycled: u32, delet
     if let Some(reason) = reason {
         message.push_str(&format!("{COLON}{reason}"));
     }
-    message.push('.');
+    end_sentence(&mut message);
     if recycled > 0 {
         message.push(' ');
         message.push_str(&text::GUI_TRASH_PARTIAL_RECYCLED.fill(recycled));
@@ -4241,6 +4283,99 @@ mod tests {
             message.ends_with(text::GUI_TRASH_STILL_THERE.get()),
             "{message}"
         );
+        let coded = trash_failed_message(
+            Path::new(r"C:\sdverrou2\Grand"),
+            &text::WINDOWS_ERROR_CODE.fill("0x80270000"),
+            true,
+        );
+        assert!(!coded.contains(".."), "{coded}");
+        assert!(coded.contains("(code 0x80270000). "), "{coded}");
+    }
+
+    /// Après une mise à la corbeille incertaine sur un fichier encore présent : réanalyse
+    /// de son dossier parent, et l'avertissement reste affiché, sans bilan à sa place.
+    #[test]
+    fn rescan_after_trash_keeps_the_warning_and_scans_the_parent_of_a_file() {
+        let dir = sample_dir("apres-corbeille");
+        let mut h = Harness::new(&dir);
+        let gamma = h.id_of("Gamma.txt");
+        let parent = h
+            .app
+            .session
+            .as_ref()
+            .expect("session")
+            .lock()
+            .get(gamma)
+            .parent();
+        let before = h.total(None);
+        fs::write(dir.join("ajout.txt"), b"0123456789").expect("écriture");
+        h.app.error("avertissement".to_string());
+        h.app.rescan_after_trash(gamma, &dir.join("Gamma.txt"));
+        assert_eq!(
+            h.app
+                .session
+                .as_ref()
+                .and_then(|s| s.job.as_ref())
+                .and_then(|j| j.rescan),
+            parent,
+            "dossier parent"
+        );
+        h.wait_idle();
+        assert_eq!(
+            h.app.message.as_ref().map(|m| m.text.as_str()),
+            Some("avertissement")
+        );
+        assert!(
+            h.app
+                .session
+                .as_ref()
+                .expect("session")
+                .lock()
+                .is_attached(gamma)
+        );
+        assert_eq!(h.total(None), before + 10, "dossier parent réanalysé");
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Un dossier devenu illisible pendant cette réanalyse reste dans l'arbre avec son
+    /// contenu connu, marqué illisible, au lieu de disparaître comme s'il était vide.
+    #[cfg(unix)]
+    #[test]
+    fn rescan_after_trash_keeps_an_unreadable_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = sample_dir("illisible");
+        fs::create_dir_all(dir.join("Delta")).expect("création");
+        fs::write(dir.join("Delta/d.txt"), b"0123456789").expect("écriture");
+        let mut h = Harness::new(&dir);
+        let delta = h.id_of("Delta");
+        let before = h.total(None);
+        fs::set_permissions(dir.join("Delta"), fs::Permissions::from_mode(0o000)).expect("droits");
+        if fs::read_dir(dir.join("Delta")).is_ok() {
+            fs::set_permissions(dir.join("Delta"), fs::Permissions::from_mode(0o755))
+                .expect("droits");
+            fs::remove_dir_all(&dir).expect("nettoyage");
+            return;
+        }
+        h.app.error("avertissement".to_string());
+        h.app.rescan_after_trash(delta, &dir.join("Delta"));
+        h.wait_idle();
+        fs::set_permissions(dir.join("Delta"), fs::Permissions::from_mode(0o755)).expect("droits");
+        let session = h.app.session.as_ref().expect("session");
+        let tree = session.lock();
+        let kept = tree.is_attached(delta) && tree.children(delta).next().is_some();
+        let flagged = tree
+            .get(delta)
+            .flags
+            .contains(scandisk_core::NodeFlags::ERROR);
+        drop(tree);
+        assert!(kept, "toujours là, contenu connu gardé");
+        assert!(flagged, "marqué illisible");
+        assert_eq!(h.total(None), before);
+        assert_eq!(
+            h.app.message.as_ref().map(|m| m.text.as_str()),
+            Some("avertissement")
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
     /// Effet partiel : le message dit ce qui a déjà été fait, jamais que l'élément est
@@ -4356,6 +4491,19 @@ mod tests {
             fr(&text::GUI_DELETE_PARTIAL),
             "Une partie du contenu a pu être supprimée."
         );
+        assert_eq!(
+            fr(&text::GUI_TRASH_UNKNOWN),
+            "ScanDisk n'a pas pu confirmer ce qu'il est advenu de « {} ». Vérifiez son \
+             emplacement d'origine et la Corbeille. ScanDisk relance l'analyse de \
+             l'emplacement d'origine."
+        );
+        assert_eq!(
+            en(&text::GUI_TRASH_UNKNOWN),
+            "ScanDisk couldn't confirm what happened to '{}'. Check its original location \
+             and the Recycle Bin. ScanDisk will scan the original location again."
+        );
+        assert_eq!(fr(&text::WINDOWS_ERROR_CODE), "Erreur Windows (code {}).");
+        assert_eq!(en(&text::WINDOWS_ERROR_CODE), "Windows error (code {}).");
         assert_eq!(
             fr(&text::GUI_TRASH_STILL_THERE),
             "L'élément est toujours à son emplacement d'origine."
