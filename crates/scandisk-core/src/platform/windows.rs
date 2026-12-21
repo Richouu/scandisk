@@ -1037,7 +1037,7 @@ mod recycle {
             self.note(|r| {
                 if result.is_err() {
                     r.item_error
-                        .get_or_insert_with(|| windows::core::Error::from(result).message());
+                        .get_or_insert_with(|| error_text(&windows::core::Error::from(result)));
                 } else if in_bin.is_null() {
                     r.deleted += 1;
                 } else {
@@ -1075,6 +1075,18 @@ mod recycle {
         }
     }
 
+    /// Message du système, ou le code d'erreur quand il n'en a pas (codes du moteur de
+    /// copie du shell, par exemple) : jamais de raison vide.
+    fn error_text(error: &windows::core::Error) -> String {
+        let message = error.message();
+        let message = message.trim();
+        if message.is_empty() {
+            format!("0x{:08X}", error.code().0 as u32)
+        } else {
+            message.to_string()
+        }
+    }
+
     /// Équilibre un `CoInitializeEx` réussi (y compris `S_FALSE`) par `CoUninitialize`.
     struct ComScope(bool);
 
@@ -1101,7 +1113,7 @@ mod recycle {
     }
 
     pub(super) fn recycle_only(path: &Path, expected: FileId) -> Result<(), TrashError> {
-        let failed = |e: windows::core::Error| TrashError::Failed(e.message());
+        let failed = |e: windows::core::Error| TrashError::Failed(error_text(&e));
         let report = Arc::new(Mutex::new(RecycleReport::default()));
         let name = parsing_name(path);
         // SAFETY: appels COM sur ce thread après son initialisation (déjà faite par la
@@ -1126,12 +1138,13 @@ mod recycle {
                 return Err(TrashError::Changed);
             }
             let done = op.PerformOperations();
-            let aborted = op.GetAnyOperationsAborted().is_ok_and(|a| a.as_bool());
+            let aborted = op.GetAnyOperationsAborted().map(|a| a.as_bool());
             (done, aborted)
         };
         let mut seen = report.lock().map(|r| r.clone()).unwrap_or_default();
-        seen.error = result.0.err().map(|e| e.message());
-        seen.aborted = result.1;
+        seen.error = result.0.err().map(|e| error_text(&e));
+        seen.aborted = result.1.as_ref().is_ok_and(|a| *a);
+        seen.aborted_unknown = result.1.is_err();
         recycle_outcome(&seen, crate::text::GUI_TRASH_ABORTED.get())
     }
 }

@@ -87,6 +87,9 @@ pub enum TrashError {
     Changed,
     /// Échec sans effet constaté, avec le message du système.
     Failed(String),
+    /// Issue inconnue : le système n'a rendu compte d'aucun élément, ou son état d'arrêt
+    /// n'a pas pu être lu. Jamais présentée comme une réussite.
+    Unknown,
     /// Échec après un effet partiel : `recycled` éléments mis à la corbeille et `deleted`
     /// supprimés définitivement avant l'arrêt, d'après le compte rendu du système.
     Partial {
@@ -112,6 +115,8 @@ pub struct RecycleReport {
     pub error: Option<String>,
     /// `GetAnyOperationsAborted`.
     pub aborted: bool,
+    /// `GetAnyOperationsAborted` illisible.
+    pub aborted_unknown: bool,
 }
 
 /// Ce que la mise à la corbeille a vraiment fait. Réussite seulement sans erreur, sans
@@ -133,10 +138,10 @@ pub fn recycle_outcome(report: &RecycleReport, aborted_text: &str) -> Result<(),
         });
     }
     match reason {
-        _ if effect => Ok(()),
-        _ if report.would_delete => Err(TrashError::NotRecycled),
+        _ if report.would_delete && !effect => Err(TrashError::NotRecycled),
         Some(reason) => Err(TrashError::Failed(reason)),
-        None => Ok(()),
+        None if effect && !report.aborted_unknown => Ok(()),
+        None => Err(TrashError::Unknown),
     }
 }
 
@@ -640,6 +645,20 @@ mod tests {
                 deleted: 0,
                 reason: Some("fichier ouvert".into())
             })
+        );
+        assert_eq!(
+            out(RecycleReport::default()),
+            Err(TrashError::Unknown),
+            "aucun compte rendu"
+        );
+        assert_eq!(
+            out(RecycleReport {
+                recycled: 1,
+                aborted_unknown: true,
+                ..Default::default()
+            }),
+            Err(TrashError::Unknown),
+            "état d'arrêt illisible"
         );
         assert_eq!(
             out(RecycleReport {

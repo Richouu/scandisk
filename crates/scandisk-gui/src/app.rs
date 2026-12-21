@@ -1124,6 +1124,18 @@ impl ScanDiskApp {
                 let still_there = std::fs::symlink_metadata(&path).is_ok();
                 self.error(trash_failed_message(&path, &err, still_there));
             }
+            // Le système n'a rendu compte de rien : ni réussite ni échec annoncés, l'élément
+            // est réanalysé (ou retiré s'il n'est plus là).
+            Err(actions::TrashError::Unknown) => {
+                let gone = std::fs::symlink_metadata(&path).is_err();
+                if gone {
+                    forget_removed(session, id);
+                }
+                self.error(text::GUI_TRASH_UNKNOWN.fill(path.display()));
+                if !gone {
+                    self.start_rescan(id);
+                }
+            }
             // Une partie a déjà été traitée : le message dit quoi, la session est relancée
             // sur ce dossier pour montrer ce qui reste.
             Err(actions::TrashError::Partial {
@@ -2310,11 +2322,10 @@ fn forget_removed(session: &mut Session, id: NodeId) {
 /// Échec d'une mise à la corbeille, en précisant que l'élément est toujours à son emplacement
 /// quand il y est encore : on ne l'affirme pas sans l'avoir constaté.
 fn trash_failed_message(path: &Path, reason: &str, still_there: bool) -> String {
-    let mut message = format!(
-        "{} {}{COLON}{reason}",
-        text::GUI_TRASH_FAILED.get(),
-        path.display()
-    );
+    let mut message = format!("{} {}", text::GUI_TRASH_FAILED.get(), path.display());
+    if !reason.trim().is_empty() {
+        message.push_str(&format!("{COLON}{reason}"));
+    }
     if still_there {
         message.push_str(". ");
         message.push_str(text::GUI_TRASH_STILL_THERE.get());
@@ -4218,6 +4229,18 @@ mod tests {
             "nouvel appui après le délai"
         );
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Raison vide rendue par le système : pas de « : . » dans le message.
+    #[test]
+    fn trash_failure_without_reason_has_no_empty_colon() {
+        let message = trash_failed_message(Path::new(r"C:\sdverrou2\Grand"), " ", true);
+        assert!(!message.contains(&format!("{COLON} .")), "{message}");
+        assert!(!message.contains(&format!("{COLON}.")), "{message}");
+        assert!(
+            message.ends_with(text::GUI_TRASH_STILL_THERE.get()),
+            "{message}"
+        );
     }
 
     /// Effet partiel : le message dit ce qui a déjà été fait, jamais que l'élément est

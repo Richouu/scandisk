@@ -409,6 +409,10 @@ pub static TRASH_OTHER_VOLUME: Tr = Tr::new(
     "aucune corbeille n'est disponible sur le même volume que cet élément",
     "no trash is available on the same volume as this item",
 );
+pub static GUI_TRASH_UNKNOWN: Tr = Tr::new(
+    "Issue inconnue de la mise à la corbeille de {} : vérifiez l'emplacement.",
+    "Unknown outcome when moving {} to the Recycle Bin: check the location.",
+);
 pub static GUI_TRASH_PARTIAL_RECYCLED: Tr = Tr::new(
     "Déjà envoyés à la corbeille avant l'arrêt : {}.",
     "Already moved to the Recycle Bin before it stopped: {}.",
