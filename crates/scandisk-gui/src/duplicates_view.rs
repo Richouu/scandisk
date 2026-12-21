@@ -96,6 +96,14 @@ impl DuplicatesView {
         }
     }
 
+    /// Une partie de l'arbre a été réanalysée : le résultat suit les fichiers à leur chemin.
+    pub fn refresh(&mut self, tree: &Tree) {
+        if let Some(report) = &mut self.report {
+            report.refresh(tree);
+        }
+        self.selected = self.selected.filter(|&id| tree.is_attached(id));
+    }
+
     /// Démarre la recherche : relève les candidats (rapide, sous le verrou déjà pris
     /// par l'appelant), puis lit les fichiers dans un thread séparé.
     pub fn start(&mut self, tree: &Tree, ctx: &egui::Context) {
@@ -127,10 +135,12 @@ impl DuplicatesView {
         self.selected = None;
     }
 
-    /// Récupère le résultat si la recherche est finie.
-    pub fn poll(&mut self) {
+    /// Récupère le résultat si la recherche est finie. L'arbre a pu être réanalysé en partie
+    /// pendant la lecture des fichiers.
+    fn poll(&mut self, tree: &Tree) {
         let Some(job) = &self.job else { return };
-        if let Ok(report) = job.result.try_recv() {
+        if let Ok(mut report) = job.result.try_recv() {
+            report.refresh(tree);
             self.elapsed = job.started.elapsed().as_secs_f64();
             self.report = Some(report);
             self.job = None;
@@ -152,7 +162,7 @@ impl DuplicatesView {
         actions: &mut Vec<ViewAction>,
     ) {
         self.row_rects.clear();
-        self.poll();
+        self.poll(tree);
         if menu.busy() {
             crate::view::empty_state(
                 ui,

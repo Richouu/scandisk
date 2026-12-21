@@ -4,6 +4,7 @@
 //! demande en remontant les parents. Les enfants d'un dossier sont chaînés par
 //! `first_child` / `next_sibling` et insérés en une seule fois (un lot par dossier lu).
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -55,6 +56,9 @@ impl NodeFlags {
     pub const CLOUD: NodeFlags = NodeFlags(1 << 5);
     /// Dossier volontairement ignoré (`/proc`, montage réseau, boucle de liens…).
     pub const SKIPPED: NodeFlags = NodeFlags(1 << 6);
+    /// Contenu remplacé par une réanalyse ([`Tree::graft`]) : hors de l'arbre, même si son
+    /// chemin se lit encore. Jamais enregistré.
+    const REPLACED: NodeFlags = NodeFlags(1 << 7);
 
     pub const fn empty() -> NodeFlags {
         NodeFlags(0)
@@ -535,6 +539,10 @@ impl Tree {
             self.nodes.push(node);
         }
 
+        let replaced: Vec<NodeId> = self.children(id).collect();
+        for child in replaced {
+            self.add_flags(child, NodeFlags::REPLACED);
+        }
         self.sub_from_ancestors(id, old);
         self.add_to_ancestors(id, new);
         let node = self.get_mut(id);
@@ -551,9 +559,45 @@ impl Tree {
     pub fn is_attached(&self, id: NodeId) -> bool {
         let mut current = id;
         while let Some(parent) = self.get(current).parent() {
+            if self.get(current).flags.contains(NodeFlags::REPLACED) {
+                return false;
+            }
             current = parent;
         }
         current == NodeId::ROOT
+    }
+
+    /// Identifiants actuels d'éléments relevés plus tôt : le même s'il est toujours dans
+    /// l'arbre, celui qui a le même chemin si une réanalyse l'a remplacé, `None` s'il a
+    /// disparu ou s'il a été retiré ([`Tree::detach`]).
+    pub fn current_ids(&self, ids: &[NodeId]) -> Vec<Option<NodeId>> {
+        let mut by_name: HashMap<NodeId, HashMap<&OsStr, NodeId>> = HashMap::new();
+        let mut current_id = |id: NodeId| {
+            if self.is_attached(id) {
+                return Some(id);
+            }
+            let mut names = Vec::new();
+            let mut current = id;
+            while let Some(parent) = self.get(current).parent() {
+                names.push(self.get(current).name());
+                current = parent;
+            }
+            if current != NodeId::ROOT {
+                return None;
+            }
+            names.iter().rev().try_fold(NodeId::ROOT, |dir, name| {
+                by_name
+                    .entry(dir)
+                    .or_insert_with(|| {
+                        self.children(dir)
+                            .map(|child| (self.get(child).name(), child))
+                            .collect()
+                    })
+                    .get(name)
+                    .copied()
+            })
+        };
+        ids.iter().map(|&id| current_id(id)).collect()
     }
 
     /// Parcours en profondeur de `id` et de tous ses descendants atteignables
@@ -746,6 +790,30 @@ mod tests {
         assert!(names.contains(&PathBuf::from("/r/d/new")));
         assert!(!names.contains(&PathBuf::from("/r/d/x")));
         assert_eq!(tree.descendants(NodeId::ROOT).count(), 6);
+    }
+
+    #[test]
+    fn replaced_nodes_leave_the_tree_and_find_their_successor() {
+        let (mut tree, d, x) = sample();
+        let y = x.offset(1);
+        let z = d.offset(1);
+        let mut sub = Tree::new(PathBuf::from("/r/d"), None);
+        sub.push_children(NodeId::ROOT, vec![file("neuf", 1), file("y", 20)])
+            .unwrap();
+        assert!(tree.graft(d, sub));
+        assert!(!tree.is_attached(x), "remplacé par la réanalyse");
+        assert!(!tree.is_attached(y), "remplacé par la réanalyse");
+        assert_eq!(tree.path(x), PathBuf::from("/r/d/x"), "chemin lisible");
+        let new_y = tree
+            .children(d)
+            .find(|&c| tree.get(c).name() == OsStr::new("y"))
+            .expect("y");
+        assert_eq!(
+            tree.current_ids(&[x, y, z, d]),
+            [None, Some(new_y), Some(z), Some(d)]
+        );
+        assert!(tree.detach(new_y));
+        assert_eq!(tree.current_ids(&[y, new_y]), [None, None]);
     }
 
     #[test]

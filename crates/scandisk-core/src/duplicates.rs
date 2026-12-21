@@ -181,6 +181,41 @@ impl DuplicateReport {
     pub fn wasted(&self) -> u64 {
         self.groups.iter().map(DuplicateGroup::wasted).sum()
     }
+
+    /// Après une réanalyse d'une partie de l'arbre : chaque fichier est retrouvé à son
+    /// chemin. Celui qui a disparu, ou dont la taille ou la date a changé, quitte son groupe.
+    /// Les groupes gardent leur place, même s'il y reste moins de deux fichiers.
+    pub fn refresh(&mut self, tree: &Tree) {
+        let ids: Vec<NodeId> = self
+            .groups
+            .iter()
+            .flat_map(|group| group.files.iter().copied())
+            .collect();
+        let mut current = ids.iter().zip(tree.current_ids(&ids));
+        let excluded = [
+            NodeFlags::DIR,
+            NodeFlags::LINK,
+            NodeFlags::CLOUD,
+            NodeFlags::ERROR,
+            NodeFlags::HARDLINK_DUP,
+        ];
+        for group in &mut self.groups {
+            let size = group.size;
+            group.files = current
+                .by_ref()
+                .take(group.files.len())
+                .filter_map(|(&old, now)| {
+                    let now = now?;
+                    let node = tree.get(now);
+                    let same = now == old
+                        || (node.logical == size
+                            && node.modified == tree.get(old).modified
+                            && !excluded.iter().any(|&f| node.flags.contains(f)));
+                    same.then_some(now)
+                })
+                .collect();
+        }
+    }
 }
 
 /// Empreinte d'un fichier : les `limit` premiers octets (ou tout le fichier).
