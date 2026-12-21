@@ -76,6 +76,74 @@ pub struct FreeUpCount {
     pub failed: u64,
 }
 
+/// Échec d'une mise à la corbeille.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrashError {
+    /// Windows aurait supprimé l'élément définitivement au lieu de le recycler :
+    /// l'opération a été arrêtée avant, rien n'a été supprimé.
+    NotRecycled,
+    /// Autre échec, avec le message du système.
+    Failed(String),
+}
+
+/// Pourquoi Windows ne mettrait pas un élément à la corbeille : il le supprimerait
+/// définitivement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoRecycleBin {
+    /// Partage réseau ou lecteur réseau : Windows ne garde pas les éléments supprimés.
+    Network,
+    /// Lecteur amovible (clé USB, carte mémoire).
+    Removable,
+    /// Corbeille désactivée pour ce lecteur (Propriétés de la Corbeille).
+    Disabled,
+    /// Élément plus grand que la taille maximale de la corbeille de ce lecteur.
+    TooLarge,
+    /// Windows a refusé de le recycler au moment de l'opération, pour une autre raison.
+    Refused,
+}
+
+impl NoRecycleBin {
+    /// Phrase d'avertissement de la confirmation de suppression définitive.
+    pub fn warning(self) -> &'static str {
+        match self {
+            NoRecycleBin::Network => text::NO_BIN_NETWORK.get(),
+            NoRecycleBin::Removable => text::NO_BIN_REMOVABLE.get(),
+            NoRecycleBin::Disabled => text::NO_BIN_DISABLED.get(),
+            NoRecycleBin::TooLarge => text::NO_BIN_TOO_LARGE.get(),
+            NoRecycleBin::Refused => text::NO_BIN_REFUSED.get(),
+        }
+    }
+}
+
+/// Ce que ferait Windows d'un élément de `size` octets, d'après le lecteur qui le porte :
+/// `drive_type` (`GetDriveTypeW`), `unc` (chemin `\\serveur\partage`), et les réglages
+/// de la corbeille de ce volume pour le compte (`NukeOnDelete`, `MaxCapacity` en Mio),
+/// absents si Windows ne les a pas encore écrits.
+pub fn no_recycle_reason(
+    unc: bool,
+    drive_type: u32,
+    nuke_on_delete: Option<u32>,
+    max_capacity_mib: Option<u32>,
+    size: u64,
+) -> Option<NoRecycleBin> {
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_REMOTE: u32 = 4;
+    const DRIVE_CDROM: u32 = 5;
+    if unc || drive_type == DRIVE_REMOTE {
+        return Some(NoRecycleBin::Network);
+    }
+    if matches!(drive_type, DRIVE_REMOVABLE | DRIVE_CDROM) {
+        return Some(NoRecycleBin::Removable);
+    }
+    if nuke_on_delete.is_some_and(|nuke| nuke != 0) {
+        return Some(NoRecycleBin::Disabled);
+    }
+    if max_capacity_mib.is_some_and(|max| size > u64::from(max) * 1024 * 1024) {
+        return Some(NoRecycleBin::TooLarge);
+    }
+    None
+}
+
 /// Pourquoi « Libérer de l'espace » est refusé sur un chemin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FreeUpRefusal {
@@ -309,7 +377,10 @@ pub fn round_up(size: u64, unit: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{SmbUrl, command_line, network_root, path_arg, percent_decode, round_up};
+    use super::{
+        NoRecycleBin, SmbUrl, command_line, network_root, no_recycle_reason, path_arg,
+        percent_decode, round_up,
+    };
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -453,5 +524,48 @@ mod tests {
         assert_eq!(round_up(4096, 4096), 4096);
         assert_eq!(round_up(4097, 4096), 8192);
         assert_eq!(round_up(7, 0), 7);
+    }
+
+    /// Cas mesurés en VM : partage réseau, clé FAT32, corbeille désactivée et élément plus
+    /// grand que la corbeille sont supprimés définitivement par Windows ; NTFS ou exFAT sur
+    /// un disque fixe vont à la corbeille.
+    #[test]
+    fn items_windows_would_not_recycle() {
+        const FIXED: u32 = 3;
+        let mib = 1024 * 1024;
+        assert_eq!(
+            no_recycle_reason(true, FIXED, None, None, 1),
+            Some(NoRecycleBin::Network)
+        );
+        assert_eq!(
+            no_recycle_reason(false, 4, None, None, 1),
+            Some(NoRecycleBin::Network)
+        );
+        assert_eq!(
+            no_recycle_reason(false, 2, None, None, 1),
+            Some(NoRecycleBin::Removable)
+        );
+        assert_eq!(
+            no_recycle_reason(false, 5, None, None, 1),
+            Some(NoRecycleBin::Removable)
+        );
+        assert_eq!(
+            no_recycle_reason(false, FIXED, Some(1), Some(5284), 1),
+            Some(NoRecycleBin::Disabled)
+        );
+        assert_eq!(
+            no_recycle_reason(false, FIXED, Some(0), Some(1), 3_000_000),
+            Some(NoRecycleBin::TooLarge)
+        );
+        assert_eq!(no_recycle_reason(false, FIXED, Some(0), Some(1), mib), None);
+        assert_eq!(
+            no_recycle_reason(false, FIXED, None, None, 3_000_000_000),
+            None
+        );
+        assert_eq!(
+            no_recycle_reason(false, FIXED, Some(0), Some(5284), 3_000_000),
+            None
+        );
+        assert_eq!(no_recycle_reason(false, 0, None, None, 1), None);
     }
 }

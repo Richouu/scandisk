@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use scandisk_core::platform::FileId;
+pub use scandisk_core::platform::TrashError;
 use scandisk_core::{
     CancelToken, NodeFlags, NodeId, Progress, ScanOptions, Tree, platform, scan, text,
 };
@@ -245,9 +246,32 @@ pub fn confirm_target(
     }
 }
 
-/// Envoie un fichier ou un dossier à la corbeille du système.
-pub fn trash(path: &Path) -> Result<(), String> {
-    trash::delete(path).map_err(|e| e.to_string())
+/// Envoie un fichier ou un dossier à la corbeille du système, sans jamais le supprimer
+/// définitivement : sous Windows, une suppression que le système ferait hors de la
+/// corbeille (partage, clé, corbeille désactivée ou trop petite) est arrêtée avant ; sous
+/// Linux, la crate `trash` refuse plutôt que de supprimer.
+pub fn trash(path: &Path) -> Result<(), TrashError> {
+    #[cfg(windows)]
+    {
+        platform::recycle_only(path)
+    }
+    #[cfg(not(windows))]
+    {
+        trash::delete(path).map_err(|e| TrashError::Failed(e.to_string()))
+    }
+}
+
+/// Supprime définitivement un fichier, un lien ou un dossier et tout son contenu, après la
+/// confirmation explicite. Un lien ou une jonction est retiré sans toucher à sa cible.
+pub fn delete_permanently(path: &Path) -> io::Result<()> {
+    let kind = std::fs::symlink_metadata(path)?.file_type();
+    if kind.is_symlink() {
+        std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))
+    } else if kind.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
 }
 
 #[cfg(all(test, not(windows)))]

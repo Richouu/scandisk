@@ -9,8 +9,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::{
-    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, ScreenRect, Space,
-    Volume, VolumeKind,
+    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, NoRecycleBin,
+    ScreenRect, Space, Volume, VolumeKind,
 };
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
@@ -466,6 +466,12 @@ pub fn free_up_space(_path: &Path) -> std::io::Result<FreeUpCount> {
 }
 
 /// Aucune racine de synchronisation Cloud Files hors de Windows.
+/// Sous Linux, la corbeille de la crate `trash` refuse plutôt que de supprimer : rien à
+/// vérifier avant (un refus est signalé tel quel, sans suppression).
+pub fn recycle_check(_path: &Path, _size: u64) -> Result<(), NoRecycleBin> {
+    Ok(())
+}
+
 pub fn free_up_check(_path: &Path) -> Result<(), FreeUpRefusal> {
     Err(FreeUpRefusal::NotSynced)
 }

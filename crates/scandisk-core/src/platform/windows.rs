@@ -39,8 +39,8 @@ use windows_sys::Win32::System::Ioctl::{
 };
 
 use super::{
-    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, ScreenRect, Space,
-    Volume, VolumeKind, round_up,
+    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, NoRecycleBin,
+    ScreenRect, Space, TrashError, Volume, VolumeKind, no_recycle_reason, round_up,
 };
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
@@ -915,6 +915,280 @@ pub fn free_up_space(path: &Path) -> std::io::Result<FreeUpCount> {
         }
     }
     Ok(count)
+}
+
+/// Envoie `path` à la corbeille, sans jamais le supprimer définitivement (voir
+/// [`recycle`]).
+pub fn recycle_only(path: &Path) -> Result<(), TrashError> {
+    recycle::recycle_only(path)
+}
+
+/// Mise à la corbeille par `IFileOperation`, avec un suivi qui arrête la suppression d'un
+/// élément que Windows ne recyclerait pas (`TSF_DELETE_RECYCLE_IF_POSSIBLE` absent de
+/// `PreDeleteItem`) : sans cela, `FOF_NO_UI` le supprime définitivement sans rien dire.
+mod recycle {
+    use crate::platform::TrashError;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows::Win32::Foundation::E_ABORT;
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{
+        FOF_ALLOWUNDO, FOF_NO_UI, FOFX_EARLYFAILURE, FileOperation, IFileOperation,
+        IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
+        SHCreateItemFromParsingName, TSF_DELETE_RECYCLE_IF_POSSIBLE,
+    };
+    use windows::core::{HRESULT, PCWSTR, Ref, implement};
+
+    #[implement(IFileOperationProgressSink)]
+    struct RecycleOnly {
+        would_delete: Arc<AtomicBool>,
+    }
+
+    impl IFileOperationProgressSink_Impl for RecycleOnly_Impl {
+        fn StartOperations(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn FinishOperations(&self, _: HRESULT) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreRenameItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostRenameItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreMoveItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostMoveItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreCopyItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostCopyItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> windows::core::Result<()> {
+            if flags & (TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32) == 0 {
+                self.would_delete.store(true, Ordering::SeqCst);
+                return Err(E_ABORT.into());
+            }
+            Ok(())
+        }
+        fn PostDeleteItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostNewItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: &PCWSTR,
+            _: u32,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn UpdateProgress(&self, _: u32, _: u32) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn ResetTimer(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PauseTimer(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn ResumeTimer(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Équilibre un `CoInitializeEx` réussi (y compris `S_FALSE`) par `CoUninitialize`.
+    struct ComScope(bool);
+
+    impl Drop for ComScope {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: appelé sur le thread qui a réussi `CoInitializeEx`.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    /// Nom accepté par le shell : sans le préfixe `\\?\` (ni `\\?\UNC\`, qui redevient `\\`).
+    fn parsing_name(path: &Path) -> Vec<u16> {
+        let text = path.as_os_str().to_string_lossy();
+        let plain = match text.strip_prefix(r"\\?\UNC\") {
+            Some(rest) => format!(r"\\{rest}"),
+            None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+        };
+        std::ffi::OsStr::new(&plain)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    pub(super) fn recycle_only(path: &Path) -> Result<(), TrashError> {
+        let failed = |e: windows::core::Error| TrashError::Failed(e.message());
+        let would_delete = Arc::new(AtomicBool::new(false));
+        let name = parsing_name(path);
+        // SAFETY: appels COM sur ce thread après son initialisation (déjà faite par la
+        // fenêtre, ou faite ici et défaite par `_com` après la libération des objets COM,
+        // déclarés après lui) ; `name` est terminé par NUL et vit jusqu'à la fin.
+        let result = unsafe {
+            let _com = ComScope(CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok());
+            let op: IFileOperation =
+                CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(failed)?;
+            op.SetOperationFlags(FOF_NO_UI | FOF_ALLOWUNDO | FOFX_EARLYFAILURE)
+                .map_err(failed)?;
+            let item: IShellItem =
+                SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None).map_err(failed)?;
+            let sink: IFileOperationProgressSink = RecycleOnly {
+                would_delete: Arc::clone(&would_delete),
+            }
+            .into();
+            op.DeleteItem(&item, &sink).map_err(failed)?;
+            let done = op.PerformOperations();
+            let aborted = op.GetAnyOperationsAborted().is_ok_and(|a| a.as_bool());
+            (done, aborted)
+        };
+        if would_delete.load(Ordering::SeqCst) {
+            return Err(TrashError::NotRecycled);
+        }
+        match result {
+            (Err(e), _) => Err(failed(e)),
+            (Ok(()), true) => Err(TrashError::Failed(
+                crate::text::GUI_TRASH_ABORTED.get().to_string(),
+            )),
+            (Ok(()), false) => Ok(()),
+        }
+    }
+}
+
+/// Windows mettrait-il `path` (`size` octets) à la corbeille ? Sinon, pourquoi : partage
+/// ou lecteur réseau, lecteur amovible, corbeille désactivée ou trop petite pour ce volume
+/// (réglages du compte, `HKCU\…\BitBucket\Volume\{GUID}`). Une raison que cette
+/// lecture ne voit pas (stratégie de groupe…) est rattrapée au moment de l'opération.
+pub fn recycle_check(path: &Path, size: u64) -> Result<(), NoRecycleBin> {
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeNameForVolumeMountPointW;
+    let text = path.to_string_lossy();
+    let unc =
+        text.starts_with(r"\\?\UNC\") || (text.starts_with(r"\\") && !text.starts_with(r"\\?\"));
+    let wide = to_wide(path);
+    let mut root = vec![0u16; wide.len() + 64];
+    let Ok(len) = u32::try_from(root.len()) else {
+        return Ok(());
+    };
+    // SAFETY: `wide` est terminé par NUL ; `root` est un tampon inscriptible de `len` unités.
+    let found = unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), len) } != 0;
+    // SAFETY: `root` est rempli par l'API (chaîne terminée par NUL) quand `found`.
+    let drive_type = if found {
+        unsafe { GetDriveTypeW(root.as_ptr()) }
+    } else {
+        0
+    };
+    let mut volume = [0u16; 64];
+    // SAFETY: `root` est terminé par NUL ; `volume` est un tampon de 64 unités, longueur
+    // passée exactement (un nom de volume en compte 50).
+    let named = found
+        && unsafe { GetVolumeNameForVolumeMountPointW(root.as_ptr(), volume.as_mut_ptr(), 64) }
+            != 0;
+    let (nuke, max) = if named {
+        let name =
+            String::from_utf16_lossy(&volume[..volume.iter().position(|&c| c == 0).unwrap_or(0)]);
+        let guid = name
+            .trim_start_matches(r"\\?\Volume")
+            .trim_end_matches('\\');
+        let key =
+            format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{guid}");
+        (
+            user_dword(&key, "NukeOnDelete"),
+            user_dword(&key, "MaxCapacity"),
+        )
+    } else {
+        (None, None)
+    };
+    match no_recycle_reason(unc, drive_type, nuke, max, size) {
+        Some(reason) => Err(reason),
+        None => Ok(()),
+    }
+}
+
+/// Valeur DWORD de `HKEY_CURRENT_USER\key`, `None` si absente.
+fn user_dword(key: &str, value: &str) -> Option<u32> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let (key, value) = (wide_str(key), wide_str(value));
+    let mut data = 0u32;
+    let mut size = 4u32;
+    // SAFETY: `key` et `value` sont terminées par NUL ; `data` reçoit au plus `size` (4)
+    // octets, type imposé (DWORD) ; le type renvoyé n'est pas demandé.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut data).cast(),
+            &mut size,
+        )
+    };
+    (status == 0).then_some(data)
 }
 
 /// « Libérer de l'espace » est-il possible sur `path` ? Il faut que `path` soit dans

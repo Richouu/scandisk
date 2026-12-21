@@ -373,6 +373,40 @@ pub static GUI_TRASH_DONE: Tr = Tr::new(
         "Moved to the trash:"
     },
 );
+pub static NO_BIN_NETWORK: Tr = Tr::new(
+    "Cet emplacement réseau n'a pas de corbeille : la suppression sera définitive.",
+    "This network location has no Recycle Bin: the deletion will be permanent.",
+);
+pub static NO_BIN_REMOVABLE: Tr = Tr::new(
+    "Ce lecteur amovible n'a pas de corbeille : la suppression sera définitive.",
+    "This removable drive has no Recycle Bin: the deletion will be permanent.",
+);
+pub static NO_BIN_DISABLED: Tr = Tr::new(
+    "La corbeille est désactivée pour ce lecteur : la suppression sera définitive.",
+    "The Recycle Bin is turned off for this drive: the deletion will be permanent.",
+);
+pub static NO_BIN_TOO_LARGE: Tr = Tr::new(
+    "Cet élément est trop volumineux pour la corbeille : la suppression sera définitive.",
+    "This item is too large for the Recycle Bin: the deletion will be permanent.",
+);
+pub static NO_BIN_REFUSED: Tr = Tr::new(
+    "Windows ne peut pas mettre cet élément à la corbeille : la suppression sera définitive.",
+    "Windows cannot move this item to the Recycle Bin: the deletion will be permanent.",
+);
+pub static GUI_DELETE_TITLE: Tr = Tr::new("Supprimer définitivement ?", "Delete permanently?");
+pub static GUI_DELETE_CONFIRM: Tr = Tr::new("Supprimer définitivement", "Delete permanently");
+pub static GUI_DELETE_DONE: Tr = Tr::new("Supprimé définitivement :", "Deleted permanently:");
+pub static GUI_DELETE_FAILED: Tr = Tr::new(
+    "Impossible de supprimer définitivement",
+    "Could not delete permanently",
+);
+pub static GUI_DELETE_PARTIAL: Tr = Tr::new(
+    "Une partie du contenu a pu être supprimée.",
+    "Part of the contents may have been deleted.",
+);
+pub static GUI_TRASH_ABORTED: Tr = Tr::new("opération interrompue", "operation interrupted");
+pub static GUI_TRASH_NOTHING_DELETED: Tr =
+    Tr::new("Rien n'a été supprimé.", "Nothing was deleted.");
 pub static GUI_TRASH_FAILED: Tr = Tr::new(
     "Impossible d'envoyer à la corbeille",
     if cfg!(windows) {

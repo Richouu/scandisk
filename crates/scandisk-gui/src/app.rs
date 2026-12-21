@@ -15,7 +15,7 @@ use scandisk_core::export::{self, ExportMeta};
 use scandisk_core::filter::now_secs;
 use scandisk_core::health::{Health, Unavailable};
 use scandisk_core::pdf_report::write_pdf;
-use scandisk_core::platform::{self, FreeUpCount, FreeUpRefusal, Volume, VolumeKind};
+use scandisk_core::platform::{self, FreeUpCount, FreeUpRefusal, NoRecycleBin, Volume, VolumeKind};
 use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::{
@@ -220,6 +220,12 @@ pub struct ScanDiskApp {
     trash_seen: Option<actions::TrashTarget>,
     /// Avertissement de la confirmation de mise à la corbeille au dernier affichage (tests).
     trash_warning: Option<&'static str>,
+    /// La confirmation ouverte est celle d'une suppression définitive : Windows ne mettrait
+    /// pas l'élément à la corbeille, pour cette raison.
+    trash_no_bin: Option<NoRecycleBin>,
+    /// Vérifie, à l'ouverture de la confirmation, que Windows mettrait l'élément à la
+    /// corbeille. Remplaçable dans les tests.
+    recycle_check: fn(&Path, u64) -> Result<(), NoRecycleBin>,
     /// « Libérer de l'espace » (OneDrive) demandé sur cet élément, en attente de
     /// confirmation, puis la libération en cours.
     free_up_request: Option<NodeId>,
@@ -319,6 +325,8 @@ impl ScanDiskApp {
             trash_request: None,
             trash_seen: None,
             trash_warning: None,
+            trash_no_bin: None,
+            recycle_check: platform::recycle_check,
             free_up_request: None,
             free_up_rx: None,
             free_up_check: platform::free_up_check,
@@ -958,6 +966,8 @@ impl ScanDiskApp {
                     let checked = actions::open_target(&session.lock(), id, &self.options);
                     match checked {
                         Ok(target) => {
+                            let size = session.lock().get(id).logical;
+                            self.trash_no_bin = (self.recycle_check)(&target.path, size).err();
                             self.trash_seen = Some(target);
                             self.trash_request = Some(id);
                         }
@@ -1021,6 +1031,7 @@ impl ScanDiskApp {
 
     fn confirm_trash(&mut self, id: NodeId) {
         let seen = self.trash_seen.take();
+        let no_bin = self.trash_no_bin.take();
         let Some(session) = self
             .session
             .as_mut()
@@ -1044,25 +1055,53 @@ impl ScanDiskApp {
                 return;
             }
         };
+        if no_bin.is_some() {
+            match actions::delete_permanently(&path) {
+                Ok(()) => {
+                    forget_removed(session, id);
+                    self.info(format!(
+                        "{} {}",
+                        text::GUI_DELETE_DONE.get(),
+                        path.display()
+                    ));
+                }
+                Err(err) => {
+                    let partial = if path.is_dir() {
+                        format!(" {}", text::GUI_DELETE_PARTIAL.get())
+                    } else {
+                        String::new()
+                    };
+                    self.error(format!(
+                        "{} {}{COLON}{err}.{partial}",
+                        text::GUI_DELETE_FAILED.get(),
+                        path.display()
+                    ));
+                }
+            }
+            return;
+        }
         match actions::trash(&path) {
             Ok(()) => {
-                session.lock().detach(id);
-                session.view.forget(id);
-                session.tree_changed();
-                session.types.list.forget(id);
-                session.ages.list.forget(id);
-                session.migration.list.forget(id);
-                session.cleanup.list.forget(id);
-                session.cleanup.cancel_empty();
-                session.search.list.forget(id);
-                session.duplicates.forget(id);
+                forget_removed(session, id);
                 self.info(format!("{} {}", text::GUI_TRASH_DONE.get(), path.display()));
             }
-            Err(err) => self.error(format!(
-                "{} {}{COLON}{err}",
-                text::GUI_TRASH_FAILED.get(),
-                path.display()
-            )),
+            // Windows l'aurait supprimé définitivement : rien n'est fait, et la confirmation
+            // de suppression définitive s'ouvre à la place.
+            Err(actions::TrashError::NotRecycled) => {
+                let checked = actions::open_target(&session.lock(), id, &self.options);
+                match checked {
+                    Ok(target) => {
+                        self.trash_seen = Some(target);
+                        self.trash_no_bin = Some(NoRecycleBin::Refused);
+                        self.trash_request = Some(id);
+                    }
+                    Err(reason) => self.error(trash_failed_message(&path, reason, true)),
+                }
+            }
+            Err(actions::TrashError::Failed(err)) => {
+                let still_there = std::fs::symlink_metadata(&path).is_ok();
+                self.error(trash_failed_message(&path, &err, still_there));
+            }
         }
     }
 
@@ -1222,10 +1261,14 @@ impl ScanDiskApp {
             (tree.path(id), node.logical, node.is_dir(), warning)
         };
         self.trash_warning = warning;
+        let no_bin = self.trash_no_bin;
         let mut decision = None;
         egui::Modal::new(egui::Id::unique("trash-confirm")).show(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.heading(text::GUI_TRASH_TITLE.get());
+            ui.heading(match no_bin {
+                Some(_) => text::GUI_DELETE_TITLE.get(),
+                None => text::GUI_TRASH_TITLE.get(),
+            });
             ui.add_space(6.0);
             ui.label(egui::RichText::new(path.to_string_lossy()).strong());
             ui.label(format_size(size, self.display.units));
@@ -1233,6 +1276,28 @@ impl ScanDiskApp {
             if let Some(warning) = warning {
                 ui.label(egui::RichText::new(warning).color(ui.visuals().warn_fg_color));
                 ui.add_space(6.0);
+            }
+            if let Some(reason) = no_bin {
+                ui.label(
+                    egui::RichText::new(reason.warning())
+                        .strong()
+                        .color(ui.visuals().error_fg_color),
+                );
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if icons::button(ui, Icon::Trash, text::GUI_DELETE_CONFIRM.get()).clicked() {
+                        decision = Some(true);
+                    }
+                    // Annuler a le focus par défaut : Entrée n'efface rien.
+                    let cancel = ui.button(text::GUI_TRASH_CANCEL.get());
+                    if ui.memory(|m| m.focused().is_none()) {
+                        cancel.request_focus();
+                    }
+                    if cancel.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        decision = Some(false);
+                    }
+                });
+                return;
             }
             ui.label(if is_dir {
                 text::GUI_TRASH_DIR_NOTE.get()
@@ -1256,7 +1321,10 @@ impl ScanDiskApp {
                 self.trash_request = None;
                 self.confirm_trash(id);
             }
-            Some(false) => self.trash_request = None,
+            Some(false) => {
+                self.trash_request = None;
+                self.trash_no_bin = None;
+            }
             None => {}
         }
     }
@@ -2157,6 +2225,35 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
             });
         });
     }
+}
+
+/// Élément mis à la corbeille ou supprimé : retiré de l'arbre et de toutes les listes.
+fn forget_removed(session: &mut Session, id: NodeId) {
+    session.lock().detach(id);
+    session.view.forget(id);
+    session.tree_changed();
+    session.types.list.forget(id);
+    session.ages.list.forget(id);
+    session.migration.list.forget(id);
+    session.cleanup.list.forget(id);
+    session.cleanup.cancel_empty();
+    session.search.list.forget(id);
+    session.duplicates.forget(id);
+}
+
+/// Échec d'une mise à la corbeille, avec « Rien n'a été supprimé. » quand l'élément est
+/// toujours à sa place : on ne l'affirme pas sans l'avoir constaté.
+fn trash_failed_message(path: &Path, reason: &str, still_there: bool) -> String {
+    let mut message = format!(
+        "{} {}{COLON}{reason}",
+        text::GUI_TRASH_FAILED.get(),
+        path.display()
+    );
+    if still_there {
+        message.push_str(". ");
+        message.push_str(text::GUI_TRASH_NOTHING_DELETED.get());
+    }
+    message
 }
 
 /// Tests de l'interface sans fenêtre : egui exécuté avec des entrées simulées.
@@ -3895,6 +3992,63 @@ mod tests {
         assert_eq!(h.app.trash_request, None);
         assert!(dir.join("Gamma.txt").exists());
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Emplacement sans corbeille (mesuré en VM : partage réseau, clé FAT32, corbeille
+    /// désactivée ou trop petite) : la confirmation devient celle d'une suppression
+    /// définitive, Annuler a le focus (Entrée n'efface rien), et le message de fin dit
+    /// « Supprimé définitivement ». Le dossier d'essai est vraiment supprimé.
+    #[test]
+    fn location_without_recycle_bin_asks_for_permanent_deletion() {
+        let dir = sample_dir("sans-corbeille");
+        let mut h = Harness::new(&dir);
+        h.app.recycle_check = |_, _| Err(NoRecycleBin::Network);
+        let ctx = h.ctx.clone();
+        let gamma = h.id_of("Gamma.txt");
+        h.app.handle_action(&ctx, ViewAction::Trash(gamma));
+        assert_eq!(h.app.trash_request, Some(gamma));
+        assert_eq!(h.app.trash_no_bin, Some(NoRecycleBin::Network));
+        h.frame(vec![]);
+        h.key(Key::Enter);
+        assert_eq!(h.app.trash_request, None, "Entrée : Annuler");
+        assert_eq!(h.app.trash_no_bin, None);
+        assert!(dir.join("Gamma.txt").exists(), "rien d'effacé");
+
+        h.app.handle_action(&ctx, ViewAction::Trash(gamma));
+        h.frame(vec![]);
+        h.app.trash_request = None;
+        h.app.confirm_trash(gamma);
+        assert!(!dir.join("Gamma.txt").exists());
+        let message = h
+            .app
+            .message
+            .as_ref()
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
+        assert!(
+            message.starts_with(text::GUI_DELETE_DONE.get()),
+            "{message}"
+        );
+        assert_eq!(h.total(None), 5010);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Un échec de mise à la corbeille dit « Rien n'a été supprimé. » seulement quand
+    /// l'élément est toujours là.
+    #[test]
+    fn trash_failure_says_nothing_was_deleted_only_when_it_is_still_there() {
+        let path = Path::new("/mnt/nas/photos/2019");
+        let kept = trash_failed_message(path, "refusé", true);
+        assert!(kept.starts_with(text::GUI_TRASH_FAILED.get()), "{kept}");
+        assert!(
+            kept.ends_with(text::GUI_TRASH_NOTHING_DELETED.get()),
+            "{kept}"
+        );
+        let gone = trash_failed_message(path, "refusé", false);
+        assert!(
+            !gone.contains(text::GUI_TRASH_NOTHING_DELETED.get()),
+            "{gone}"
+        );
     }
 
     #[test]
