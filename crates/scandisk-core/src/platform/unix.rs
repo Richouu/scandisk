@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, NoRecycleBin,
-    ScreenRect, Space, Volume, VolumeKind,
+    ScreenRect, Space, TrashError, Volume, VolumeKind,
 };
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
@@ -465,11 +465,193 @@ pub fn free_up_space(_path: &Path) -> std::io::Result<FreeUpCount> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
-/// Aucune racine de synchronisation Cloud Files hors de Windows.
-/// Sous Linux, la corbeille de la crate `trash` refuse plutôt que de supprimer : rien à
-/// vérifier avant (un refus est signalé tel quel, sans suppression).
+/// Sous Linux, la mise à la corbeille ([`trash_same_volume`]) refuse plutôt que de
+/// supprimer : rien à vérifier avant (un refus est signalé tel quel, sans suppression).
 pub fn recycle_check(_path: &Path, _size: u64) -> Result<(), NoRecycleBin> {
     Ok(())
+}
+
+/// Met `path` dans une corbeille freedesktop de son propre système de fichiers, par un
+/// simple renommage, s'il est toujours l'élément `expected` juste avant. Jamais de copie
+/// : une corbeille sur un autre système de fichiers (autre volume, sous-volume btrfs…)
+/// est refusée, et l'élément reste à sa place. Corbeilles essayées, dans l'ordre : celle
+/// du dossier personnel (`$XDG_DATA_HOME/Trash`), puis sur le volume de l'élément
+/// `.Trash/UID` (si `.Trash` est un vrai dossier avec le bit collant) et `.Trash-UID`.
+pub fn trash_same_volume(path: &Path, expected: FileId) -> Result<(), TrashError> {
+    let failed = |error: std::io::Error| TrashError::Failed(error.to_string());
+    let mounts: Vec<PathBuf> =
+        parse_mount_entries(&std::fs::read("/proc/self/mountinfo").map_err(failed)?)
+            .into_iter()
+            .map(|entry| entry.mount_point)
+            .collect();
+    let uid = rustix::process::getuid().as_raw();
+    trash_into_volume(path, expected, &data_home().map_err(failed)?, &mounts, uid)
+}
+
+/// `$XDG_DATA_HOME` (absolu), sinon `~/.local/share`.
+fn data_home() -> std::io::Result<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")))
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+}
+
+fn trash_into_volume(
+    path: &Path,
+    expected: FileId,
+    data_home: &Path,
+    mounts: &[PathBuf],
+    uid: u32,
+) -> Result<(), TrashError> {
+    let failed = |error: std::io::Error| TrashError::Failed(error.to_string());
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(failed(std::io::ErrorKind::InvalidInput.into()));
+    };
+    let real = std::fs::canonicalize(parent).map_err(failed)?.join(name);
+    let meta = std::fs::symlink_metadata(&real).map_err(failed)?;
+    if id_of(&meta) != expected {
+        return Err(TrashError::Changed);
+    }
+    let dev = meta.dev();
+    let topdir = mounts
+        .iter()
+        .filter(|mount| real.starts_with(mount) && real != **mount)
+        .max_by_key(|mount| mount.as_os_str().len())
+        .map_or(Path::new("/"), PathBuf::as_path);
+    let same_volume = |dir: &Path| {
+        std::fs::symlink_metadata(dir)
+            .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink() && m.dev() == dev)
+    };
+    let home = data_home.join("Trash");
+    let shared = topdir.join(".Trash");
+    let shared_ok = std::fs::symlink_metadata(&shared)
+        .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink() && m.mode() & 0o1000 != 0);
+    let mut candidates = Vec::new();
+    if same_volume(data_home) || same_volume(&home) {
+        candidates.push(home);
+    }
+    if shared_ok {
+        candidates.push(shared.join(uid.to_string()));
+    }
+    candidates.push(topdir.join(format!(".Trash-{uid}")));
+    let trash = candidates
+        .into_iter()
+        .find(|dir| {
+            prepare_trash(dir, uid)
+                && same_volume(&dir.join("files"))
+                && same_volume(&dir.join("info"))
+        })
+        .ok_or_else(|| TrashError::Failed(crate::text::TRASH_OTHER_VOLUME.get().to_string()))?;
+    move_into_trash(&real, expected, &trash)
+}
+
+/// Crée au besoin la corbeille `dir` (droits 0700) et ses dossiers `files` et `info`.
+/// Elle doit être un vrai dossier appartenant au compte.
+fn prepare_trash(dir: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700);
+    let _ = builder.create(dir);
+    let owned = std::fs::symlink_metadata(dir)
+        .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink() && m.uid() == uid);
+    owned
+        && ["files", "info"].iter().all(|sub| {
+            let sub = dir.join(sub);
+            let _ = builder.create(&sub);
+            std::fs::symlink_metadata(&sub).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        })
+}
+
+/// Réserve un nom dans `info/` (`.trashinfo` créé en exclusif), puis renomme l'élément
+/// dans `files/` sans écraser (`RENAME_NOREPLACE`). Un renommage refusé (autre système
+/// de fichiers, droits…) retire la réservation : rien n'a bougé.
+fn move_into_trash(real: &Path, expected: FileId, trash: &Path) -> Result<(), TrashError> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let failed = |error: std::io::Error| TrashError::Failed(error.to_string());
+    let name = real.file_name().unwrap_or_default();
+    let date = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S");
+    for n in 1u32..10_000 {
+        let mut in_trash = name.to_os_string();
+        if n > 1 {
+            in_trash.push(format!(".{n}"));
+        }
+        let mut info_name = in_trash.clone();
+        info_name.push(".trashinfo");
+        let info = trash.join("info").join(info_name);
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&info)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(failed(error)),
+        };
+        let written = write!(
+            file,
+            "[Trash Info]\nPath={}\nDeletionDate={date}\n",
+            trash_info_path(real)
+        )
+        .and_then(|()| file.sync_all());
+        if let Err(error) = written {
+            let _ = std::fs::remove_file(&info);
+            return Err(failed(error));
+        }
+        // Identité relue juste avant l'action : un autre élément mis à la place depuis la
+        // confirmation n'est pas touché.
+        if std::fs::symlink_metadata(real).map(|m| id_of(&m)).ok() != Some(expected) {
+            let _ = std::fs::remove_file(&info);
+            return Err(TrashError::Changed);
+        }
+        let target = trash.join("files").join(&in_trash);
+        // Sans `RENAME_NOREPLACE` (système de fichiers qui ne le prend pas en charge), le
+        // nom est déjà réservé par le `.trashinfo` : renommage simple si la place est libre.
+        let moved = match renameat_with(CWD, real, CWD, &target, RenameFlags::NOREPLACE) {
+            Ok(()) => Ok(()),
+            Err(rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS) => {
+                if std::fs::symlink_metadata(&target).is_ok() {
+                    Err(std::io::ErrorKind::AlreadyExists.into())
+                } else {
+                    std::fs::rename(real, &target)
+                }
+            }
+            Err(errno) => Err(std::io::Error::from(errno)),
+        };
+        match moved {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let _ = std::fs::remove_file(&info);
+                match error.kind() {
+                    std::io::ErrorKind::AlreadyExists => continue,
+                    std::io::ErrorKind::CrossesDevices => {
+                        return Err(TrashError::Failed(
+                            crate::text::TRASH_OTHER_VOLUME.get().to_string(),
+                        ));
+                    }
+                    _ => return Err(failed(error)),
+                }
+            }
+        }
+    }
+    Err(failed(std::io::ErrorKind::AlreadyExists.into()))
+}
+
+/// Chemin absolu de `.trashinfo`, encodé comme une URL (octets hors `A-Za-z0-9/-_.~`).
+fn trash_info_path(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut out = String::new();
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 pub fn free_up_check(_path: &Path) -> Result<(), FreeUpRefusal> {
@@ -491,11 +673,7 @@ pub fn recycle_bin_listing(_root: &Path) -> std::io::Result<u64> {
 
 /// Corbeilles du compte qui lance ScanDisk (voir [`trash_dirs`]).
 fn trash_locations() -> std::io::Result<Vec<PathBuf>> {
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")))
-        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+    let data_home = data_home()?;
     let mounts: Vec<PathBuf> = parse_mount_entries(&std::fs::read("/proc/self/mountinfo")?)
         .into_iter()
         .map(|entry| entry.mount_point)
@@ -776,6 +954,91 @@ pub fn machine() -> Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(path: &Path) -> FileId {
+        id_of(&std::fs::symlink_metadata(path).unwrap())
+    }
+
+    /// Corbeille du dossier personnel sur le même système de fichiers : simple renommage,
+    /// avec son `.trashinfo`.
+    #[test]
+    fn trash_on_the_same_volume_is_a_rename() {
+        let base = std::env::temp_dir().join(format!("scandisk-meme-vol-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data_home = base.join("share");
+        std::fs::create_dir_all(base.join("analyse/photos")).unwrap();
+        std::fs::create_dir_all(&data_home).unwrap();
+        std::fs::write(base.join("analyse/photos/a b.jpg"), b"123").unwrap();
+        let item = base.join("analyse/photos");
+        let id = entry(&item);
+        let uid = rustix::process::getuid().as_raw();
+        assert_eq!(trash_into_volume(&item, id, &data_home, &[], uid), Ok(()));
+        let moved = std::fs::read(data_home.join("Trash/files/photos/a b.jpg")).ok();
+        let info = std::fs::read_to_string(data_home.join("Trash/info/photos.trashinfo")).unwrap();
+        let real = std::fs::canonicalize(base.join("analyse"))
+            .unwrap()
+            .join("photos");
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(!item.exists());
+        assert_eq!(moved.as_deref(), Some(&b"123"[..]));
+        assert!(info.starts_with(&format!("[Trash Info]\nPath={}\n", trash_info_path(&real))));
+        assert!(info.contains("DeletionDate="));
+    }
+
+    /// Aucune corbeille du même système de fichiers (celle du dossier personnel est sur un
+    /// autre, celle du volume ne peut pas être créée) : refus, rien n'est copié ni déplacé.
+    #[test]
+    fn trash_on_another_volume_is_refused_without_copy() {
+        let base = std::env::temp_dir().join(format!("scandisk-autre-vol-{}", std::process::id()));
+        let shm = Path::new("/dev/shm").join(format!("scandisk-autre-vol-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&shm);
+        std::fs::create_dir_all(base.join("photos")).unwrap();
+        std::fs::write(base.join("photos/a.jpg"), b"123").unwrap();
+        if std::fs::create_dir_all(&shm).is_err()
+            || std::fs::metadata(&shm).unwrap().dev() == std::fs::metadata(&base).unwrap().dev()
+        {
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+        let uid = rustix::process::getuid().as_raw();
+        std::fs::write(base.join(format!(".Trash-{uid}")), b"pas un dossier").unwrap();
+        let item = base.join("photos");
+        let refused =
+            trash_into_volume(&item, entry(&item), &shm, std::slice::from_ref(&base), uid);
+        let kept = std::fs::read(item.join("a.jpg")).ok();
+        let copied = std::fs::read_dir(shm.join("Trash/files"))
+            .map(|d| d.count())
+            .unwrap_or(0);
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&shm);
+        assert_eq!(
+            refused,
+            Err(TrashError::Failed(
+                crate::text::TRASH_OTHER_VOLUME.get().to_string()
+            ))
+        );
+        assert_eq!(kept.as_deref(), Some(&b"123"[..]));
+        assert_eq!(copied, 0);
+    }
+
+    /// Un autre élément mis à la place depuis la vérification n'est pas touché.
+    #[test]
+    fn trash_refuses_an_item_replaced_since_the_check() {
+        let base = std::env::temp_dir().join(format!("scandisk-remplace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("share")).unwrap();
+        std::fs::write(base.join("g.txt"), b"abc").unwrap();
+        let seen = entry(&base.join("g.txt"));
+        std::fs::write(base.join("g.new"), b"abc").unwrap();
+        std::fs::rename(base.join("g.new"), base.join("g.txt")).unwrap();
+        let uid = rustix::process::getuid().as_raw();
+        let result = trash_into_volume(&base.join("g.txt"), seen, &base.join("share"), &[], uid);
+        let kept = base.join("g.txt").exists();
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(result, Err(TrashError::Changed));
+        assert!(kept);
+    }
 
     #[test]
     fn trash_is_measured_for_the_whole_account() {

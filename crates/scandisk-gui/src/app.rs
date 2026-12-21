@@ -223,6 +223,7 @@ pub struct ScanDiskApp {
     /// La confirmation ouverte est celle d'une suppression définitive : Windows ne mettrait
     /// pas l'élément à la corbeille, pour cette raison.
     trash_no_bin: Option<NoRecycleBin>,
+    trash_armed: DeleteArming,
     /// Vérifie, à l'ouverture de la confirmation, que Windows mettrait l'élément à la
     /// corbeille. Remplaçable dans les tests.
     recycle_check: fn(&Path, u64) -> Result<(), NoRecycleBin>,
@@ -326,6 +327,7 @@ impl ScanDiskApp {
             trash_seen: None,
             trash_warning: None,
             trash_no_bin: None,
+            trash_armed: DeleteArming::default(),
             recycle_check: platform::recycle_check,
             free_up_request: None,
             free_up_rx: None,
@@ -970,6 +972,7 @@ impl ScanDiskApp {
                             self.trash_no_bin = (self.recycle_check)(&target.path, size).err();
                             self.trash_seen = Some(target);
                             self.trash_request = Some(id);
+                            self.trash_armed = DeleteArming::default();
                         }
                         Err(reason) => {
                             let path = session.lock().path(id);
@@ -1043,8 +1046,8 @@ impl ScanDiskApp {
             Some(seen) => actions::confirm_target(&session.lock(), id, seen, &self.options),
             None => Err(text::GUI_TRASH_CHANGED.get()),
         };
-        let path = match checked {
-            Ok(path) => path,
+        let target = match checked {
+            Ok(target) => target,
             Err(reason) => {
                 let path = session.lock().path(id);
                 self.error(format!(
@@ -1055,8 +1058,9 @@ impl ScanDiskApp {
                 return;
             }
         };
+        let path = target.path.clone();
         if no_bin.is_some() {
-            match actions::delete_permanently(&path) {
+            match actions::delete_permanently(&target) {
                 Ok(()) => {
                     forget_removed(session, id);
                     self.info(format!(
@@ -1065,7 +1069,17 @@ impl ScanDiskApp {
                         path.display()
                     ));
                 }
+                Err(actions::TrashError::Changed) => self.error(format!(
+                    "{} {}{COLON}{}",
+                    text::GUI_DELETE_FAILED.get(),
+                    path.display(),
+                    text::GUI_TRASH_CHANGED.get()
+                )),
                 Err(err) => {
+                    let err = match err {
+                        actions::TrashError::Failed(err) => err,
+                        other => format!("{other:?}"),
+                    };
                     let partial = if path.is_dir() {
                         format!(" {}", text::GUI_DELETE_PARTIAL.get())
                     } else {
@@ -1080,7 +1094,7 @@ impl ScanDiskApp {
             }
             return;
         }
-        match actions::trash(&path) {
+        match actions::trash(&target) {
             Ok(()) => {
                 forget_removed(session, id);
                 self.info(format!("{} {}", text::GUI_TRASH_DONE.get(), path.display()));
@@ -1094,13 +1108,42 @@ impl ScanDiskApp {
                         self.trash_seen = Some(target);
                         self.trash_no_bin = Some(NoRecycleBin::Refused);
                         self.trash_request = Some(id);
+                        self.trash_armed = DeleteArming::default();
                     }
                     Err(reason) => self.error(trash_failed_message(&path, reason, true)),
                 }
             }
+            Err(actions::TrashError::Changed) => {
+                self.error(trash_failed_message(
+                    &path,
+                    text::GUI_TRASH_CHANGED.get(),
+                    false,
+                ));
+            }
             Err(actions::TrashError::Failed(err)) => {
                 let still_there = std::fs::symlink_metadata(&path).is_ok();
                 self.error(trash_failed_message(&path, &err, still_there));
+            }
+            // Une partie a déjà été traitée : le message dit quoi, la session est relancée
+            // sur ce dossier pour montrer ce qui reste.
+            Err(actions::TrashError::Partial {
+                recycled,
+                deleted,
+                reason,
+            }) => {
+                let gone = std::fs::symlink_metadata(&path).is_err();
+                if gone {
+                    forget_removed(session, id);
+                }
+                self.error(partial_trash_message(
+                    &path,
+                    reason.as_deref(),
+                    recycled,
+                    deleted,
+                ));
+                if !gone {
+                    self.start_rescan(id);
+                }
             }
         }
     }
@@ -1262,6 +1305,23 @@ impl ScanDiskApp {
         };
         self.trash_warning = warning;
         let no_bin = self.trash_no_bin;
+        let (armed, first_frame) = if no_bin.is_some() {
+            let (now, held) = ctx.input(|i| {
+                (
+                    i.time,
+                    i.pointer.any_down()
+                        || i.key_down(egui::Key::Enter)
+                        || i.key_down(egui::Key::Space),
+                )
+            });
+            let state = self.trash_armed.update(now, held);
+            if !state.0 {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            state
+        } else {
+            (true, false)
+        };
         let mut decision = None;
         egui::Modal::new(egui::Id::unique("trash-confirm")).show(ctx, |ui| {
             ui.set_max_width(520.0);
@@ -1285,12 +1345,18 @@ impl ScanDiskApp {
                 );
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if icons::button(ui, Icon::Trash, text::GUI_DELETE_CONFIRM.get()).clicked() {
+                    let delete = ui
+                        .add_enabled_ui(armed, |ui| {
+                            icons::button(ui, Icon::Trash, text::GUI_DELETE_CONFIRM.get())
+                        })
+                        .inner;
+                    if armed && delete.clicked() {
                         decision = Some(true);
                     }
-                    // Annuler a le focus par défaut : Entrée n'efface rien.
+                    // Annuler a le focus à l'ouverture, y compris quand la boîte se rouvre
+                    // après un refus tardif : Entrée n'efface rien.
                     let cancel = ui.button(text::GUI_TRASH_CANCEL.get());
-                    if ui.memory(|m| m.focused().is_none()) {
+                    if first_frame || ui.memory(|m| m.focused().is_none()) {
                         cancel.request_focus();
                     }
                     if cancel.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -2256,6 +2322,52 @@ fn trash_failed_message(path: &Path, reason: &str, still_there: bool) -> String 
     message
 }
 
+/// Mise à la corbeille arrêtée après un effet partiel : la raison, puis ce qui a déjà été
+/// fait d'après le compte rendu du système. Jamais « rien n'a été supprimé ».
+fn partial_trash_message(path: &Path, reason: Option<&str>, recycled: u32, deleted: u32) -> String {
+    let mut message = format!("{} {}", text::GUI_TRASH_FAILED.get(), path.display());
+    if let Some(reason) = reason {
+        message.push_str(&format!("{COLON}{reason}"));
+    }
+    message.push('.');
+    if recycled > 0 {
+        message.push(' ');
+        message.push_str(&text::GUI_TRASH_PARTIAL_RECYCLED.fill(recycled));
+    }
+    if deleted > 0 {
+        message.push(' ');
+        message.push_str(&text::GUI_TRASH_PARTIAL_DELETED.fill(deleted));
+    }
+    message
+}
+
+/// Bouton « Supprimer définitivement » armé seulement après un délai et une fois tout
+/// relâché (souris, Entrée, Espace) depuis l'ouverture de la boîte : un double-clic sur
+/// « Envoyer à la corbeille », ou une touche maintenue ou répétée, ne doit pas confirmer la
+/// boîte rouverte après un refus tardif. Il faut un nouvel appui.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct DeleteArming {
+    /// Instant d'ouverture (temps d'egui), relevé à la première image.
+    opened: Option<f64>,
+    /// Tout a été relâché au moins une fois depuis l'ouverture.
+    released: bool,
+}
+
+/// Délai avant que « Supprimer définitivement » réponde.
+const DELETE_ARM_SECS: f64 = 1.0;
+
+impl DeleteArming {
+    /// Met à jour l'état pour cette image ; rend `(armé, première image)`.
+    fn update(&mut self, now: f64, held: bool) -> (bool, bool) {
+        let first = self.opened.is_none();
+        let opened = *self.opened.get_or_insert(now);
+        if !held && !first {
+            self.released = true;
+        }
+        (self.released && now - opened >= DELETE_ARM_SECS, first)
+    }
+}
+
 /// Tests de l'interface sans fenêtre : egui exécuté avec des entrées simulées.
 #[cfg(test)]
 mod tests {
@@ -2327,6 +2439,33 @@ mod tests {
                 collect(&clipped.shape, &mut texts);
             }
             texts
+        }
+
+        /// Centre du texte affiché `label` (dernier trouvé), s'il est à l'écran.
+        fn text_center(&mut self, label: &str) -> Option<Pos2> {
+            fn find(shape: &egui::Shape, label: &str, out: &mut Option<Pos2>) {
+                match shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        *out = Some(text.pos + text.galley.rect.center().to_vec2());
+                    }
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| find(s, label, out)),
+                    _ => {}
+                }
+            }
+            self.time += 0.05;
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let mut output = self.ctx.run_ui(raw, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            let mut found = None;
+            for clipped in &output.shapes {
+                find(&clipped.shape, label, &mut found);
+            }
+            found
         }
 
         fn click(&mut self, pos: Pos2, button: PointerButton) {
@@ -4031,6 +4170,100 @@ mod tests {
         );
         assert_eq!(h.total(None), 5010);
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Boîte « Supprimer définitivement ? » (ici rouverte après un refus tardif) : un
+    /// double-clic arrivé tout de suite ou une touche Entrée répétée ne suppriment rien ;
+    /// le bouton répond après le délai, à un nouvel appui.
+    #[test]
+    fn permanent_deletion_needs_a_new_press() {
+        let dir = sample_dir("nouvel-appui");
+        let mut h = Harness::new(&dir);
+        h.app.recycle_check = |_, _| Err(NoRecycleBin::Refused);
+        let ctx = h.ctx.clone();
+        let gamma = h.id_of("Gamma.txt");
+        let label = text::GUI_DELETE_CONFIRM.get();
+        h.app.handle_action(&ctx, ViewAction::Trash(gamma));
+        h.frame(vec![]);
+        let button = h.text_center(label).expect("bouton affiché");
+        h.double_click(button);
+        assert_eq!(
+            h.app.trash_request,
+            Some(gamma),
+            "double-clic trop tôt : ignoré"
+        );
+        assert!(dir.join("Gamma.txt").exists());
+        let enter = |pressed, repeat| Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: Modifiers::NONE,
+        };
+        h.frame(vec![enter(true, false)]);
+        h.frame(vec![enter(true, true)]);
+        h.frame(vec![enter(true, true)]);
+        h.frame(vec![enter(false, false)]);
+        assert_eq!(h.app.trash_request, None, "Entrée : Annuler");
+        assert!(dir.join("Gamma.txt").exists(), "rien d'effacé");
+
+        h.app.handle_action(&ctx, ViewAction::Trash(gamma));
+        h.frame(vec![]);
+        h.time += DELETE_ARM_SECS;
+        h.frame(vec![]);
+        let button = h.text_center(label).expect("bouton affiché");
+        h.click(button, PointerButton::Primary);
+        assert!(
+            !dir.join("Gamma.txt").exists(),
+            "nouvel appui après le délai"
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Effet partiel : le message dit ce qui a déjà été fait, jamais que l'élément est
+    /// intact.
+    #[test]
+    fn partial_trash_says_what_was_done() {
+        use scandisk_core::lang::{Lang, scoped};
+        let _fr = scoped(Lang::Fr);
+        let path = Path::new(r"D:\essai\Grand");
+        let message = partial_trash_message(path, Some("fichier ouvert"), 3, 1);
+        assert!(
+            message.starts_with(text::GUI_TRASH_FAILED.get()),
+            "{message}"
+        );
+        assert!(message.contains("fichier ouvert"), "{message}");
+        assert!(
+            message.contains("Déjà envoyés à la corbeille avant l'arrêt : 3."),
+            "{message}"
+        );
+        assert!(
+            message.contains("Supprimés définitivement par Windows : 1."),
+            "{message}"
+        );
+        assert!(
+            !message.contains(text::GUI_TRASH_STILL_THERE.get()),
+            "{message}"
+        );
+        let only_bin = partial_trash_message(path, None, 2, 0);
+        assert!(!only_bin.contains("Supprimés définitivement"), "{only_bin}");
+    }
+
+    /// Armement : ni pendant le délai, ni tant que l'appui en cours à l'ouverture dure.
+    #[test]
+    fn delete_arming_waits_for_a_release_and_the_delay() {
+        let mut arming = DeleteArming::default();
+        assert_eq!(arming.update(10.0, true), (false, true));
+        assert_eq!(arming.update(12.0, true), (false, false), "toujours tenu");
+        assert_eq!(
+            arming.update(12.1, false),
+            (true, false),
+            "relâché, délai passé"
+        );
+        let mut arming = DeleteArming::default();
+        assert_eq!(arming.update(10.0, false), (false, true));
+        assert_eq!(arming.update(10.5, false), (false, false), "délai");
+        assert_eq!(arming.update(11.0, true), (true, false), "nouvel appui");
     }
 
     /// Libellés relus de la suppression sans corbeille : la raison, puis ce qui se passera

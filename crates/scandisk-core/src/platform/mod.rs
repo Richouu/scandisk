@@ -76,14 +76,68 @@ pub struct FreeUpCount {
     pub failed: u64,
 }
 
-/// Échec d'une mise à la corbeille.
+/// Échec d'une mise à la corbeille ou d'une suppression définitive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrashError {
     /// Windows aurait supprimé l'élément définitivement au lieu de le recycler :
     /// l'opération a été arrêtée avant, rien n'a été supprimé.
     NotRecycled,
-    /// Autre échec, avec le message du système.
+    /// L'élément n'est plus celui vérifié (identité relue juste avant l'action) : rien
+    /// n'a été fait.
+    Changed,
+    /// Échec sans effet constaté, avec le message du système.
     Failed(String),
+    /// Échec après un effet partiel : `recycled` éléments mis à la corbeille et `deleted`
+    /// supprimés définitivement avant l'arrêt, d'après le compte rendu du système.
+    Partial {
+        recycled: u32,
+        deleted: u32,
+        reason: Option<String>,
+    },
+}
+
+/// Compte rendu d'une mise à la corbeille par `IFileOperation` : ce que le suivi a vu
+/// élément par élément, et le résultat de l'opération.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecycleReport {
+    /// `PreDeleteItem` sans recyclage possible : l'opération a été arrêtée.
+    pub would_delete: bool,
+    /// `PostDeleteItem` réussis avec un élément créé dans la corbeille.
+    pub recycled: u32,
+    /// `PostDeleteItem` réussis sans élément dans la corbeille : suppression définitive.
+    pub deleted: u32,
+    /// Premier `PostDeleteItem` en échec, avec le message du système.
+    pub item_error: Option<String>,
+    /// Erreur de `PerformOperations`.
+    pub error: Option<String>,
+    /// `GetAnyOperationsAborted`.
+    pub aborted: bool,
+}
+
+/// Ce que la mise à la corbeille a vraiment fait. Réussite seulement sans erreur, sans
+/// arrêt et sans suppression définitive. Arrêtée avant tout effet : `NotRecycled` (le
+/// recyclage n'était pas possible) ou `Failed`. Tout effet constaté avant un échec ou un
+/// arrêt donne `Partial` : le message ne doit jamais dire que rien n'a été fait.
+pub fn recycle_outcome(report: &RecycleReport, aborted_text: &str) -> Result<(), TrashError> {
+    let reason = report
+        .item_error
+        .clone()
+        .or_else(|| report.error.clone())
+        .or_else(|| report.aborted.then(|| aborted_text.to_string()));
+    let effect = report.recycled > 0 || report.deleted > 0;
+    if effect && (report.deleted > 0 || report.would_delete || reason.is_some()) {
+        return Err(TrashError::Partial {
+            recycled: report.recycled,
+            deleted: report.deleted,
+            reason,
+        });
+    }
+    match reason {
+        _ if effect => Ok(()),
+        _ if report.would_delete => Err(TrashError::NotRecycled),
+        Some(reason) => Err(TrashError::Failed(reason)),
+        None => Ok(()),
+    }
 }
 
 /// Pourquoi Windows ne mettrait pas un élément à la corbeille : il le supprimerait
@@ -378,8 +432,8 @@ pub fn round_up(size: u64, unit: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        NoRecycleBin, SmbUrl, command_line, network_root, no_recycle_reason, path_arg,
-        percent_decode, round_up,
+        NoRecycleBin, RecycleReport, SmbUrl, TrashError, command_line, network_root,
+        no_recycle_reason, path_arg, percent_decode, recycle_outcome, round_up,
     };
     use std::path::{Path, PathBuf};
 
@@ -524,6 +578,80 @@ mod tests {
         assert_eq!(round_up(4096, 4096), 4096);
         assert_eq!(round_up(4097, 4096), 8192);
         assert_eq!(round_up(7, 0), 7);
+    }
+
+    /// Compte rendu de `IFileOperation` : un effet constaté avant un échec ou un arrêt
+    /// n'est jamais présenté comme « rien n'a été fait ».
+    #[test]
+    fn recycle_outcome_reports_what_really_happened() {
+        let out = |report: RecycleReport| recycle_outcome(&report, "arrêt");
+        assert_eq!(
+            out(RecycleReport {
+                recycled: 1,
+                ..Default::default()
+            }),
+            Ok(())
+        );
+        assert_eq!(
+            out(RecycleReport {
+                would_delete: true,
+                aborted: true,
+                error: Some("E_ABORT".into()),
+                ..Default::default()
+            }),
+            Err(TrashError::NotRecycled)
+        );
+        assert_eq!(
+            out(RecycleReport {
+                item_error: Some("accès refusé".into()),
+                error: Some("E_FAIL".into()),
+                ..Default::default()
+            }),
+            Err(TrashError::Failed("accès refusé".into()))
+        );
+        assert_eq!(
+            out(RecycleReport {
+                aborted: true,
+                ..Default::default()
+            }),
+            Err(TrashError::Failed("arrêt".into()))
+        );
+        assert_eq!(
+            out(RecycleReport {
+                would_delete: true,
+                recycled: 2,
+                aborted: true,
+                ..Default::default()
+            }),
+            Err(TrashError::Partial {
+                recycled: 2,
+                deleted: 0,
+                reason: Some("arrêt".into())
+            })
+        );
+        assert_eq!(
+            out(RecycleReport {
+                recycled: 3,
+                item_error: Some("fichier ouvert".into()),
+                ..Default::default()
+            }),
+            Err(TrashError::Partial {
+                recycled: 3,
+                deleted: 0,
+                reason: Some("fichier ouvert".into())
+            })
+        );
+        assert_eq!(
+            out(RecycleReport {
+                deleted: 1,
+                ..Default::default()
+            }),
+            Err(TrashError::Partial {
+                recycled: 0,
+                deleted: 1,
+                reason: None
+            })
+        );
     }
 
     /// Cas mesurés en VM : partage réseau, clé FAT32, corbeille désactivée et élément plus

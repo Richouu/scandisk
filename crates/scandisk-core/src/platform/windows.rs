@@ -918,20 +918,19 @@ pub fn free_up_space(path: &Path) -> std::io::Result<FreeUpCount> {
 }
 
 /// Envoie `path` à la corbeille, sans jamais le supprimer définitivement (voir
-/// [`recycle`]).
-pub fn recycle_only(path: &Path) -> Result<(), TrashError> {
-    recycle::recycle_only(path)
+/// [`recycle`]), s'il est toujours l'élément `expected` juste avant l'opération.
+pub fn recycle_only(path: &Path, expected: FileId) -> Result<(), TrashError> {
+    recycle::recycle_only(path, expected)
 }
 
 /// Mise à la corbeille par `IFileOperation`, avec un suivi qui arrête la suppression d'un
 /// élément que Windows ne recyclerait pas (`TSF_DELETE_RECYCLE_IF_POSSIBLE` absent de
 /// `PreDeleteItem`) : sans cela, `FOF_NO_UI` le supprime définitivement sans rien dire.
 mod recycle {
-    use crate::platform::TrashError;
+    use crate::platform::{FileId, RecycleReport, TrashError, recycle_outcome};
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
     use windows::Win32::Foundation::E_ABORT;
     use windows::Win32::System::Com::{
         CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -945,7 +944,15 @@ mod recycle {
 
     #[implement(IFileOperationProgressSink)]
     struct RecycleOnly {
-        would_delete: Arc<AtomicBool>,
+        report: Arc<Mutex<RecycleReport>>,
+    }
+
+    impl RecycleOnly {
+        fn note(&self, change: impl FnOnce(&mut RecycleReport)) {
+            if let Ok(mut report) = self.report.lock() {
+                change(&mut report);
+            }
+        }
     }
 
     impl IFileOperationProgressSink_Impl for RecycleOnly_Impl {
@@ -1015,7 +1022,7 @@ mod recycle {
         }
         fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> windows::core::Result<()> {
             if flags & (TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32) == 0 {
-                self.would_delete.store(true, Ordering::SeqCst);
+                self.note(|r| r.would_delete = true);
                 return Err(E_ABORT.into());
             }
             Ok(())
@@ -1024,9 +1031,19 @@ mod recycle {
             &self,
             _: u32,
             _: Ref<IShellItem>,
-            _: HRESULT,
-            _: Ref<IShellItem>,
+            result: HRESULT,
+            in_bin: Ref<IShellItem>,
         ) -> windows::core::Result<()> {
+            self.note(|r| {
+                if result.is_err() {
+                    r.item_error
+                        .get_or_insert_with(|| windows::core::Error::from(result).message());
+                } else if in_bin.is_null() {
+                    r.deleted += 1;
+                } else {
+                    r.recycled += 1;
+                }
+            });
             Ok(())
         }
         fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
@@ -1083,9 +1100,9 @@ mod recycle {
             .collect()
     }
 
-    pub(super) fn recycle_only(path: &Path) -> Result<(), TrashError> {
+    pub(super) fn recycle_only(path: &Path, expected: FileId) -> Result<(), TrashError> {
         let failed = |e: windows::core::Error| TrashError::Failed(e.message());
-        let would_delete = Arc::new(AtomicBool::new(false));
+        let report = Arc::new(Mutex::new(RecycleReport::default()));
         let name = parsing_name(path);
         // SAFETY: appels COM sur ce thread après son initialisation (déjà faite par la
         // fenêtre, ou faite ici et défaite par `_com` après la libération des objets COM,
@@ -1099,24 +1116,23 @@ mod recycle {
             let item: IShellItem =
                 SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None).map_err(failed)?;
             let sink: IFileOperationProgressSink = RecycleOnly {
-                would_delete: Arc::clone(&would_delete),
+                report: Arc::clone(&report),
             }
             .into();
             op.DeleteItem(&item, &sink).map_err(failed)?;
+            // Identité relue juste avant l'action : un autre élément mis à la place depuis
+            // la confirmation n'est pas touché.
+            if super::entry_id(path) != Some(expected) {
+                return Err(TrashError::Changed);
+            }
             let done = op.PerformOperations();
             let aborted = op.GetAnyOperationsAborted().is_ok_and(|a| a.as_bool());
             (done, aborted)
         };
-        if would_delete.load(Ordering::SeqCst) {
-            return Err(TrashError::NotRecycled);
-        }
-        match result {
-            (Err(e), _) => Err(failed(e)),
-            (Ok(()), true) => Err(TrashError::Failed(
-                crate::text::GUI_TRASH_ABORTED.get().to_string(),
-            )),
-            (Ok(()), false) => Ok(()),
-        }
+        let mut seen = report.lock().map(|r| r.clone()).unwrap_or_default();
+        seen.error = result.0.err().map(|e| e.message());
+        seen.aborted = result.1;
+        recycle_outcome(&seen, crate::text::GUI_TRASH_ABORTED.get())
     }
 }
 

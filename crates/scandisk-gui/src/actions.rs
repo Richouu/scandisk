@@ -237,41 +237,48 @@ pub fn confirm_target(
     id: NodeId,
     seen: &TrashTarget,
     options: &ScanOptions,
-) -> Result<PathBuf, &'static str> {
+) -> Result<TrashTarget, &'static str> {
     let now = open_target(tree, id, options)?;
     if now == *seen {
-        Ok(now.path)
+        Ok(now)
     } else {
         Err(text::GUI_TRASH_CHANGED.get())
     }
 }
 
-/// Envoie un fichier ou un dossier à la corbeille du système, sans jamais le supprimer
+/// Envoie à la corbeille du système l'élément vérifié, sans jamais le supprimer
 /// définitivement : sous Windows, une suppression que le système ferait hors de la
 /// corbeille (partage, clé, corbeille désactivée ou trop petite) est arrêtée avant ; sous
-/// Linux, la crate `trash` refuse plutôt que de supprimer.
-pub fn trash(path: &Path) -> Result<(), TrashError> {
+/// Linux, seule une corbeille du même système de fichiers est utilisée, par renommage.
+/// L'identité de l'élément est relue juste avant l'opération.
+pub fn trash(target: &TrashTarget) -> Result<(), TrashError> {
     #[cfg(windows)]
     {
-        platform::recycle_only(path)
+        platform::recycle_only(&target.path, target.id)
     }
     #[cfg(not(windows))]
     {
-        trash::delete(path).map_err(|e| TrashError::Failed(e.to_string()))
+        platform::trash_same_volume(&target.path, target.id)
     }
 }
 
 /// Supprime définitivement un fichier, un lien ou un dossier et tout son contenu, après la
-/// confirmation explicite. Un lien ou une jonction est retiré sans toucher à sa cible.
-pub fn delete_permanently(path: &Path) -> io::Result<()> {
-    let kind = std::fs::symlink_metadata(path)?.file_type();
-    if kind.is_symlink() {
-        std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))
-    } else if kind.is_dir() {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
+/// confirmation explicite, s'il est toujours l'élément vérifié (identité relue juste
+/// avant). Un lien ou une jonction est retiré sans toucher à sa cible.
+pub fn delete_permanently(target: &TrashTarget) -> Result<(), TrashError> {
+    let path = target.path.as_path();
+    if platform::entry_id(path) != Some(target.id) {
+        return Err(TrashError::Changed);
     }
+    let removed = match std::fs::symlink_metadata(path).map(|m| m.file_type()) {
+        Ok(kind) if kind.is_symlink() => {
+            std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))
+        }
+        Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
+        Err(error) => Err(error),
+    };
+    removed.map_err(|error: io::Error| TrashError::Failed(error.to_string()))
 }
 
 #[cfg(all(test, not(windows)))]
@@ -470,13 +477,36 @@ mod tests {
             .expect("nœud");
         let seen = trash_target(&tree, g).expect("cible");
         assert_eq!(
-            confirm_target(&tree, g, &seen, &ScanOptions::default()),
+            confirm_target(&tree, g, &seen, &ScanOptions::default()).map(|t| t.path),
             Ok(base.join("g.txt"))
         );
         same_looking_copy(&base.join("g.txt"), &base.join("g.txt")).expect("copie");
         let now = confirm_target(&tree, g, &seen, &ScanOptions::default());
         let _ = fs::remove_dir_all(&base);
         assert_eq!(now, Err(text::GUI_TRASH_CHANGED.get()));
+    }
+
+    /// Identité relue juste avant l'action : un fichier remplacé après le clic par un autre
+    /// de même apparence n'est ni mis à la corbeille ni supprimé.
+    #[test]
+    fn action_rereads_the_identity_just_before() {
+        let base =
+            std::env::temp_dir().join(format!("scandisk-juste-avant-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).expect("création");
+        fs::write(base.join("g.txt"), b"abc").expect("écriture");
+        let target = super::TrashTarget {
+            path: base.join("g.txt"),
+            id: scandisk_core::platform::entry_id(&base.join("g.txt")).expect("identité"),
+        };
+        same_looking_copy(&base.join("g.txt"), &base.join("g.txt")).expect("copie");
+        let trashed = super::trash(&target);
+        let deleted = super::delete_permanently(&target);
+        let kept = fs::read(base.join("g.txt")).ok();
+        let _ = fs::remove_dir_all(&base);
+        assert_eq!(trashed, Err(super::TrashError::Changed));
+        assert_eq!(deleted, Err(super::TrashError::Changed));
+        assert_eq!(kept.as_deref(), Some(&b"abc"[..]));
     }
 
     #[test]

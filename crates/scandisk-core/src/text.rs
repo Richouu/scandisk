@@ -405,6 +405,18 @@ pub static GUI_DELETE_PARTIAL: Tr = Tr::new(
     "Part of the contents may have been deleted.",
 );
 pub static GUI_TRASH_ABORTED: Tr = Tr::new("opération interrompue", "operation interrupted");
+pub static TRASH_OTHER_VOLUME: Tr = Tr::new(
+    "aucune corbeille n'est disponible sur le même volume que cet élément",
+    "no trash is available on the same volume as this item",
+);
+pub static GUI_TRASH_PARTIAL_RECYCLED: Tr = Tr::new(
+    "Déjà envoyés à la corbeille avant l'arrêt : {}.",
+    "Already moved to the Recycle Bin before it stopped: {}.",
+);
+pub static GUI_TRASH_PARTIAL_DELETED: Tr = Tr::new(
+    "Supprimés définitivement par Windows : {}.",
+    "Permanently deleted by Windows: {}.",
+);
 pub static GUI_TRASH_STILL_THERE: Tr = Tr::new(
     "L'élément est toujours à son emplacement d'origine.",
     "The item is still in its original location.",
