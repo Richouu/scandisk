@@ -486,8 +486,25 @@ impl ScanDiskApp {
         self.start_rescan_job(target, true);
     }
 
+    /// Ajoute `extra` au message affiché (avertissement ou bilan partiel d'une mise à la
+    /// corbeille), au lieu de le remplacer.
+    fn add_to_message(&mut self, extra: &str) {
+        match self.message.as_mut() {
+            Some(message) => {
+                end_sentence(&mut message.text);
+                message.text.push(' ');
+                message.text.push_str(extra);
+                message.error = true;
+            }
+            None => self.error(extra.to_string()),
+        }
+    }
+
     fn start_rescan_job(&mut self, id: NodeId, after_trash: bool) {
         if self.busy() {
+            if after_trash {
+                self.add_to_message(text::GUI_RESCAN_FAILED.get());
+            }
             return;
         }
         let Some(session) = self.session.as_mut() else {
@@ -503,7 +520,14 @@ impl ScanDiskApp {
                     progress: ProgressSnapshot::default(),
                 });
             }
-            Err(err) => self.error(format!("{}{COLON}{err}", text::GUI_SCAN_FAILED.get())),
+            Err(err) => {
+                let failure = format!("{}{COLON}{err}", text::GUI_SCAN_FAILED.get());
+                if after_trash {
+                    self.add_to_message(&failure);
+                } else {
+                    self.error(failure);
+                }
+            }
         }
     }
 
@@ -657,10 +681,7 @@ impl ScanDiskApp {
                 drop(tree);
                 if job.after_trash {
                     if !grafted {
-                        if let Some(message) = self.message.as_mut() {
-                            message.text.push(' ');
-                            message.text.push_str(text::GUI_RESCAN_FAILED.get());
-                        }
+                        self.add_to_message(text::GUI_RESCAN_FAILED.get());
                     }
                 } else if grafted {
                     self.info(format!(
@@ -2584,6 +2605,13 @@ mod tests {
                 .expect("nœud introuvable")
         }
 
+        /// `path` figure-t-il dans l'arbre tel qu'il est maintenant (nœuds rattachés) ?
+        fn has_path(&self, path: &Path) -> bool {
+            let tree = self.session().lock();
+            tree.descendants(NodeId::ROOT)
+                .any(|id| tree.path(id) == path)
+        }
+
         fn row_rect(&self, name: &str) -> Rect {
             let id = self.id_of(name);
             self.session()
@@ -4326,15 +4354,54 @@ mod tests {
             Some("avertissement")
         );
         assert!(
-            h.app
-                .session
-                .as_ref()
-                .expect("session")
-                .lock()
-                .is_attached(gamma)
+            h.has_path(&dir.join("Gamma.txt")),
+            "fichier présent : dans l'arbre actualisé"
         );
+        assert!(h.has_path(&dir.join("ajout.txt")));
         assert_eq!(h.total(None), before + 10, "dossier parent réanalysé");
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Fichier disparu : après la réanalyse du parent, il n'est plus dans l'arbre actualisé.
+    #[test]
+    fn rescan_after_trash_drops_a_file_that_is_gone() {
+        let dir = sample_dir("disparu");
+        let mut h = Harness::new(&dir);
+        let gamma = h.id_of("Gamma.txt");
+        fs::remove_file(dir.join("Gamma.txt")).expect("suppression");
+        h.app.error("avertissement".to_string());
+        h.app.rescan_after_trash(gamma, &dir.join("Gamma.txt"));
+        h.wait_idle();
+        let gone = !h.has_path(&dir.join("Gamma.txt"));
+        let kept = h.has_path(&dir.join("alpha/small.bin"));
+        fs::remove_dir_all(&dir).expect("nettoyage");
+        assert!(gone, "plus dans l'arbre actualisé");
+        assert!(kept);
+        assert_eq!(
+            h.app.message.as_ref().map(|m| m.text.as_str()),
+            Some("avertissement")
+        );
+    }
+
+    /// Réanalyse impossible à lancer (emplacement déconnecté) : l'avertissement reste, et
+    /// l'erreur s'ajoute à côté.
+    #[test]
+    fn rescan_after_trash_that_cannot_start_keeps_the_warning() {
+        let dir = sample_dir("deconnecte");
+        let mut h = Harness::new(&dir);
+        let gamma = h.id_of("Gamma.txt");
+        fs::remove_dir_all(&dir).expect("suppression");
+        h.app.error("avertissement.".to_string());
+        h.app.rescan_after_trash(gamma, &dir.join("Gamma.txt"));
+        h.wait_idle();
+        let message = h
+            .app
+            .message
+            .as_ref()
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
+        assert!(message.starts_with("avertissement. "), "{message}");
+        assert!(message.contains(text::GUI_SCAN_FAILED.get()), "{message}");
     }
 
     /// Un dossier devenu illisible pendant cette réanalyse reste dans l'arbre avec son
