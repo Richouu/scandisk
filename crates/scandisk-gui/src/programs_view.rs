@@ -81,6 +81,8 @@ pub enum ProgramsEvent {
         text: String,
         error: bool,
     },
+    /// Un désinstalleur vient d'être lancé : le message précédent ne vaut plus.
+    Launched,
     /// Un programme n'est plus installé : son dossier a pu changer ou disparaître.
     Removed(PathBuf),
 }
@@ -401,6 +403,7 @@ impl ProgramsView {
                 return;
             }
         };
+        events.push(ProgramsEvent::Launched);
         self.follow = Some(Follow {
             program,
             started,

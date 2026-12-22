@@ -1042,6 +1042,7 @@ impl ScanDiskApp {
     fn handle_programs(&mut self, event: ProgramsEvent) {
         match event {
             ProgramsEvent::Message { text, error } => self.message = Some(Message { text, error }),
+            ProgramsEvent::Launched => self.message = None,
             ProgramsEvent::Removed(folder) => self.update_removed(&folder),
         }
     }
@@ -5209,9 +5210,16 @@ mod tests {
 
             click_uninstall(&mut h, "Beta");
             wait_text(&mut h, &title);
+            // Un refus précédent ne reste pas affiché à côté de « lancé ».
+            let cancelled = text::UNINSTALL_CANCELLED.fill("Beta");
+            h.app.message = Some(Message {
+                text: cancelled.clone(),
+                error: false,
+            });
             let run = h.text_center(text::UNINSTALL_RUN.get()).expect("bouton");
             h.click(run, PointerButton::Primary);
             wait_text(&mut h, &text::UNINSTALL_STARTED.fill("Beta"));
+            assert!(h.text_center(&cancelled).is_none());
             assert_eq!(LAUNCHES.load(Ordering::SeqCst), 1);
             wait_text(&mut h, &text::UNINSTALL_STILL_THERE.fill("Beta"));
 
