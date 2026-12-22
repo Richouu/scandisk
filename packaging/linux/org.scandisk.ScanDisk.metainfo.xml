@@ -31,13 +31,17 @@
           confirmation, ScanDisk can start a program's own uninstaller. ScanDisk itself doesn't
           delete any files. Once the program is no longer listed, ScanDisk shows what remains in
           its folder and suggests similarly named folders. Before deleting a file from
-          the Duplicates screen, ScanDisk checks whether its contents match the other copy's.</p>
+          the Duplicates screen, ScanDisk checks whether its contents match the other copy's.
+          ScanDisk automatically checks GitHub at most once a day for new release announcements.
+          You can turn this off in Settings › New versions.</p>
         <p xml:lang="fr">Nouvel écran Programmes, sous Windows : les programmes installés et la
           place qu'ils occupent. Après confirmation, ScanDisk peut lancer le désinstalleur d'un
           programme. ScanDisk ne supprime lui-même aucun fichier. Une fois le programme sorti de
           la liste, ScanDisk montre ce qui reste dans son dossier et suggère des dossiers au nom
           proche. Avant de supprimer un fichier depuis l'écran Doublons, ScanDisk vérifie si son
-          contenu est identique à celui de l'autre exemplaire.</p>
+          contenu est identique à celui de l'autre exemplaire. ScanDisk consulte automatiquement
+          GitHub au plus une fois par jour pour signaler les nouvelles versions annoncées.
+          Désactivable dans Réglages › Nouvelles versions.</p>
       </description>
     </release>
     <release version="0.5.1" date="2026-12-21">

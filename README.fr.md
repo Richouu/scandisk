@@ -18,6 +18,7 @@ Version actuelle : **0.6.0** (nouveautés : `CHANGELOG.fr.md`, ou Réglages › 
 - Programmes (Windows) : programmes installés et place qu'ils occupent, puis lancement de leur propre désinstalleur, après confirmation. ScanDisk montre ensuite les dossiers restants et ceux qui portent un nom proche, sans rien supprimer. Les applications du Microsoft Store ne sont pas listées.
 - Migration : problèmes de copie (chemins trop longs, fichiers trop gros pour le FAT32, noms refusés par OneDrive), durée de copie estimée, puis vérification de la copie (`--verify-copy`).
 - Fichiers OneDrive « en ligne uniquement » comptés à part, santé du disque (SMART) dans la barre latérale, « Analyser avec ScanDisk » (« Scan with ScanDisk » si l'installation est en anglais) dans le clic droit de l'Explorateur (version installée), partages `smb://serveur/partage`.
+- **Nouvelles versions** : ScanDisk consulte automatiquement GitHub au plus une fois par jour pour signaler les nouvelles versions annoncées. Vous pouvez désactiver cette vérification dans Réglages › Nouvelles versions.
 
 ### Règles d'exactitude
 
@@ -77,6 +78,8 @@ Obligatoire avant de poursuivre après l'avertissement SmartScreen sous Windows,
 | Version portable (aucun marqueur d'installation ; dossier inscriptible, ou `scandisk-preferences.json` déjà présent) | `scandisk-preferences.json` à côté de l'exécutable |
 
 Les versions précédentes signalaient le mode portable par un `portable.txt` et nommaient les préférences `preferences.json`. Si `scandisk-preferences.json` manque et que `portable.txt` est présent, ScanDisk relit ce `preferences.json` à côté de l'exécutable, sans le supprimer.
+
+La dernière vérification des nouvelles versions est gardée dans `avis.json` et `avis.lock`, à côté de `preferences.json`. En version portable, ces fichiers s'appellent `scandisk-avis.json` et `scandisk-avis.lock`, à côté de l'exécutable.
 
 `sh scripts/test-install-user.sh` vérifie `install-user.sh` dans un dossier jetable : marqueur déposé, anciennes préférences copiées, réglages existants jamais écrasés.
 

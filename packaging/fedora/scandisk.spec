@@ -20,8 +20,8 @@ Source1:        %{name}-%{version}-vendor.tar.gz
 
 ExclusiveArch:  x86_64
 
-BuildRequires:  cargo >= 1.85
-BuildRequires:  rust >= 1.85
+BuildRequires:  cargo >= 1.95
+BuildRequires:  rust >= 1.95
 BuildRequires:  gcc
 BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
@@ -40,6 +40,8 @@ Requires:       libEGL.so.1()(64bit)
 Requires:       libvulkan.so.1()(64bit)
 Requires:       hicolor-icon-theme
 Requires:       shared-mime-info
+# Recherche des nouvelles versions.
+Requires:       curl
 
 Recommends:     xdg-desktop-portal
 Recommends:     glib2
@@ -108,6 +110,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 * Tue Dec 22 2026 ScanDisk <scandisk@localhost> - 0.6.0-1
 - Windows : nouvel écran Programmes, lancement du désinstalleur après confirmation, puis bilan ; ScanDisk ne supprime lui-même aucun fichier
 - Doublons : après une réanalyse, seuls les fichiers disparus ou modifiés quittent les résultats ; depuis l'écran Doublons, comparaison avec l'autre exemplaire avant une suppression
+- Annonce des nouvelles versions, vérifiée sur GitHub au plus une fois par jour, désactivable dans les réglages
 
 * Mon Dec 21 2026 ScanDisk <scandisk@localhost> - 0.5.1-1
 - Windows : corbeille du compte comptée à part dans le Nettoyage, corbeilles des autres comptes listées à part

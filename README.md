@@ -18,6 +18,7 @@ Current version: **0.6.0** (what's new: `CHANGELOG.md`, or Settings › What's n
 - Programs (Windows): installed programs and the space they use, then their own uninstaller, started after you confirm. ScanDisk then shows the folders left behind and those with a similar name, without deleting anything. Microsoft Store apps are not listed.
 - Migration: copy problems (paths too long, files too large for FAT32, names OneDrive refuses), estimated copy time, then checking the copy (`--verify-copy`).
 - OneDrive "online-only" files counted separately, disk health (SMART) in the sidebar, "Scan with ScanDisk" ("Analyser avec ScanDisk" when installed in French) in the Explorer right-click menu (installed version), `smb://server/share` network shares.
+- **New versions**: ScanDisk automatically checks GitHub at most once a day for new release announcements. You can turn this off in Settings › New versions.
 
 ### Accuracy rules
 
@@ -77,6 +78,8 @@ Required before continuing past the SmartScreen warning on Windows, optional oth
 | Portable version (no install marker; writable folder, or `scandisk-preferences.json` already there) | `scandisk-preferences.json` next to the program |
 
 Earlier versions marked portable mode with a `portable.txt` file and named the preferences `preferences.json`. If `scandisk-preferences.json` is missing and `portable.txt` is present, ScanDisk reads that `preferences.json` next to the program, without deleting it.
+
+The last check for new versions is kept in `avis.json` and `avis.lock`, next to `preferences.json`. In the portable version, these files are named `scandisk-avis.json` and `scandisk-avis.lock`, next to the program.
 
 `sh scripts/test-install-user.sh` checks `install-user.sh` in a throwaway folder: marker added, old preferences copied, existing settings never overwritten.
 
