@@ -22,7 +22,7 @@ Current version: **0.6.0** (what's new: `CHANGELOG.md`, or Settings › What's n
 
 ### Accuracy rules
 
-Two sizes per item (logical and allocated); hard links counted once; symbolic links, junctions and reparse points never followed by default; the scan stays on the same file system, btrfs subvolumes included (`/proc`, `/sys`, `/dev`, `/run` and network mounts are always skipped); OneDrive "on-demand" files never downloaded; access errors counted without stopping the scan. Binary units by default (KiB, MiB, GiB, shown as Kio, Mio, Gio in the French interface), decimal units as an option. Measurements and technical choices are in [`docs/DECISIONS.md`](docs/DECISIONS.md) (in French).
+Two sizes per item (logical and allocated); hard links counted once; symbolic links, junctions and reparse points never followed by default; the scan stays on the same file system, including Btrfs subvolumes mounted under the scanned folder (`/proc`, `/sys`, `/dev`, `/run` and network mounts are always skipped); OneDrive "on-demand" files never downloaded; access errors counted without stopping the scan. Binary units by default (KiB, MiB, GiB, shown as Kio, Mio, Gio in the French interface), decimal units as an option. Measurements and technical choices are in [`docs/DECISIONS.md`](docs/DECISIONS.md) (in French).
 
 A saved scan is for viewing and comparing, not for acting on: moving items to the Recycle Bin is refused from an opened scan, and only files of a disk scanned live can be moved there. A reloaded scan is capped (8 million items, 1 GiB), and the error is reported before any oversized allocation.
 

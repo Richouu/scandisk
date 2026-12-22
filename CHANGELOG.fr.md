@@ -11,15 +11,15 @@ puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 - Doublons : après la réanalyse d'un dossier, les fichiers disparus ou modifiés quittent les résultats. Les autres y restent, et un message conseille de relancer la recherche.
 - Doublons : avant de supprimer un fichier depuis cet écran, ScanDisk vérifie si son contenu est identique à celui de l'autre exemplaire. Il avertit s'ils ne sont plus identiques, si l'autre exemplaire est introuvable ou si la comparaison est impossible.
 - ScanDisk consulte automatiquement GitHub au plus une fois par jour pour signaler les nouvelles versions annoncées. Désactivable dans Réglages › Nouvelles versions.
-- Linux : l'analyse de « / » compte aussi `/home` et les autres sous-volumes btrfs du même disque. Avant, ils étaient laissés de côté et le total était bien trop petit. Un `/home` sur une autre partition reste un lecteur à part.
-- Accueil : « Choisir un dossier… » et « Ouvrir une analyse… » sont maintenant dans la page. Sous Linux, votre dossier personnel est proposé en premier, et « / » s'appelle « Tout le système ».
+- Linux : l'analyse de « / » compte aussi les sous-volumes Btrfs montés sous `/` sur le même système de fichiers, par exemple `/home`. Avant, ils étaient laissés de côté et le total était bien trop petit. Si `/home` est sur un autre système de fichiers, il reste à analyser séparément.
+- Accueil : « Choisir un dossier… » et « Ouvrir une analyse… » sont maintenant dans la page. Sous Linux, votre dossier personnel est proposé en premier, et « / » s'appelle « Système (/) ».
 - Un élément que ScanDisk n'a pas pu lire affiche « — » au lieu de « 0 o », et le résumé indique « total partiel ». Un clic sur le nombre d'éléments inaccessibles ouvre leur liste.
-- Les noms longs sont coupés au milieu : la fin et l'extension restent lisibles. Le chemin complet de l'élément choisi est affiché en bas de la fenêtre, avec un bouton pour le copier.
+- Les noms longs sont coupés au milieu : la fin et l'extension restent lisibles. Le chemin de l'élément choisi s'affiche en bas. Le bouton le copie en entier, même s'il est tronqué à l'écran.
 - La barre de gauche affiche les noms dès l'ouverture dans la plupart des cas. Un bouton la réduit aux icônes ou la déplie.
 - Clavier : l'élément atteint avec Tab est entouré, Maj + F10 ou la touche Menu ouvre le menu du clic droit, et Ctrl + F ouvre la recherche.
 - Dans une petite fenêtre, les filtres et les légendes passent à la ligne au lieu d'être coupés.
 - Quand une analyse ne peut pas commencer, ScanDisk l'explique en une phrase. Le détail technique peut être copié.
-- Le résumé sépare le dossier analysé et le disque entier. L'écran Âge des fichiers s'ouvre sur les fichiers les plus anciens.
+- Le résumé distingue la taille du dossier analysé de l'espace utilisé sur le lecteur. L'écran Âge des fichiers sélectionne d'abord la tranche la plus ancienne qui contient des fichiers.
 - Avec un zoom supérieur à 100 %, la fenêtre pouvait se rouvrir plus grande que l'écran. ScanDisk conserve désormais la taille de la fenêtre à la réouverture. Si la taille enregistrée est trop grande pour l'écran, il la corrige.
 - Windows Server 2016 : l'interface de ScanDisk 0.4.1 à 0.5.1 ne démarrait pas quand `cldapi.dll` était absente. ScanDisk 0.6.0 corrige ce problème et peut aussi afficher l'interface sans carte graphique compatible DirectX 12 sur Server 2016. Windows 10 avant la version 1709 peut rencontrer le même problème de DLL ; le correctif n'y a pas été testé.
 

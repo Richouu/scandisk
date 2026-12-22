@@ -11,15 +11,15 @@ This file is shown as is in Settings › What's new: one "##" heading per versio
 - Duplicates: after a folder is rescanned, files that are gone or have changed leave the results. The others stay, and a message suggests searching again.
 - Duplicates: before deleting a file from this screen, ScanDisk checks whether its contents match the other copy's. It warns you if they are no longer identical, if the other copy can't be found, or if they can't be compared.
 - ScanDisk automatically checks GitHub at most once a day for new release announcements. You can turn this off in Settings › New versions.
-- Linux: scanning "/" now includes `/home` and the other btrfs subvolumes on the same disk. They used to be left out, so the total was far too small. A `/home` on another partition is still a separate drive.
-- Home screen: "Choose a folder…" and "Open a scan…" are now on the page. On Linux, your home folder comes first, and "/" is called "Entire system".
+- Linux: scanning "/" now includes Btrfs subvolumes mounted under `/` on the same file system, such as `/home`. They used to be left out, so the total was far too small. If `/home` is on a different file system, scan it separately.
+- Home screen: "Choose a folder…" and "Open a scan…" are now on the page. On Linux, your home folder comes first, and "/" is called "System (/)".
 - An item ScanDisk couldn't read shows "—" instead of "0 B", and the summary says "partial total". Click the number of inaccessible items to see the list.
-- Long names are shortened in the middle, so the ending and the extension stay readable. The full path of the selected item is shown at the bottom of the window, with a button to copy it.
+- Long names are shortened in the middle, so the ending and the extension stay readable. The selected item's path appears at the bottom. The copy button copies the full path, even if it's shortened on screen.
 - The sidebar shows names from the start in most cases. A button collapses it to icons or expands it.
 - Keyboard: the item reached with Tab is outlined, Shift + F10 or the Menu key opens the right-click menu, and Ctrl + F opens the search.
 - In a small window, filters and legends wrap onto a new line instead of being cut off.
 - When a scan can't start, ScanDisk explains why in one sentence. The technical details can be copied.
-- The summary separates the scanned folder from the whole disk. The file age screen opens on the oldest files.
+- The summary distinguishes the scanned folder's size from the space used on the drive. The File Age screen initially selects the oldest age range that contains files.
 - With a zoom level above 100%, the window could reopen larger than the screen. ScanDisk now preserves the window size when it reopens. If the saved size is too large for the screen, ScanDisk adjusts it.
 - Windows Server 2016: the ScanDisk 0.4.1 through 0.5.1 interface failed to start when `cldapi.dll` was missing. ScanDisk 0.6.0 fixes this and can also display the interface without a DirectX 12–compatible graphics card on Server 2016. Windows 10 versions before 1709 can have the same missing-DLL issue; the fix was not tested on those versions.
 
