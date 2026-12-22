@@ -2871,6 +2871,10 @@ fn errors_button(
     let color = tone.ink(ui.visuals());
     ui.painter().add(crate::view::triangle(center, true, color));
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Ouverte à la souris aussi, la liste est la suite de Tab.
+    if response.clicked() {
+        response.request_focus();
+    }
     let tree = Arc::clone(&session.tree);
     let unread = session.unread.as_deref().unwrap_or_default();
     egui::Popup::from_toggle_button_response(&response)
@@ -5158,6 +5162,18 @@ mod tests {
         h.key(Key::Escape);
         assert!(h.text_center("Montrer dans la liste").is_none());
         h.click(pill.center(), PointerButton::Primary);
+        // Ouverte à la souris, la liste reçoit Tab : bouton de fermeture, puis premier élément.
+        h.key(Key::Tab);
+        h.key(Key::Tab);
+        let focused = h
+            .ctx
+            .memory(egui::Memory::focused)
+            .expect("élément atteint");
+        let row = h.ctx.read_response(focused).expect("ligne").rect;
+        assert!(
+            row.top() > pill.bottom() && row.bottom() < show.y,
+            "{row:?}"
+        );
         h.click(show, PointerButton::Primary);
         assert_eq!(h.session().view.selected, Some(private));
         let texts = h.shown_texts();
@@ -5189,6 +5205,9 @@ mod tests {
         }
         assert_eq!(h.session().view.selected, beta);
         assert_eq!(h.visible_names(), ["Beta", "Gamma.txt", "alpha"]);
+        let (_, types) = h.app.screen_rects[1];
+        h.click(types.center(), PointerButton::Primary);
+        assert_eq!(h.session().tab, Tab::Tree, "clic derrière les nouveautés");
         h.key(Key::Escape);
         assert!(h.app.news.is_none(), "Échap ferme les nouveautés");
         h.frame(vec![]);

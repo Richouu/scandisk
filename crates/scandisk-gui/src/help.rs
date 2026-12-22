@@ -165,7 +165,19 @@ pub fn all() -> News {
 pub fn show(ctx: &egui::Context, news: &News) -> bool {
     let mut open = true;
     let mut close = false;
+    // Ni la souris ni le clavier n'atteignent ce qui est derrière.
+    let behind = egui::Area::new(egui::Id::unique("news-behind"))
+        .order(egui::Order::Middle)
+        .fixed_pos(ctx.content_rect().min)
+        .show(ctx, |ui| {
+            let size = ctx.content_rect().size();
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::CLICK | egui::Sense::DRAG);
+            ui.painter()
+                .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(100));
+        });
+    ctx.memory_mut(|memory| memory.set_modal_layer(behind.response.layer_id));
     egui::Window::new(format!("{} {VERSION}", text::GUI_NEWS_TITLE.get()))
+        .order(egui::Order::Foreground)
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
