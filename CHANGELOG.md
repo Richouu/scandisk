@@ -12,7 +12,7 @@ This file is shown as is in Settings › What's new: one "##" heading per versio
 - Duplicates: before deleting a file from this screen, ScanDisk checks whether its contents match the other copy's. It warns you if they are no longer identical, if the other copy can't be found, or if they can't be compared.
 - ScanDisk automatically checks GitHub at most once a day for new release announcements. You can turn this off in Settings › New versions.
 - Linux: scanning "/" now includes Btrfs subvolumes mounted under `/` on the same file system, such as `/home`. They used to be left out, so the total was far too small. If `/home` is on a different file system, scan it separately.
-- Home screen: "Choose a folder…" and "Open a scan…" are now on the page. On Linux, your home folder comes first, and "/" is called "System (/)".
+- Home screen: "Choose a folder…" and "Open a scan…" are now on the page. On Linux, your home folder comes first, and "/" is called "Whole system".
 - An item ScanDisk couldn't read shows "—" instead of "0 B", and the summary says "partial total". Click the number of inaccessible items to see the list.
 - Long names are shortened in the middle, so the ending and the extension stay readable. The selected item's path appears at the bottom. The copy button copies the full path, even if it's shortened on screen.
 - The sidebar shows names from the start in most cases. A button collapses it to icons or expands it.

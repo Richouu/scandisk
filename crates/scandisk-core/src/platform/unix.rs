@@ -151,16 +151,22 @@ const BTRFS_SUBVOLUME_ROOT: u64 = 256;
 /// Où compter les dossiers du disque btrfs de `walk` visibles à plusieurs endroits sous
 /// `whole`, l'analyse dont `walk` fait partie. `/home` est souvent un sous-volume monté du
 /// même disque que « / », et peut aussi être visible ailleurs : monté deux fois, ou dans le
-/// sous-volume de tête. `cross` : les autres disques sont traversés aussi.
-pub fn shared_places(whole: &Path, walk: &Path, excluded: &[PathBuf], cross: bool) -> Places {
+/// sous-volume de tête. `cross` : les autres disques sont traversés aussi. Renvoie aussi la
+/// place de `walk`.
+pub fn shared_places(
+    whole: &Path,
+    walk: &Path,
+    excluded: &[PathBuf],
+    cross: bool,
+) -> (Places, Place) {
     let Ok(content) = std::fs::read("/proc/self/mountinfo") else {
-        return Places::default();
+        return Default::default();
     };
     let mounts = visible_mounts(&content);
     let subvolume = |path: &Path| entry_id(path).is_some_and(|id| id.index == BTRFS_SUBVOLUME_ROOT);
-    by_folder(places_within(
-        &mounts, whole, walk, excluded, cross, subvolume,
-    ))
+    let places = places_within(&mounts, whole, walk, excluded, cross, subvolume);
+    let place = place_of(&places, walk);
+    (by_folder(places), place)
 }
 
 fn places_within(
@@ -172,14 +178,10 @@ fn places_within(
     subvolume: impl Fn(&Path) -> bool,
 ) -> HashMap<PathBuf, Place> {
     let disk = |path: &Path| holder(mounts, path).map(|(_, mount)| &mount.device);
-    if walk != whole && walk.starts_with(whole) && disk(whole) == disk(walk) {
-        let places = places_under(mounts, whole, excluded, cross, &subvolume);
-        // Un dossier laissé de côté, mais réanalysé à la demande, est lu comme une racine.
-        if place_of(&places, walk) == Place::Counted {
-            return places;
-        }
-    }
-    places_under(mounts, walk, excluded, cross, &subvolume)
+    // Un autre disque, laissé de côté par l'analyse entière, a ses propres sous-volumes.
+    let part = walk.starts_with(whole) && disk(whole) == disk(walk);
+    let root = if part { whole } else { walk };
+    places_under(mounts, root, excluded, cross, subvolume)
 }
 
 /// Montage visible, relevé dans `mountinfo`.
@@ -1801,9 +1803,10 @@ sansnom:x:1001:1001::/srv/sansnom:/bin/sh\n";
         assert_eq!(within("/", "/", "/mnt/tete/@home"), Place::Elsewhere);
         assert_eq!(within("/", "/mnt", "/mnt/tete/@home"), Place::Elsewhere);
         assert_eq!(within("/mnt", "/mnt", "/mnt/tete/@home"), Place::Counted);
-        // Demandé par l'utilisateur : le dossier laissé de côté est lu.
-        let asked = "/mnt/tete/@home";
-        assert_eq!(within("/", asked, asked), Place::Counted);
+        // Un dossier compté ailleurs le reste quand il est réanalysé, sauf analyse à part.
+        let alias = "/mnt/tete/@home";
+        assert_eq!(within("/", alias, alias), Place::Elsewhere);
+        assert_eq!(within(alias, alias, alias), Place::Counted);
         // Un autre disque a ses propres sous-volumes.
         assert_eq!(within("/", "/mnt/usb", "/mnt/usb/@x"), Place::Elsewhere);
     }

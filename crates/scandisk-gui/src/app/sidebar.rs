@@ -258,6 +258,9 @@ fn health_color(verdict: Verdict) -> Color32 {
 /// Infobulle d'un lecteur : point de montage, puis le détail de la santé du disque.
 fn drive_tooltip(volume: &Volume, health: Option<&Health>) -> String {
     let mut tip = volume.mount_point.to_string_lossy().into_owned();
+    if let Some(hint) = crate::home::volume_hint(volume) {
+        tip.push_str(&format!("\n{hint}"));
+    }
     match health {
         Some(Ok(h)) => {
             tip.push_str(&format!(
@@ -555,6 +558,22 @@ mod tests {
     use super::*;
     use scandisk_core::health::{DiskHealth, Unavailable};
     use scandisk_core::platform::VolumeKind;
+
+    /// « Tout le système » dit que les autres disques restent à part.
+    #[test]
+    fn the_whole_system_tells_what_it_leaves_out() {
+        let volume = Volume {
+            mount_point: PathBuf::from("/"),
+            label: "/dev/nvme0n1p2".into(),
+            fs_type: "btrfs".into(),
+            kind: VolumeKind::Fixed,
+            space: None,
+        };
+        assert_eq!(
+            drive_tooltip(&volume, None),
+            format!("/\n{}", text::GUI_WHOLE_SYSTEM_HINT.get())
+        );
+    }
 
     #[test]
     fn drive_tooltip_details_the_disk_health() {

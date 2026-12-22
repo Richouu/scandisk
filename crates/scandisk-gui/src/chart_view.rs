@@ -96,7 +96,7 @@ pub struct ChartView {
     pub(crate) radius: f32,
     /// Zone de la légende et hauteur d'une de ses lignes.
     pub(crate) legend: egui::Rect,
-    /// Case « Tout le disque » au dernier affichage (tests).
+    /// Case « Tout le lecteur » au dernier affichage (tests).
     pub(crate) free_toggle: Option<egui::Rect>,
     legend_row: f32,
     types_cache: Option<TypesCache>,
@@ -195,7 +195,7 @@ impl ChartView {
     ) {
         let can_show_free = disk.is_some() && self.mode == ChartMode::Folders;
         let disk = disk.filter(|_| self.show_free);
-        // Tout le disque : tailles allouées, seules comparables à l'espace du disque (les
+        // Tout le lecteur : tailles allouées, seules comparables à l'espace du disque (les
         // parts font alors exactement sa capacité).
         let disk = disk.filter(|_| self.mode == ChartMode::Folders);
         let opts = if disk.is_some() {
@@ -448,7 +448,7 @@ impl ChartView {
         }
     }
 
-    /// Taille de référence et case « Tout le disque » de l'en-tête.
+    /// Taille de référence et case « Tout le lecteur » de l'en-tête.
     fn basis_and_free_toggle(&mut self, ui: &mut egui::Ui, basis: &str, can_show_free: bool) {
         ui.label(egui::RichText::new(basis).weak());
         self.free_toggle = can_show_free.then(|| {

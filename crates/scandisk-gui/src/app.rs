@@ -2057,45 +2057,55 @@ impl ScanDiskApp {
                         (menu, _) => menu,
                     };
                     let busy = menu.busy();
-                    summary_bar(ui, session, self.display, &mut view_actions);
-                    ui.add_space(8.0);
-                    let tree = Arc::clone(&session.tree);
-                    let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
-                    match session.tab {
-                        Tab::Tree => {
-                            session.view.refresh(&tree, busy, self.display.basis);
-                            // Arborescence à gauche, diagramme à droite ; carte des tailles en
-                            // dessous (séparateur déplaçable) si elle est affichée.
-                            let total = ui.available_height();
-                            let width = ui.available_width();
-                            let top_height = if session.show_treemap {
-                                (total * (1.0 - session.treemap_ratio)).clamp(
-                                    TREE_MIN_HEIGHT,
-                                    (total - TREEMAP_MIN_HEIGHT).max(TREE_MIN_HEIGHT),
-                                )
-                            } else {
-                                total
-                            };
-                            let chart_width = chart_width(width);
-                            // Fort zoom dans une petite fenêtre : la place va au tableau.
-                            let show_chart = session.show_chart && chart_width >= CHART_LEAST;
-                            let tree_width = if show_chart {
-                                (width - chart_width - CHART_GAP).max(0.0)
-                            } else {
-                                width
-                            };
-                            let mut chart_events = Vec::new();
-                            ui.allocate_ui_with_layout(
-                                egui::Vec2::new(width, top_height),
-                                egui::Layout::left_to_right(egui::Align::Min),
-                                |ui| {
-                                    ui.set_height(top_height);
+                    // Fenêtre étroite (fort zoom) : le graphique passe sous le tableau, et toute la
+                    // page défile quand la hauteur manque.
+                    let stacked = session.tab == Tab::Tree
+                        && session.show_chart
+                        && chart_width(ui.available_width()) < CHART_LEAST;
+                    let page_height = ui.available_height();
+                    let mut page = |ui: &mut egui::Ui| {
+                        summary_bar(ui, session, self.display, &mut view_actions);
+                        ui.add_space(8.0);
+                        let tree = Arc::clone(&session.tree);
+                        let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
+                        match session.tab {
+                            Tab::Tree => {
+                                session.view.refresh(&tree, busy, self.display.basis);
+                                // Arborescence à gauche, diagramme à droite ; carte des tailles en
+                                // dessous (séparateur déplaçable) si elle est affichée.
+                                let total = if stacked {
+                                    (page_height - ui.min_rect().height()).max(0.0)
+                                } else {
+                                    ui.available_height()
+                                };
+                                let width = ui.available_width();
+                                let top_height = if session.show_treemap {
+                                    (total * (1.0 - session.treemap_ratio)).clamp(
+                                        TREE_MIN_HEIGHT,
+                                        (total - TREEMAP_MIN_HEIGHT).max(TREE_MIN_HEIGHT),
+                                    )
+                                } else {
+                                    total
+                                };
+                                let show_chart = session.show_chart;
+                                let (tree_size, chart_size) = if show_chart {
+                                    tree_and_chart(width, top_height)
+                                } else {
+                                    (egui::Vec2::new(width, top_height), egui::Vec2::ZERO)
+                                };
+                                let layout = if stacked {
+                                    egui::Layout::top_down(egui::Align::Min)
+                                } else {
+                                    egui::Layout::left_to_right(egui::Align::Min)
+                                };
+                                let mut chart_events = Vec::new();
+                                let mut tree_and_chart = |ui: &mut egui::Ui| {
                                     ui.allocate_ui_with_layout(
-                                        egui::Vec2::new(tree_width, top_height),
+                                        tree_size,
                                         egui::Layout::top_down(egui::Align::Min),
                                         |ui| {
-                                            ui.set_width(tree_width);
-                                            ui.set_height(top_height);
+                                            ui.set_width(tree_size.x);
+                                            ui.set_height(tree_size.y);
                                             session.view.show(
                                                 ui,
                                                 &tree,
@@ -2109,11 +2119,11 @@ impl ScanDiskApp {
                                     if show_chart {
                                         ui.separator();
                                         ui.allocate_ui_with_layout(
-                                            egui::Vec2::new(chart_width, top_height),
+                                            chart_size,
                                             egui::Layout::top_down(egui::Align::Min),
                                             |ui| {
-                                                ui.set_width(chart_width);
-                                                ui.set_height(top_height);
+                                                ui.set_width(chart_size.x);
+                                                ui.set_height(chart_size.y);
                                                 let folder =
                                                     chart_folder(&tree, session.view.selected);
                                                 let disk = session
@@ -2145,79 +2155,115 @@ impl ScanDiskApp {
                                             },
                                         );
                                     }
-                                },
-                            );
-                            for ChartEvent::Select(id) in chart_events {
-                                session.view.focus(&tree, id);
-                            }
-                            if session.show_treemap {
-                                splitter(ui, &mut session.treemap_ratio, total);
-                                let mut events = Vec::new();
-                                session.treemap.show(
-                                    ui,
-                                    &tree,
-                                    self.display,
-                                    session.view.selected,
-                                    menu,
-                                    &mut view_actions,
-                                    &mut events,
+                                };
+                                ui.allocate_ui_with_layout(
+                                    egui::Vec2::new(width, top_height),
+                                    layout,
+                                    |ui| {
+                                        ui.set_min_height(top_height);
+                                        tree_and_chart(ui);
+                                    },
                                 );
-                                for event in events {
-                                    match event {
-                                        TreemapEvent::Select(id) => session.view.focus(&tree, id),
-                                        TreemapEvent::Zoom(id) => session.treemap.set_root(id),
+                                for ChartEvent::Select(id) in chart_events {
+                                    session.view.focus(&tree, id);
+                                }
+                                if session.show_treemap {
+                                    splitter(ui, &mut session.treemap_ratio, total);
+                                    let mut events = Vec::new();
+                                    let mut size = ui.available_size();
+                                    if stacked {
+                                        size.y = (total - top_height).max(TREEMAP_MIN_HEIGHT);
+                                    }
+                                    ui.allocate_ui(size, |ui| {
+                                        session.treemap.show(
+                                            ui,
+                                            &tree,
+                                            self.display,
+                                            session.view.selected,
+                                            menu,
+                                            &mut view_actions,
+                                            &mut events,
+                                        );
+                                    });
+                                    for event in events {
+                                        match event {
+                                            TreemapEvent::Select(id) => {
+                                                session.view.focus(&tree, id)
+                                            }
+                                            TreemapEvent::Zoom(id) => session.treemap.set_root(id),
+                                        }
                                     }
                                 }
                             }
+                            Tab::Ages => {
+                                session
+                                    .ages
+                                    .show(ui, &tree, self.display, menu, &mut view_actions);
+                            }
+                            Tab::Changes => {
+                                session
+                                    .changes
+                                    .show(ui, &tree, self.display, &mut view_actions);
+                            }
+                            Tab::Duplicates => {
+                                session.duplicates.show(
+                                    ui,
+                                    &tree,
+                                    self.display,
+                                    menu,
+                                    &mut view_actions,
+                                );
+                            }
+                            Tab::Search => {
+                                session.search.show(
+                                    ui,
+                                    &tree,
+                                    self.display,
+                                    menu,
+                                    &mut view_actions,
+                                );
+                            }
+                            Tab::Types => {
+                                session.types.show(
+                                    ui,
+                                    &tree,
+                                    self.display,
+                                    menu,
+                                    &mut view_actions,
+                                );
+                            }
+                            Tab::Migration => {
+                                session.migration.show(
+                                    ui,
+                                    &tree,
+                                    self.display,
+                                    crate::migration_view::Settings {
+                                        rates: [self.prefs.copy_usb, self.prefs.copy_network],
+                                        scan: &self.options,
+                                    },
+                                    menu,
+                                    &mut view_actions,
+                                );
+                            }
+                            Tab::Cleanup => {
+                                session.cleanup.show(
+                                    ui,
+                                    &tree,
+                                    self.display,
+                                    menu,
+                                    &mut view_actions,
+                                );
+                            }
+                            Tab::Reports => {}
                         }
-                        Tab::Ages => {
-                            session
-                                .ages
-                                .show(ui, &tree, self.display, menu, &mut view_actions);
-                        }
-                        Tab::Changes => {
-                            session
-                                .changes
-                                .show(ui, &tree, self.display, &mut view_actions);
-                        }
-                        Tab::Duplicates => {
-                            session.duplicates.show(
-                                ui,
-                                &tree,
-                                self.display,
-                                menu,
-                                &mut view_actions,
-                            );
-                        }
-                        Tab::Search => {
-                            session
-                                .search
-                                .show(ui, &tree, self.display, menu, &mut view_actions);
-                        }
-                        Tab::Types => {
-                            session
-                                .types
-                                .show(ui, &tree, self.display, menu, &mut view_actions);
-                        }
-                        Tab::Migration => {
-                            session.migration.show(
-                                ui,
-                                &tree,
-                                self.display,
-                                crate::migration_view::Settings {
-                                    rates: [self.prefs.copy_usb, self.prefs.copy_network],
-                                    scan: &self.options,
-                                },
-                                menu,
-                                &mut view_actions,
-                            );
-                        }
-                        Tab::Cleanup => {
-                            session
-                                .cleanup
-                                .show(ui, &tree, self.display, menu, &mut view_actions);
-                        }
-                        Tab::Reports => {}
+                    };
+                    if stacked {
+                        egui::ScrollArea::vertical()
+                            .id_salt("tree-and-chart")
+                            .auto_shrink([false, false])
+                            .show(ui, page);
+                    } else {
+                        page(ui);
                     }
                 }
                 None => {
@@ -2411,8 +2457,8 @@ const CHART_GAP: f32 = 16.0;
 /// Plus petite largeur du diagramme quand il cède de la place au tableau.
 const CHART_MIN_WIDTH: f32 = 280.0;
 
-/// Largeur sous laquelle le diagramme n'est plus lisible, et n'est pas dessiné.
-const CHART_LEAST: f32 = 120.0;
+/// Largeur sous laquelle le diagramme n'est plus lisible à côté du tableau : il passe dessous.
+const CHART_LEAST: f32 = 200.0;
 
 /// Largeur du diagramme : un peu moins de la moitié de la fenêtre, réduite jusqu'à
 /// `CHART_MIN_WIDTH` pour laisser au tableau ses colonnes obligatoires et un nom lisible, et
@@ -2424,6 +2470,27 @@ fn chart_width(width: f32) -> f32 {
         .min(width - CHART_GAP - crate::view::comfortable_width())
         .max(CHART_MIN_WIDTH)
         .min((width - CHART_GAP - crate::view::TABLE_MIN).max(0.0))
+}
+
+/// Hauteur du diagramme sous le tableau : son en-tête, l'anneau et quelques lignes de légende.
+const CHART_MIN_HEIGHT: f32 = 260.0;
+
+/// Place du tableau et du diagramme : côte à côte, ou l'un sous l'autre dans une fenêtre étroite
+/// (fort zoom).
+fn tree_and_chart(width: f32, height: f32) -> (egui::Vec2, egui::Vec2) {
+    let chart = chart_width(width);
+    if chart >= CHART_LEAST {
+        let tree = (width - chart - CHART_GAP).max(0.0);
+        return (
+            egui::Vec2::new(tree, height),
+            egui::Vec2::new(chart, height),
+        );
+    }
+    let half = (height - CHART_GAP) / 2.0;
+    (
+        egui::Vec2::new(width, half.max(TREE_MIN_HEIGHT)),
+        egui::Vec2::new(width, half.max(CHART_MIN_HEIGHT)),
+    )
 }
 
 /// Dossier détaillé par le diagramme : la sélection si c'est un dossier, sinon le dossier
@@ -2593,6 +2660,9 @@ fn segment_widths(segments: &[(Segment, u64)], width: f32) -> Vec<f32> {
         .collect()
 }
 
+/// Place gardée au chemin du dossier analysé, dans le résumé, avant de passer à deux lignes.
+const PATH_LEAST: f32 = 60.0;
+
 /// Résumé d'une analyse : dossier analysé (taille, chemin, contenu, éléments inaccessibles),
 /// puis le disque entier avec sa barre d'occupation et sa légende.
 fn summary_bar(
@@ -2655,53 +2725,73 @@ fn summary_bar(
         text::GUI_SUM_FOLDER_TITLE.get()
     };
     ui.label(egui::RichText::new(title).small().weak());
-    ui.allocate_ui_with_layout(
-        egui::Vec2::new(ui.available_width(), 24.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
+    let galley = |ui: &egui::Ui, text: egui::RichText, style: egui::TextStyle| {
+        let extend = Some(egui::TextWrapMode::Extend);
+        egui::WidgetText::from(text).into_galley(ui, extend, f32::INFINITY, style)
+    };
+    let size = egui::RichText::new(folder_size(key)).size(style::KEY_SIZE);
+    let size = galley(ui, size.strong(), egui::TextStyle::Body);
+    let partial = (errors > 0 && !busy).then(|| {
+        let partial = egui::RichText::new(text::GUI_SUM_PARTIAL.get()).color(warning);
+        galley(ui, partial, egui::TextStyle::Small)
+    });
+    let counts = egui::RichText::new(format!(
+        "{} {} · {} {}",
+        format::count(files),
+        text::plural(files, &text::FILE_ONE, &text::GUI_SUM_FILES_LOWER),
+        format::count(dirs),
+        text::plural(dirs, &text::DIR_ONE, &text::GUI_SUM_DIRS_LOWER)
+    ));
+    let counts = galley(ui, counts, egui::TextStyle::Body);
+    let reserved = partial.as_ref().map_or(0.0, |galley| galley.size().x + 8.0)
+        + if busy { 140.0 } else { 0.0 };
+    let pill = if errors > 0 {
+        errors_width(ui, session, errors) + 8.0
+    } else {
+        0.0
+    };
+    // Fenêtre étroite : les nombres passent à la ligne au lieu de recouvrir le chemin.
+    let needed = size.size().x + PATH_LEAST + reserved + counts.size().x + pill + 16.0;
+    let two_lines = needed > ui.available_width();
+    let left = |ui: &mut egui::Ui| {
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.label(size).on_hover_text(format!(
+                "{} {}",
+                text::GUI_SUM_ALLOCATED_HINT.get(),
+                folder_size(allocated)
+            ));
+            let weak = ui.visuals().weak_text_color();
+            let room = ui.available_width() - reserved;
+            elided_label(ui, &root_path, weak, room);
+            if let Some(partial) = partial {
+                ui.label(partial)
+                    .on_hover_text(text::GUI_SUM_PARTIAL_HINT.get());
+            }
+            if busy {
+                ui.spinner();
+                ui.label(egui::RichText::new(text::GUI_SUM_SCANNING.get()).weak());
+            }
+        });
+    };
+    let line = egui::Vec2::new(ui.available_width(), 24.0);
+    if two_lines {
+        ui.allocate_ui(line, left);
+        ui.horizontal(|ui| {
+            ui.label(counts);
             if errors > 0 {
                 errors_button(ui, session, errors, actions);
             }
-            ui.label(format!(
-                "{} {} · {} {}",
-                format::count(files),
-                text::plural(files, &text::FILE_ONE, &text::GUI_SUM_FILES_LOWER),
-                format::count(dirs),
-                text::plural(dirs, &text::DIR_ONE, &text::GUI_SUM_DIRS_LOWER)
-            ));
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                let size = egui::RichText::new(folder_size(key)).size(style::KEY_SIZE);
-                ui.label(size.strong()).on_hover_text(format!(
-                    "{} {}",
-                    text::GUI_SUM_ALLOCATED_HINT.get(),
-                    folder_size(allocated)
-                ));
-                let partial = (errors > 0 && !busy).then(|| {
-                    egui::WidgetText::from(
-                        egui::RichText::new(text::GUI_SUM_PARTIAL.get()).color(warning),
-                    )
-                    .into_galley(
-                        ui,
-                        Some(egui::TextWrapMode::Extend),
-                        f32::INFINITY,
-                        egui::TextStyle::Small,
-                    )
-                });
-                let reserved = partial.as_ref().map_or(0.0, |galley| galley.size().x + 8.0);
-                let weak = ui.visuals().weak_text_color();
-                let room = ui.available_width() - reserved - if busy { 140.0 } else { 0.0 };
-                elided_label(ui, &root_path, weak, room);
-                if let Some(partial) = partial {
-                    ui.label(partial)
-                        .on_hover_text(text::GUI_SUM_PARTIAL_HINT.get());
-                }
-                if busy {
-                    ui.spinner();
-                    ui.label(egui::RichText::new(text::GUI_SUM_SCANNING.get()).weak());
-                }
-            });
-        },
-    );
+        });
+    } else {
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(line, layout, |ui| {
+            if errors > 0 {
+                errors_button(ui, session, errors, actions);
+            }
+            ui.label(counts);
+            left(ui);
+        });
+    }
     ui.add_space(4.0);
 
     // Barre d'occupation : taille allouée, comme la place réelle sur le disque.
@@ -2840,6 +2930,22 @@ fn summary_bar(
     }
 }
 
+/// Texte de la pastille « 3 éléments inaccessibles ».
+fn errors_label(errors: u64) -> String {
+    format!(
+        "{} {}",
+        format::count(errors),
+        text::plural(errors, &text::GUI_SUM_ERROR_ONE, &text::GUI_SUM_ERROR_MANY)
+    )
+}
+
+/// Largeur de cette pastille, avec sa flèche quand la liste existe.
+fn errors_width(ui: &egui::Ui, session: &Session, errors: u64) -> f32 {
+    let listed = session.unread.is_some() && session.job.is_none();
+    let arrow = if listed { 14.0 } else { 0.0 };
+    crate::view::badge_width(ui.painter(), &errors_label(errors)) + arrow
+}
+
 /// Pastille « 3 éléments inaccessibles », et leur liste quand on la choisit.
 fn errors_button(
     ui: &mut egui::Ui,
@@ -2847,14 +2953,9 @@ fn errors_button(
     errors: u64,
     actions: &mut Vec<ViewAction>,
 ) {
-    let label = format!(
-        "{} {}",
-        format::count(errors),
-        text::plural(errors, &text::GUI_SUM_ERROR_ONE, &text::GUI_SUM_ERROR_MANY)
-    );
+    let label = errors_label(errors);
     let listed = session.unread.is_some() && session.job.is_none();
-    let arrow = if listed { 14.0 } else { 0.0 };
-    let width = crate::view::badge_width(ui.painter(), &label) + arrow;
+    let width = errors_width(ui, session, errors);
     let sense = if listed {
         egui::Sense::click()
     } else {
@@ -3260,10 +3361,15 @@ mod tests {
 
         /// Centre du texte affiché `label` (dernier trouvé), s'il est à l'écran.
         fn text_center(&mut self, label: &str) -> Option<Pos2> {
-            fn find(shape: &egui::Shape, label: &str, out: &mut Option<Pos2>) {
+            self.text_rect(label).map(|rect| rect.center())
+        }
+
+        /// Rectangle du texte affiché `label` (dernier trouvé).
+        fn text_rect(&mut self, label: &str) -> Option<Rect> {
+            fn find(shape: &egui::Shape, label: &str, out: &mut Option<Rect>) {
                 match shape {
                     egui::Shape::Text(text) if text.galley.text() == label => {
-                        *out = Some(text.pos + text.galley.rect.center().to_vec2());
+                        *out = Some(text.galley.rect.translate(text.pos.to_vec2()));
                     }
                     egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| find(s, label, out)),
                     _ => {}
@@ -3668,7 +3774,7 @@ mod tests {
         assert!(!kinds(&h).contains(&SliceKind::Free));
         assert!(!kinds(&h).contains(&SliceKind::Unscanned));
 
-        // « Tout le disque » : tailles allouées, pour que les parts fassent le disque.
+        // « Tout le lecteur » : tailles allouées, pour que les parts fassent le disque.
         h.app.session.as_mut().expect("session").chart.show_free = true;
         h.frame(vec![]);
         let sum: u64 = h.session().chart.placed.iter().map(|p| p.size).sum();
@@ -5023,7 +5129,7 @@ mod tests {
         h.frame(vec![]);
         h.frame(vec![]);
         let chart = &h.session().chart;
-        let toggle = chart.free_toggle.expect("case « Tout le disque »");
+        let toggle = chart.free_toggle.expect("case « Tout le lecteur »");
         assert!(toggle.right() <= h.size.x, "{toggle:?}");
         assert!(chart.legend.right() <= h.size.x, "{:?}", chart.legend);
         assert!(
@@ -5086,7 +5192,7 @@ mod tests {
     }
 
     /// Accueil sous Linux : le dossier personnel d'abord, son bouton a le clavier, et « / »
-    /// s'appelle « Système (/) ».
+    /// s'appelle « Tout le système », avec son chemin dessous.
     #[test]
     fn home_offers_the_partage_first() {
         let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
@@ -5113,7 +5219,7 @@ mod tests {
             "Analyser",
             "Choisir un dossier…",
             "Ouvrir une analyse…",
-            "Système (/)",
+            "Tout le système",
             "/ · Disque · /dev/nvme0n1p2 · btrfs",
             "Actualiser",
         ] {
@@ -5151,7 +5257,28 @@ mod tests {
         session.lock().mark_unreadable(private);
         session.tree_changed();
         h.frame(vec![]);
-        assert!(h.text_center("total partiel").is_some());
+        // Dans une fenêtre étroite, le résumé passe à la ligne sans rien recouvrir.
+        for width in [507.0, 600.0, 700.0, 760.0, 900.0, 1100.0] {
+            h.size.x = width;
+            h.frame(vec![]);
+            let counts = {
+                let tree = h.session().lock();
+                format!(
+                    "{} fichiers · {} dossiers",
+                    tree.root().files,
+                    tree.root().dirs
+                )
+            };
+            let counts = h.text_rect(&counts).expect("nombres");
+            let partial = h.text_rect("total partiel").expect("total partiel");
+            let pill = h.session().errors_rect;
+            assert!(
+                !partial.intersects(counts),
+                "{width} : {partial:?} {counts:?}"
+            );
+            assert!(!pill.intersects(counts), "{width} : {pill:?} {counts:?}");
+            assert!(pill.right() <= width, "{width} : {pill:?}");
+        }
         let pill = h.session().errors_rect;
         h.click(pill.center(), PointerButton::Primary);
         let path = dir.join("Beta").join("inner").join("prive");
@@ -5334,6 +5461,58 @@ mod tests {
         h.frame(vec![]);
         assert_eq!(h.session().view.sort, Column::Percent);
         assert_eq!(h.cut_texts(), Vec::<String>::new());
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Plus petite fenêtre à 150 % : le graphique demandé est sous le tableau, atteint en
+    /// défilant, et le tableau garde ses colonnes.
+    #[test]
+    fn the_chart_stays_reachable_in_the_smallest_window_at_150_percent() {
+        let dir = sample_dir("graphique-dessous");
+        for names in [false, true] {
+            let mut h = Harness::new(&dir);
+            style::apply(&h.ctx);
+            h.size = Vec2::new(760.0, 420.0) / 1.5;
+            h.app.prefs.sidebar_names = Some(names);
+            assert!(h.session().show_chart);
+            for _ in 0..4 {
+                h.frame(vec![]);
+            }
+            let screen = Rect::from_min_size(Pos2::ZERO, h.size);
+            let row = h.row_rect("Beta");
+            let below = h.session().chart.center;
+            assert!(
+                below.y > row.bottom(),
+                "graphique sous le tableau : {below:?}"
+            );
+            let wheel = |h: &mut Harness| {
+                let pos = Pos2::new(h.size.x / 2.0, h.size.y - 80.0);
+                h.frame(vec![
+                    Event::PointerMoved(pos),
+                    Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: Vec2::new(0.0, -100.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]);
+            };
+            for map in [false, true] {
+                h.app.session.as_mut().expect("session").show_treemap = map;
+                let (mut ring, mut legend, mut tile) = (false, false, false);
+                for _ in 0..40 {
+                    wheel(&mut h);
+                    let (beta, session) = (h.id_of("Beta"), h.session());
+                    ring |= screen.contains(session.chart.center);
+                    legend |= screen.contains(session.chart.legend.center());
+                    let rect = session.treemap.tile_rect(beta);
+                    tile |= map && rect.is_some_and(|r| screen.contains(r.center()));
+                }
+                assert!(ring && legend, "{:?}", h.session().chart.center);
+                assert_eq!(tile, map, "carte des tailles");
+            }
+        }
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

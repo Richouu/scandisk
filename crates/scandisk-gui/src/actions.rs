@@ -243,7 +243,10 @@ pub fn open_target(
         .map_err(|_| text::GUI_TRASH_CHANGED.get())?
         .tree;
         let now = fresh.get(NodeId::ROOT);
-        if (now.logical, now.files, now.dirs) != (node.logical, node.files, node.dirs) {
+        // Compté ailleurs : ce qui partirait n'est pas ce qui est affiché.
+        let elsewhere = now.flags.contains(NodeFlags::SKIPPED);
+        if elsewhere || (now.logical, now.files, now.dirs) != (node.logical, node.files, node.dirs)
+        {
             return Err(text::GUI_TRASH_CHANGED.get());
         }
     }

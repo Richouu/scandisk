@@ -12,7 +12,7 @@ puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 - Doublons : avant de supprimer un fichier depuis cet écran, ScanDisk vérifie si son contenu est identique à celui de l'autre exemplaire. Il avertit s'ils ne sont plus identiques, si l'autre exemplaire est introuvable ou si la comparaison est impossible.
 - ScanDisk consulte automatiquement GitHub au plus une fois par jour pour signaler les nouvelles versions annoncées. Désactivable dans Réglages › Nouvelles versions.
 - Linux : l'analyse de « / » compte aussi les sous-volumes Btrfs montés sous `/` sur le même système de fichiers, par exemple `/home`. Avant, ils étaient laissés de côté et le total était bien trop petit. Si `/home` est sur un autre système de fichiers, il reste à analyser séparément.
-- Accueil : « Choisir un dossier… » et « Ouvrir une analyse… » sont maintenant dans la page. Sous Linux, votre dossier personnel est proposé en premier, et « / » s'appelle « Système (/) ».
+- Accueil : « Choisir un dossier… » et « Ouvrir une analyse… » sont maintenant dans la page. Sous Linux, votre dossier personnel est proposé en premier, et « / » s'appelle « Tout le système ».
 - Un élément que ScanDisk n'a pas pu lire affiche « — » au lieu de « 0 o », et le résumé indique « total partiel ». Un clic sur le nombre d'éléments inaccessibles ouvre leur liste.
 - Les noms longs sont coupés au milieu : la fin et l'extension restent lisibles. Le chemin de l'élément choisi s'affiche en bas. Le bouton le copie en entier, même s'il est tronqué à l'écran.
 - La barre de gauche affiche les noms dès l'ouverture dans la plupart des cas. Un bouton la réduit aux icônes ou la déplie.

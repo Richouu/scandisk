@@ -42,8 +42,8 @@ use windows_sys::Win32::System::Ioctl::{
 };
 
 use super::{
-    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, NoRecycleBin, Places,
-    ScreenRect, Space, TrashError, Volume, VolumeKind, no_recycle_reason, round_up,
+    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, NoRecycleBin, Place,
+    Places, ScreenRect, Space, TrashError, Volume, VolumeKind, no_recycle_reason, round_up,
 };
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
@@ -362,8 +362,13 @@ pub fn mount_table() -> MountTable {
 }
 
 /// Sous-volumes btrfs : sans objet sous Windows.
-pub fn shared_places(_whole: &Path, _walk: &Path, _excluded: &[PathBuf], _cross: bool) -> Places {
-    Places::default()
+pub fn shared_places(
+    _whole: &Path,
+    _walk: &Path,
+    _excluded: &[PathBuf],
+    _cross: bool,
+) -> (Places, Place) {
+    Default::default()
 }
 
 // Types de lecteurs renvoyés par `GetDriveTypeW` (valeurs documentées, `winbase.h`).

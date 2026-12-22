@@ -53,6 +53,11 @@ pub(crate) fn volume_name(volume: &Volume) -> String {
     }
 }
 
+/// Ce que « Tout le système » ne comprend pas.
+pub(crate) fn volume_hint(volume: &Volume) -> Option<&'static str> {
+    (volume.mount_point == Path::new("/")).then(|| text::GUI_WHOLE_SYSTEM_HINT.get())
+}
+
 /// Points de montage d'un même périphérique (sous-volumes btrfs, montages liés…) :
 /// une seule carte, les autres chemins en pastilles cliquables.
 pub(crate) struct Group<'a> {
@@ -372,8 +377,13 @@ fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, width: f32) -> Opti
         }
     }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let mut tip = Vec::new();
     if cut {
-        response.on_hover_text(format!("{name}\n{detail}"));
+        tip.push(format!("{name}\n{detail}"));
+    }
+    tip.extend(volume_hint(volume).map(str::to_owned));
+    if !tip.is_empty() {
+        response.on_hover_text(tip.join("\n"));
     }
     chosen
 }

@@ -287,7 +287,11 @@ pub static GUI_HOME_PERSONAL_DETAIL: Tr = Tr::new(
     "your documents, pictures and downloads",
 );
 pub static GUI_HOME_SCAN: Tr = Tr::new("Analyser", "Scan");
-pub static GUI_WHOLE_SYSTEM: Tr = Tr::new("Système (/)", "System (/)");
+pub static GUI_WHOLE_SYSTEM: Tr = Tr::new("Tout le système", "Whole system");
+pub static GUI_WHOLE_SYSTEM_HINT: Tr = Tr::new(
+    "Les autres disques, partitions et emplacements réseau s'analysent à part.",
+    "Other disks, partitions and network locations are scanned separately.",
+);
 pub static GUI_HOME_REFRESH: Tr = Tr::new("Actualiser", "Refresh");
 pub static GUI_HOME_LOADING: Tr = Tr::new("Recherche des lecteurs…", "Looking for drives…");
 pub static GUI_HOME_NONE: Tr = Tr::new(
@@ -655,7 +659,7 @@ pub static GUI_TREEMAP_WAIT: Tr = Tr::new(
 pub static GUI_CHART_TOGGLE: Tr = Tr::new("Diagramme", "Chart");
 pub static GUI_CHART_LOGICAL: Tr = Tr::new("(taille)", "(size)");
 pub static GUI_CHART_ALLOCATED: Tr = Tr::new("(taille allouée)", "(allocated size)");
-pub static GUI_CHART_SHOW_FREE: Tr = Tr::new("Tout le disque", "Whole disk");
+pub static GUI_CHART_SHOW_FREE: Tr = Tr::new("Tout le lecteur", "Whole drive");
 pub static GUI_CHART_UNSCANNED: Tr = Tr::new("Non analysé", "Not scanned");
 pub static GUI_CHART_UNSCANNED_HINT: Tr = Tr::new(
     "Espace occupé que l'analyse n'a pas parcouru : autres points de montage\nou sous-volumes, dossiers inaccessibles, fichiers système du disque.",

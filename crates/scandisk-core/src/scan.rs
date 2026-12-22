@@ -40,7 +40,8 @@ pub struct ScanOptions {
     /// Dossiers jamais parcourus (par défaut `/proc`, `/sys`, `/dev`, `/run` sous Linux).
     pub excluded: Vec<PathBuf>,
     /// Analyse dont ce dossier fait partie (chemin réel de sa racine), pour en réanalyser une
-    /// partie sans recompter un sous-volume btrfs déjà compté ailleurs. `None` : analyse à part.
+    /// partie sans recompter un sous-volume btrfs déjà compté ailleurs : la racine de l'arbre
+    /// porte alors `SKIPPED`. `None` : analyse à part.
     pub whole: Option<PathBuf>,
     /// Nombre de threads de travail (0 = nombre de cœurs).
     pub threads: usize,
@@ -170,6 +171,19 @@ pub(crate) fn run(
     {
         return;
     }
+    let (places, place) = platform::shared_places(
+        options.whole.as_deref().unwrap_or(&root.walk),
+        &root.walk,
+        &options.excluded,
+        options.cross_mounts,
+    );
+    if place != Place::Counted {
+        let mut tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
+        tree.add_flags(NodeId::ROOT, NodeFlags::SKIPPED);
+        if place == Place::Elsewhere {
+            return;
+        }
+    }
     let ctx = Ctx {
         tree,
         options,
@@ -177,12 +191,7 @@ pub(crate) fn run(
         progress,
         volume: VolumeCtx::for_root(&root.walk),
         mounts: platform::mount_table(),
-        places: platform::shared_places(
-            options.whole.as_deref().unwrap_or(&root.walk),
-            &root.walk,
-            &options.excluded,
-            options.cross_mounts,
-        ),
+        places,
         seen_files: Mutex::new(HashSet::new()),
         seen_dirs: Mutex::new(HashSet::new()),
     };
@@ -196,7 +205,7 @@ pub(crate) fn run(
         }
     }
     let walk = root.walk;
-    let job = || rayon::scope(|s| scan_dir(s, &ctx, NodeId::ROOT, walk, dev, Place::Counted));
+    let job = || rayon::scope(|s| scan_dir(s, &ctx, NodeId::ROOT, walk, dev, place));
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(options.threads)
         .thread_name(|i| format!("scandisk-{i}"))
@@ -300,7 +309,8 @@ fn scan_dir<'s>(
     }) {
         for entry in made {
             match entry {
-                Ok((node, descend)) => batch.push(node, descend),
+                Ok(Some((node, descend))) => batch.push(node, descend),
+                Ok(None) => {}
                 Err(_) => {
                     ctx.progress.add_error();
                     batch.error = true;
@@ -443,35 +453,31 @@ impl Ctx<'_> {
     }
 
     /// Construit le nœud d'une entrée ; renvoie aussi le dossier à parcourir, s'il y a lieu.
-    fn make_node(&self, entry: &DirEntry, parent: Parent<'_>) -> (Node, Option<Descent>) {
+    /// `None` : fichier d'un dossier seulement traversé, compté à un autre endroit.
+    fn make_node(&self, entry: &DirEntry, parent: Parent<'_>) -> Option<(Node, Option<Descent>)> {
         let name = entry.file_name().into_boxed_os_str();
         let Ok(file_type) = entry.file_type() else {
-            return (self.error_node(name, false), None);
+            return Some((self.error_node(name, false), None));
         };
-        let elsewhere = !file_type.is_dir() && parent.elsewhere(&name);
-        if file_type.is_symlink() && !elsewhere {
-            return self.link_node(entry, name, parent);
+        let mut flags = NodeFlags::empty();
+        if !file_type.is_dir() && parent.elsewhere(&name) {
+            if parent.place != Place::Counted {
+                return None;
+            }
+            // Fichier monté sur un autre : le même, comme un lien dur.
+            flags = NodeFlags::HARDLINK_DUP;
+        }
+        if file_type.is_symlink() {
+            return Some(self.link_node(entry, name, parent));
         }
         let Ok(meta) = entry.metadata() else {
-            return (self.error_node(name, file_type.is_dir()), None);
+            return Some((self.error_node(name, file_type.is_dir()), None));
         };
-        if elsewhere {
-            let mut flags = NodeFlags::SKIPPED;
-            if file_type.is_symlink() {
-                flags.insert(NodeFlags::LINK);
-            }
-            let mut node = Node::new(name, flags);
-            node.modified = platform::modified_secs(&meta).unwrap_or(Node::UNKNOWN_TIME);
-            return (node, None);
-        }
-        if file_type.is_dir() {
-            self.dir_node(entry.path(), name, &meta, parent, NodeFlags::empty())
+        Some(if file_type.is_dir() {
+            self.dir_node(entry.path(), name, &meta, parent, flags)
         } else {
-            (
-                self.file_node(entry, name, &meta, false, NodeFlags::empty()),
-                None,
-            )
-        }
+            (self.file_node(entry, name, &meta, false, flags), None)
+        })
     }
 
     fn error_node(&self, name: Box<std::ffi::OsStr>, is_dir: bool) -> Node {
@@ -540,7 +546,7 @@ impl Ctx<'_> {
         let descend = place != Place::Elsewhere
             && !excluded
             && (!other_disk || (self.options.cross_mounts && !network));
-        if !descend {
+        if !descend || place == Place::Crossed {
             flags.insert(NodeFlags::SKIPPED);
         }
         let descend =
