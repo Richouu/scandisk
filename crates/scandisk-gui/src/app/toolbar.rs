@@ -140,6 +140,8 @@ impl ScanDiskApp {
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .width(SETTINGS_WIDTH)
             .show(|ui| {
+                // Sans cela, egui coupe le menu à 400 points même dans une grande fenêtre.
+                ui.set_max_height(height);
                 egui::ScrollArea::vertical()
                     .max_height(height)
                     .show(ui, |ui| {

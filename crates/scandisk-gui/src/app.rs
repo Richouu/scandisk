@@ -4484,6 +4484,15 @@ mod tests {
     fn every_setting_stays_reachable_in_a_small_window() {
         let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
         let dir = sample_dir("petits-reglages");
+        let mut h = Harness::new(&dir);
+        style::apply(&h.ctx);
+        h.frame(vec![]);
+        let settings = h.text_center(text::GUI_TB_SETTINGS.get()).expect("bouton");
+        h.click(settings, PointerButton::Primary);
+        h.frame(vec![]);
+        let news = h.text_center(text::GUI_RB_NEWS.get()).expect("Nouveautés");
+        h.click(news, PointerButton::Primary);
+        assert!(h.app.news.is_some(), "grande fenêtre : rien à faire défiler");
         for scale in [1.0, style::ZOOM_MAX] {
             let mut h = Harness::new(&dir);
             let settings = h.text_center(text::GUI_TB_SETTINGS.get()).expect("bouton");
