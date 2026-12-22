@@ -231,6 +231,7 @@ pub fn open_target(
     if node.is_dir() && !node.flags.contains(NodeFlags::LINK) {
         let options = ScanOptions {
             fast_ntfs: false,
+            whole: tree.root_real().map(Path::to_path_buf),
             ..options.clone()
         };
         let fresh = scan(

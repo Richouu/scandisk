@@ -5,7 +5,6 @@
 //! l'`unsafe` (appels FFI Win32).
 #![allow(unsafe_code)]
 
-use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs::{DirEntry, Metadata};
 use std::os::windows::ffi::OsStrExt;
@@ -43,7 +42,7 @@ use windows_sys::Win32::System::Ioctl::{
 };
 
 use super::{
-    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, NoRecycleBin,
+    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, NoRecycleBin, Places,
     ScreenRect, Space, TrashError, Volume, VolumeKind, no_recycle_reason, round_up,
 };
 use crate::health::{self, Health, Unavailable};
@@ -363,8 +362,8 @@ pub fn mount_table() -> MountTable {
 }
 
 /// Sous-volumes btrfs : sans objet sous Windows.
-pub fn mounted_subvolumes(_root: &Path, _excluded: &[PathBuf]) -> HashMap<FileId, PathBuf> {
-    HashMap::new()
+pub fn shared_places(_whole: &Path, _walk: &Path, _excluded: &[PathBuf], _cross: bool) -> Places {
+    Places::default()
 }
 
 // Types de lecteurs renvoyés par `GetDriveTypeW` (valeurs documentées, `winbase.h`).

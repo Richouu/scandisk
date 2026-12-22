@@ -39,7 +39,7 @@ pub use registry::{uninstall_entries, uninstall_entry};
 #[cfg(windows)]
 pub use windows::*;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -249,6 +249,22 @@ pub struct MountTable {
     /// Points de montage de systèmes de fichiers réseau (jamais traversés par défaut).
     pub network: HashSet<PathBuf>,
 }
+
+/// Ce que l'analyse fait d'un dossier ou d'un fichier du disque visible à plusieurs endroits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Place {
+    /// Compté à cet endroit.
+    #[default]
+    Counted,
+    /// Compté ailleurs, mais traversé : un dossier compté ici se trouve plus bas.
+    Crossed,
+    /// Compté ailleurs, laissé de côté ici.
+    Elsewhere,
+}
+
+/// [`Place`] des éléments visibles à plusieurs endroits : par dossier, puis par nom. Les autres
+/// suivent le dossier qui les contient.
+pub type Places = HashMap<PathBuf, HashMap<OsString, Place>>;
 
 /// Nature d'un volume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

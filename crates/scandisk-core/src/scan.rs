@@ -7,6 +7,7 @@
 //! sous-dossiers sont ensuite confiés à de nouvelles tâches.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirEntry, Metadata};
 
 use std::io;
@@ -17,7 +18,7 @@ use std::time::Duration;
 use rayon::prelude::*;
 
 use crate::model::{Node, NodeFlags, NodeId, Totals, Tree};
-use crate::platform::{self, FileId, MountTable, VolumeCtx};
+use crate::platform::{self, FileId, MountTable, Place, Places, VolumeCtx};
 use crate::progress::{CancelToken, Progress};
 use crate::text;
 
@@ -38,6 +39,9 @@ pub struct ScanOptions {
     pub cross_mounts: bool,
     /// Dossiers jamais parcourus (par défaut `/proc`, `/sys`, `/dev`, `/run` sous Linux).
     pub excluded: Vec<PathBuf>,
+    /// Analyse dont ce dossier fait partie (chemin réel de sa racine), pour en réanalyser une
+    /// partie sans recompter un sous-volume btrfs déjà compté ailleurs. `None` : analyse à part.
+    pub whole: Option<PathBuf>,
     /// Nombre de threads de travail (0 = nombre de cœurs).
     pub threads: usize,
     /// Sous Windows, lire directement la MFT NTFS quand c'est possible (administrateur,
@@ -61,6 +65,7 @@ impl Default for ScanOptions {
             follow_links: false,
             cross_mounts: false,
             excluded: platform::default_excluded(),
+            whole: None,
             threads: 0,
             fast_ntfs: true,
         }
@@ -172,7 +177,12 @@ pub(crate) fn run(
         progress,
         volume: VolumeCtx::for_root(&root.walk),
         mounts: platform::mount_table(),
-        subvolumes: platform::mounted_subvolumes(&root.walk, &options.excluded),
+        places: platform::shared_places(
+            options.whole.as_deref().unwrap_or(&root.walk),
+            &root.walk,
+            &options.excluded,
+            options.cross_mounts,
+        ),
         seen_files: Mutex::new(HashSet::new()),
         seen_dirs: Mutex::new(HashSet::new()),
     };
@@ -186,7 +196,7 @@ pub(crate) fn run(
         }
     }
     let walk = root.walk;
-    let job = || rayon::scope(|s| scan_dir(s, &ctx, NodeId::ROOT, walk, dev));
+    let job = || rayon::scope(|s| scan_dir(s, &ctx, NodeId::ROOT, walk, dev, Place::Counted));
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(options.threads)
         .thread_name(|i| format!("scandisk-{i}"))
@@ -239,8 +249,8 @@ struct Ctx<'a> {
     progress: &'a Progress,
     volume: VolumeCtx,
     mounts: MountTable,
-    /// Sous-volumes montés du disque analysé : parcourus à cet endroit, et nulle part ailleurs.
-    subvolumes: HashMap<FileId, PathBuf>,
+    /// Où compter ce qui est visible à plusieurs endroits du disque analysé.
+    places: Places,
     /// Fichiers déjà comptés (liens durs, ou tous les fichiers si on suit les liens).
     seen_files: Mutex<HashSet<FileId>>,
     /// Dossiers déjà parcourus (uniquement si [`ScanOptions::dedup_dirs`]).
@@ -251,9 +261,11 @@ struct Ctx<'a> {
 struct Pending {
     /// Position dans le lot d'enfants.
     slot: usize,
-    path: PathBuf,
-    dev: Option<u64>,
+    descent: Descent,
 }
+
+/// Sous-dossier à parcourir : son chemin, son périphérique et ce qu'on y compte.
+type Descent = (PathBuf, Option<u64>, Place);
 
 /// Lit un dossier, insère ses enfants et lance le parcours des sous-dossiers.
 fn scan_dir<'s>(
@@ -262,6 +274,7 @@ fn scan_dir<'s>(
     id: NodeId,
     path: PathBuf,
     dev: Option<u64>,
+    place: Place,
 ) {
     if ctx.cancel.is_cancelled() {
         return;
@@ -276,9 +289,14 @@ fn scan_dir<'s>(
         }
     };
 
+    let parent = Parent {
+        dev,
+        place,
+        shared: ctx.places.get(&path),
+    };
     let mut batch = Batch::default();
     for made in entry_batches(entries, ctx.cancel, |entry| {
-        entry.map(|entry| ctx.make_node(&entry, dev))
+        entry.map(|entry| ctx.make_node(&entry, parent))
     }) {
         for entry in made {
             match entry {
@@ -300,7 +318,29 @@ fn scan_dir<'s>(
     let Some(first) = first else { return };
     for pending in batch.pending {
         let child = first.offset(pending.slot);
-        s.spawn(move |s| scan_dir(s, ctx, child, pending.path, pending.dev));
+        let (path, dev, place) = pending.descent;
+        s.spawn(move |s| scan_dir(s, ctx, child, path, dev, place));
+    }
+}
+
+/// Dossier en cours de lecture, vu de ses enfants.
+#[derive(Clone, Copy)]
+struct Parent<'a> {
+    dev: Option<u64>,
+    place: Place,
+    /// Enfants visibles aussi ailleurs sur le disque.
+    shared: Option<&'a HashMap<OsString, Place>>,
+}
+
+impl Parent<'_> {
+    /// Ce qu'on fait de l'enfant `name`, s'il est visible aussi ailleurs.
+    fn shared(&self, name: &OsStr) -> Option<Place> {
+        self.shared.and_then(|names| names.get(name)).copied()
+    }
+
+    /// Le contenu est compté à un autre endroit.
+    fn elsewhere(&self, name: &OsStr) -> bool {
+        self.shared(name).unwrap_or(self.place) != Place::Counted
     }
 }
 
@@ -356,7 +396,7 @@ struct Batch {
 }
 
 impl Batch {
-    fn push(&mut self, node: Node, descend: Option<(PathBuf, Option<u64>)>) {
+    fn push(&mut self, node: Node, descend: Option<Descent>) {
         if node.is_dir() {
             self.totals.dirs += 1;
         } else {
@@ -366,11 +406,10 @@ impl Batch {
                 self.totals.allocated += node.allocated;
             }
         }
-        if let Some((path, dev)) = descend {
+        if let Some(descent) = descend {
             self.pending.push(Pending {
                 slot: self.nodes.len(),
-                path,
-                dev,
+                descent,
             });
         }
         self.nodes.push(node);
@@ -404,23 +443,29 @@ impl Ctx<'_> {
     }
 
     /// Construit le nœud d'une entrée ; renvoie aussi le dossier à parcourir, s'il y a lieu.
-    fn make_node(
-        &self,
-        entry: &DirEntry,
-        parent_dev: Option<u64>,
-    ) -> (Node, Option<(PathBuf, Option<u64>)>) {
+    fn make_node(&self, entry: &DirEntry, parent: Parent<'_>) -> (Node, Option<Descent>) {
         let name = entry.file_name().into_boxed_os_str();
         let Ok(file_type) = entry.file_type() else {
             return (self.error_node(name, false), None);
         };
-        if file_type.is_symlink() {
-            return self.link_node(entry, name, parent_dev);
+        let elsewhere = !file_type.is_dir() && parent.elsewhere(&name);
+        if file_type.is_symlink() && !elsewhere {
+            return self.link_node(entry, name, parent);
         }
         let Ok(meta) = entry.metadata() else {
             return (self.error_node(name, file_type.is_dir()), None);
         };
+        if elsewhere {
+            let mut flags = NodeFlags::SKIPPED;
+            if file_type.is_symlink() {
+                flags.insert(NodeFlags::LINK);
+            }
+            let mut node = Node::new(name, flags);
+            node.modified = platform::modified_secs(&meta).unwrap_or(Node::UNKNOWN_TIME);
+            return (node, None);
+        }
         if file_type.is_dir() {
-            self.dir_node(entry.path(), name, &meta, parent_dev, NodeFlags::empty())
+            self.dir_node(entry.path(), name, &meta, parent, NodeFlags::empty())
         } else {
             (
                 self.file_node(entry, name, &meta, false, NodeFlags::empty()),
@@ -473,36 +518,36 @@ impl Ctx<'_> {
         path: PathBuf,
         name: Box<std::ffi::OsStr>,
         meta: &Metadata,
-        parent_dev: Option<u64>,
+        parent: Parent<'_>,
         mut flags: NodeFlags,
-    ) -> (Node, Option<(PathBuf, Option<u64>)>) {
+    ) -> (Node, Option<Descent>) {
         flags.insert(NodeFlags::DIR);
         let dev = platform::device_id(&path, meta);
-        let counted_at = (!self.subvolumes.is_empty())
-            .then(|| platform::dir_id(&path, meta))
-            .flatten()
-            .and_then(|id| self.subvolumes.get(&id));
-        let here = counted_at.is_some_and(|place| *place == path);
-        let descend = if self.options.excluded.iter().any(|ex| ex == &path)
-            || (counted_at.is_some() && !here)
-        {
-            flags.insert(NodeFlags::SKIPPED);
-            false
-        } else if self.is_mount_point(&path, dev, parent_dev) {
+        let excluded = self.options.excluded.contains(&path);
+        let mount = !excluded && self.is_mount_point(&path, dev, parent.dev);
+        if mount {
             flags.insert(NodeFlags::MOUNT_POINT);
-            let network = self.mounts.network.contains(&path);
-            let descend = (self.options.cross_mounts || here) && !network;
-            if !descend {
-                flags.insert(NodeFlags::SKIPPED);
-            }
-            descend
-        } else {
-            true
+        }
+        let shared = parent.shared(&name);
+        // Un autre disque monté dans un dossier compté ailleurs n'est pas, lui, compté ailleurs.
+        let other_disk = mount && shared.is_none();
+        let place = match shared {
+            Some(place) => place,
+            None if other_disk || parent.place == Place::Counted => Place::Counted,
+            None => Place::Elsewhere,
         };
-        let descend = descend && self.first_visit(&path, meta, &mut flags);
+        let network = self.mounts.network.contains(&path);
+        let descend = place != Place::Elsewhere
+            && !excluded
+            && (!other_disk || (self.options.cross_mounts && !network));
+        if !descend {
+            flags.insert(NodeFlags::SKIPPED);
+        }
+        let descend =
+            descend && (place == Place::Crossed || self.first_visit(&path, meta, &mut flags));
         let mut node = Node::new(name, flags);
         node.modified = platform::modified_secs(meta).unwrap_or(Node::UNKNOWN_TIME);
-        (node, descend.then_some((path, dev)))
+        (node, descend.then_some((path, dev, place)))
     }
 
     /// Quand on suit les liens ou traverse les montages, un dossier n'est parcouru
@@ -542,14 +587,14 @@ impl Ctx<'_> {
         &self,
         entry: &DirEntry,
         name: Box<std::ffi::OsStr>,
-        parent_dev: Option<u64>,
-    ) -> (Node, Option<(PathBuf, Option<u64>)>) {
+        parent: Parent<'_>,
+    ) -> (Node, Option<Descent>) {
         let path = entry.path();
         if self.options.follow_links {
             // Lien cassé : on retombe sur le traitement du lien lui-même.
             if let Ok(meta) = fs::metadata(&path) {
                 if meta.is_dir() {
-                    return self.dir_node(path, name, &meta, parent_dev, NodeFlags::LINK);
+                    return self.dir_node(path, name, &meta, parent, NodeFlags::LINK);
                 }
                 return (
                     self.file_node(entry, name, &meta, true, NodeFlags::LINK),

@@ -663,8 +663,15 @@ impl ScanDiskApp {
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        let path = session.lock().path(id);
-        match spawn_scan(&path, self.options.clone(), TICK) {
+        let (path, whole) = {
+            let tree = session.lock();
+            (tree.path(id), tree.root_real().map(Path::to_path_buf))
+        };
+        let options = ScanOptions {
+            whole,
+            ..self.options.clone()
+        };
+        match spawn_scan(&path, options, TICK) {
             Ok(handle) => {
                 session.job = Some(Job {
                     rescan: Some(id),

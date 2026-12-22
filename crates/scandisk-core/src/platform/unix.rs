@@ -1,6 +1,6 @@
 //! Implémentation Unix (Linux en priorité).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{DirEntry, Metadata};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -9,8 +9,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::{
-    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, NoRecycleBin,
-    ScreenRect, Space, TrashError, Volume, VolumeKind,
+    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, NoRecycleBin, Place,
+    Places, ScreenRect, Space, TrashError, Volume, VolumeKind,
 };
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
@@ -148,70 +148,237 @@ pub fn parse_mountinfo(content: &[u8]) -> MountTable {
 /// Numéro d'inode de la racine de tout sous-volume btrfs.
 const BTRFS_SUBVOLUME_ROOT: u64 = 256;
 
-/// Sous-volumes btrfs montés sous `root` et appartenant au même système de fichiers (`/home`
-/// sous « / » sur beaucoup de distributions), avec l'endroit où compter chacun. Le même
-/// sous-volume peut être visible ailleurs : monté deux fois, ou dans le sous-volume de tête.
-pub fn mounted_subvolumes(root: &Path, excluded: &[PathBuf]) -> HashMap<FileId, PathBuf> {
-    let mut found = HashMap::new();
+/// Où compter les dossiers du disque btrfs de `walk` visibles à plusieurs endroits sous
+/// `whole`, l'analyse dont `walk` fait partie. `/home` est souvent un sous-volume monté du
+/// même disque que « / », et peut aussi être visible ailleurs : monté deux fois, ou dans le
+/// sous-volume de tête. `cross` : les autres disques sont traversés aussi.
+pub fn shared_places(whole: &Path, walk: &Path, excluded: &[PathBuf], cross: bool) -> Places {
     let Ok(content) = std::fs::read("/proc/self/mountinfo") else {
-        return found;
+        return Places::default();
     };
-    let paths = same_disk_mounts(&content, root, excluded);
-    if paths.is_empty() {
-        return found;
-    }
-    for path in std::iter::once(root.to_path_buf()).chain(paths) {
-        let id = entry_id(&path).filter(|id| id.index == BTRFS_SUBVOLUME_ROOT);
-        if let Some(id) = id {
-            found.entry(id).or_insert(path);
-        }
-    }
-    found
+    let mounts = visible_mounts(&content);
+    let subvolume = |path: &Path| entry_id(path).is_some_and(|id| id.index == BTRFS_SUBVOLUME_ROOT);
+    by_folder(places_within(
+        &mounts, whole, walk, excluded, cross, subvolume,
+    ))
 }
 
-/// Points de montage sous `root` du même système de fichiers btrfs que lui, ceux qui en
-/// contiennent le plus d'autres d'abord : le reste d'un sous-volume monté deux fois est ainsi
-/// atteint. Ceux qu'on n'atteindrait qu'à travers un dossier exclu ou un autre disque sont écartés.
-fn same_disk_mounts(content: &[u8], root: &Path, excluded: &[PathBuf]) -> Vec<PathBuf> {
-    // Au même endroit, seul le dernier montage est visible.
-    let mut mounts: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
+fn places_within(
+    mounts: &BTreeMap<PathBuf, Mounted>,
+    whole: &Path,
+    walk: &Path,
+    excluded: &[PathBuf],
+    cross: bool,
+    subvolume: impl Fn(&Path) -> bool,
+) -> HashMap<PathBuf, Place> {
+    let disk = |path: &Path| holder(mounts, path).map(|(_, mount)| &mount.device);
+    if walk != whole && walk.starts_with(whole) && disk(whole) == disk(walk) {
+        let places = places_under(mounts, whole, excluded, cross, &subvolume);
+        // Un dossier laissé de côté, mais réanalysé à la demande, est lu comme une racine.
+        if place_of(&places, walk) == Place::Counted {
+            return places;
+        }
+    }
+    places_under(mounts, walk, excluded, cross, &subvolume)
+}
+
+/// Montage visible, relevé dans `mountinfo`.
+struct Mounted {
+    id: Vec<u8>,
+    parent: Vec<u8>,
+    device: Vec<u8>,
+    /// Dossier du système de fichiers monté à cet endroit.
+    inside: PathBuf,
+    btrfs: bool,
+    network: bool,
+}
+
+/// Montages visibles, par point de montage : un montage posé plus tard sur le même dossier,
+/// ou sur un dossier au-dessus, cache les précédents.
+fn visible_mounts(content: &[u8]) -> BTreeMap<PathBuf, Mounted> {
+    let mut mounts: Vec<(PathBuf, Mounted)> = Vec::new();
     for line in content.split(|&b| b == b'\n') {
         let fields: Vec<&[u8]> = line.split(|&b| b == b' ').collect();
-        let (Some(device), Some(mount_point), Some(sep)) = (
-            fields.get(2),
-            fields.get(4),
-            fields.iter().position(|f| *f == b"-"),
-        ) else {
+        let (Some(mount_point), Some(sep)) =
+            (fields.get(4), fields.iter().position(|f| *f == b"-"))
+        else {
             continue;
         };
-        let btrfs = fields.get(sep + 1).is_some_and(|fs| *fs == b"btrfs");
-        let device = if btrfs { device.to_vec() } else { Vec::new() };
-        mounts.insert(unescape_mount_path(mount_point), device);
+        let fs_type = fields.get(sep + 1).copied().unwrap_or_default();
+        let mounted = Mounted {
+            id: fields[0].to_vec(),
+            parent: fields[1].to_vec(),
+            device: fields[2].to_vec(),
+            inside: unescape_mount_path(fields[3]),
+            btrfs: fs_type == b"btrfs",
+            network: NETWORK_FS.iter().any(|t| t.as_bytes() == fs_type),
+        };
+        mounts.push((unescape_mount_path(mount_point), mounted));
     }
-    let holder = root.ancestors().find_map(|dir| mounts.get(dir));
-    let Some(disk) = holder.filter(|device| !device.is_empty()).cloned() else {
-        return Vec::new();
-    };
-    let mut paths: Vec<PathBuf> = mounts
+    let places: HashSet<(&[u8], &Path)> = mounts
         .iter()
-        .filter(|(path, device)| **device == disk && *path != root && path.starts_with(root))
-        .filter(|(path, _)| {
-            let mut between = path.ancestors().take_while(|dir| *dir != root);
-            between.all(|dir| {
-                mounts.get(dir).is_none_or(|device| *device == disk)
-                    && !excluded.iter().any(|skipped| skipped == dir)
-            })
-        })
-        .map(|(path, _)| path.clone())
+        .map(|(path, mount)| (mount.parent.as_slice(), path.as_path()))
         .collect();
-    let inside = |path: &PathBuf| {
-        mounts
-            .keys()
-            .filter(|other| other.starts_with(path))
-            .count()
+    let mut hidden: HashSet<&[u8]> = HashSet::new();
+    // Un montage vient toujours après celui qui le porte.
+    for (path, mount) in &mounts {
+        let covered = |dir: &Path| places.contains(&(mount.parent.as_slice(), dir));
+        if hidden.contains(mount.parent.as_slice()) || path.ancestors().skip(1).any(covered) {
+            hidden.insert(&mount.id);
+        }
+    }
+    let hidden: HashSet<Vec<u8>> = hidden.into_iter().map(<[u8]>::to_vec).collect();
+    mounts.retain(|(_, mount)| !hidden.contains(&mount.id));
+    mounts.into_iter().collect()
+}
+
+/// Montage qui contient `path`.
+fn holder<'a>(
+    mounts: &'a BTreeMap<PathBuf, Mounted>,
+    path: &Path,
+) -> Option<(&'a PathBuf, &'a Mounted)> {
+    path.ancestors().find_map(|dir| mounts.get_key_value(dir))
+}
+
+/// Un dossier du disque, et l'endroit où il est visible.
+struct Region {
+    inside: PathBuf,
+    place: PathBuf,
+}
+
+/// Dossiers et fichiers du disque visibles à plusieurs endroits sous `root`, et ce que
+/// l'analyse en fait à chacun. Un dossier est compté au premier endroit où il se voit : un
+/// autre montage peut le cacher à l'un et pas à l'autre.
+fn places_under(
+    mounts: &BTreeMap<PathBuf, Mounted>,
+    root: &Path,
+    excluded: &[PathBuf],
+    cross: bool,
+    subvolume: impl Fn(&Path) -> bool,
+) -> HashMap<PathBuf, Place> {
+    let mut places = HashMap::new();
+    let Some((mount_point, disk)) = holder(mounts, root).filter(|(_, mount)| mount.btrfs) else {
+        return places;
     };
-    paths.sort_by_cached_key(|path| std::cmp::Reverse(inside(path)));
-    paths
+    let inside_disk = |path: &Path, from: &Path, inside: &Path| {
+        path.strip_prefix(from).ok().map(|below| inside.join(below))
+    };
+    let Some(inside) = inside_disk(root, mount_point, &disk.inside) else {
+        return places;
+    };
+    let skipped = |dir: &Path| excluded.iter().any(|path| path == dir);
+    let same = |mount: &Mounted| mount.device == disk.device;
+    let reached = |path: &Path| {
+        path.ancestors().take_while(|dir| *dir != root).all(|dir| {
+            !skipped(dir)
+                && mounts
+                    .get(dir)
+                    .is_none_or(|mount| same(mount) || (cross && !mount.network))
+        })
+    };
+    let below: Vec<(&PathBuf, &Mounted)> = mounts
+        .iter()
+        .filter(|(path, _)| *path != root && path.starts_with(root) && reached(path))
+        .collect();
+    let mut regions: Vec<Region> = below
+        .iter()
+        .filter(|(_, mount)| same(mount))
+        .map(|(path, mount)| Region {
+            inside: mount.inside.clone(),
+            place: (*path).clone(),
+        })
+        .collect();
+    if regions.is_empty() {
+        return places;
+    }
+    // L'ordre de préférence : un sous-volume là où il est monté plutôt que dans celui qui le
+    // contient, puis un dossier à sa place plutôt qu'à travers un montage lié.
+    regions.sort_by_cached_key(|region| {
+        (
+            !subvolume(&region.place),
+            std::cmp::Reverse(region.inside.components().count()),
+            region.place.components().count(),
+            region.place.clone(),
+        )
+    });
+    let depth = inside.components().count();
+    let first = regions.partition_point(|region| {
+        subvolume(&region.place) && region.inside.components().count() > depth
+    });
+    regions.insert(
+        first,
+        Region {
+            inside,
+            place: root.to_path_buf(),
+        },
+    );
+
+    // Endroit où un dossier du disque se voit dans une région, si rien ne l'y cache.
+    let seen = |region: &Region, inside: &Path| {
+        let path = region.place.join(inside.strip_prefix(&region.inside).ok()?);
+        path.ancestors()
+            .take_while(|dir| *dir != region.place)
+            .all(|dir| !mounts.contains_key(dir) && !skipped(dir))
+            .then_some(path)
+    };
+    // Un dossier ne change d'endroit que là où une région commence, ou là où un montage ou un
+    // dossier exclu la cache.
+    let mut turns: BTreeSet<PathBuf> = BTreeSet::new();
+    for region in &regions {
+        let hides = mounts.keys().chain(excluded);
+        let hidden = hides
+            .filter(|path| **path != region.place)
+            .filter_map(|path| inside_disk(path, &region.place, &region.inside));
+        for turn in hidden.chain([region.inside.clone()]) {
+            turns.extend(turn.ancestors().map(Path::to_path_buf));
+        }
+    }
+    for turn in &turns {
+        let mut found = regions.iter().filter_map(|region| seen(region, turn));
+        if let Some(path) = found.next() {
+            places.insert(path, Place::Counted);
+        }
+        places.extend(found.map(|path| (path, Place::Elsewhere)));
+    }
+    // Pour atteindre un dossier compté, ou un autre disque, à travers un dossier compté ailleurs.
+    let counted = places.iter().filter(|(_, place)| **place == Place::Counted);
+    let others = below.iter().filter(|(_, mount)| !same(mount));
+    let targets: Vec<PathBuf> = counted
+        .map(|(path, _)| path.clone())
+        .chain(others.map(|(path, _)| (*path).clone()))
+        .collect();
+    for target in targets {
+        for dir in target.ancestors().skip(1).take_while(|dir| *dir != root) {
+            if let Some(place) = places.get_mut(dir) {
+                if *place == Place::Elsewhere {
+                    *place = Place::Crossed;
+                }
+            }
+        }
+    }
+    places
+}
+
+/// Ce que l'analyse fait de `path`, d'après lui ou le dossier connu qui le contient.
+fn place_of(places: &HashMap<PathBuf, Place>, path: &Path) -> Place {
+    if let Some(place) = places.get(path) {
+        return *place;
+    }
+    match path.ancestors().find_map(|dir| places.get(dir)) {
+        None | Some(Place::Counted) => Place::Counted,
+        Some(_) => Place::Elsewhere,
+    }
+}
+
+fn by_folder(places: HashMap<PathBuf, Place>) -> Places {
+    let mut folders = Places::default();
+    for (path, place) in places {
+        if let (Some(folder), Some(name)) = (path.parent(), path.file_name()) {
+            let names = folders.entry(folder.to_path_buf()).or_default();
+            names.insert(name.to_owned(), place);
+        }
+    }
+    folders
 }
 
 /// Décode les échappements octaux de `mountinfo` (`\040` pour l'espace…).
@@ -1491,36 +1658,154 @@ sansnom:x:1001:1001::/srv/sansnom:/bin/sh\n";
         }
     }
 
+    fn shared(content: &str, root: &str, cross: bool, plain: &[&str]) -> Vec<String> {
+        let excluded = [PathBuf::from("/run")];
+        let mounts = visible_mounts(content.as_bytes());
+        let subvolume = |path: &Path| !plain.iter().any(|dir| Path::new(dir) == path);
+        let places = places_under(&mounts, Path::new(root), &excluded, cross, subvolume);
+        let mut lines: Vec<String> = places
+            .iter()
+            .map(|(path, place)| {
+                let path: PathBuf = path.components().collect();
+                format!("{} {place:?}", path.display())
+            })
+            .collect();
+        lines.sort();
+        lines
+    }
+
+    fn counted(lines: &[String]) -> Vec<&str> {
+        let counted = lines
+            .iter()
+            .filter_map(|line| line.strip_suffix(" Counted"));
+        counted.filter(|path| *path != "/").collect()
+    }
+
     #[test]
     fn mounted_subvolumes_of_the_same_disk() {
-        let content = b"28 1 0:25 /@ / rw - btrfs /dev/nvme1n1p2 rw,subvol=/@\n\
-30 28 0:26 / /tmp rw - tmpfs tmpfs rw\n\
-31 28 0:25 /@home /home rw - btrfs /dev/nvme1n1p2 rw,subvol=/@home\n\
-32 31 0:50 /travail /home/x/travail rw - btrfs /dev/sda1 rw,subvol=/\n\
-33 28 0:25 /@cache /var/cache rw - btrfs /dev/nvme1n1p2 rw,subvol=/@cache\n\
-34 28 0:50 / /mnt/autre rw - btrfs /dev/sda1 rw,subvol=/\n\
-35 34 0:25 /@x /mnt/autre/x rw - btrfs /dev/nvme1n1p2 rw,subvol=/@x\n\
-36 28 0:25 /@run /run/x rw - btrfs /dev/nvme1n1p2 rw,subvol=/@run\n\
-37 28 0:25 /@vieux /srv rw - btrfs /dev/nvme1n1p2 rw,subvol=/@vieux\n\
-38 37 0:60 / /srv rw - ext4 /dev/sdb1 rw\n";
-        let found = |root: &str| {
-            let excluded = [PathBuf::from("/run")];
-            let paths = same_disk_mounts(content, Path::new(root), &excluded);
-            let paths = paths.iter().map(|p| p.to_string_lossy().into_owned());
-            paths.collect::<Vec<_>>()
+        let content = "28 1 0:25 /@ / rw - btrfs /dev/nvme1n1p2 rw,subvol=/@
+30 28 0:26 / /tmp rw - tmpfs tmpfs rw
+31 28 0:25 /@home /home rw - btrfs /dev/nvme1n1p2 rw,subvol=/@home
+32 31 0:50 /travail /home/x/travail rw - btrfs /dev/sda1 rw,subvol=/
+33 28 0:25 /@cache /var/cache rw - btrfs /dev/nvme1n1p2 rw,subvol=/@cache
+34 28 0:50 / /mnt/autre rw - btrfs /dev/sda1 rw,subvol=/
+35 34 0:25 /@x /mnt/autre/x rw - btrfs /dev/nvme1n1p2 rw,subvol=/@x
+36 28 0:25 /@run /run/x rw - btrfs /dev/nvme1n1p2 rw,subvol=/@run
+37 28 0:25 /@vieux /srv rw - btrfs /dev/nvme1n1p2 rw,subvol=/@vieux
+38 37 0:60 / /srv rw - ext4 /dev/sdb1 rw
+39 28 0:25 /@cachee /opt/a rw - btrfs /dev/nvme1n1p2 rw,subvol=/@cachee
+40 28 0:61 / /opt rw - ext4 /dev/sdc1 rw
+";
+        let all = shared(content, "/", false, &[]);
+        let expected = ["/home", "/home/x", "/mnt", "/var", "/var/cache"];
+        assert_eq!(counted(&all), expected);
+        assert!(
+            !all.iter().any(|line| line.ends_with("Elsewhere")),
+            "{all:?}"
+        );
+        let crossed = shared(content, "/", true, &[]);
+        let expected = [
+            "/home",
+            "/home/x",
+            "/mnt",
+            "/mnt/autre/x",
+            "/var",
+            "/var/cache",
+        ];
+        assert_eq!(counted(&crossed), expected);
+        assert_eq!(
+            counted(&shared(content, "/var", false, &[])),
+            ["/var", "/var/cache"]
+        );
+        assert!(
+            shared(content, "/home", false, &[]).is_empty(),
+            "rien d'autre"
+        );
+        assert!(shared(content, "/tmp", true, &[]).is_empty());
+        let sample = String::from_utf8_lossy(SAMPLE);
+        assert!(shared(&sample, "/", false, &[]).is_empty());
+    }
+
+    /// Deux endroits qui cachent chacun autre chose : tout ce qui se voit est compté une fois.
+    #[test]
+    fn what_a_mount_hides_is_counted_where_it_still_shows() {
+        let content = "28 1 0:25 /@ / rw - btrfs /dev/a rw
+31 28 0:25 /@b /b1 rw - btrfs /dev/a rw
+32 28 0:25 /@b /b2 rw - btrfs /dev/a rw
+33 31 0:26 / /b1/disque rw - tmpfs none rw
+34 32 0:27 / /b2/x/autre rw - tmpfs none rw
+";
+        let lines = shared(content, "/", false, &[]);
+        let place = |path: &str| {
+            let line = lines.iter().find_map(|line| line.strip_prefix(path));
+            line.map(str::trim)
         };
-        assert_eq!(found("/"), ["/home", "/var/cache"]);
-        assert_eq!(found("/var"), ["/var/cache"]);
-        assert!(found("/home").is_empty(), "l'autre disque reste à part");
-        assert!(found("/tmp").is_empty());
-        assert!(same_disk_mounts(SAMPLE, Path::new("/"), &[]).is_empty());
-        // Un sous-volume monté deux fois : d'abord l'endroit où un autre montage se trouve.
-        let twice = b"28 1 0:25 /@ / rw - btrfs /dev/a rw\n\
-31 28 0:25 /@b /b1 rw - btrfs /dev/a rw\n\
-32 28 0:25 /@b /b2 rw - btrfs /dev/a rw\n\
-33 32 0:25 /@c /b2/c rw - btrfs /dev/a rw\n";
-        let paths = same_disk_mounts(twice, Path::new("/"), &[]);
-        assert_eq!(paths, ["/b2", "/b1", "/b2/c"].map(PathBuf::from));
+        assert_eq!(place("/b1 "), Some("Counted"));
+        assert_eq!(place("/b2 "), Some("Crossed"));
+        assert_eq!(place("/b2/disque "), Some("Counted"));
+        assert_eq!(place("/b1/x "), Some("Counted"));
+        assert_eq!(place("/b2/x "), Some("Elsewhere"));
+        // L'autre disque monté dans un dossier compté ailleurs est atteint avec cross_mounts.
+        let lines = shared(content, "/", true, &[]);
+        assert!(lines.contains(&"/b2/x Crossed".to_owned()), "{lines:?}");
+    }
+
+    /// Un sous-volume se compte là où il est monté, un dossier à sa place plutôt qu'à travers
+    /// un montage lié ; ce que le second endroit cache reste compté au premier.
+    #[test]
+    fn a_subvolume_and_a_bind_mount_are_counted_in_the_expected_place() {
+        let content = "28 1 0:25 / / rw - btrfs /dev/a rw
+31 28 0:25 /home /srv/home rw - btrfs /dev/a rw
+32 31 0:26 / /srv/home/x rw - tmpfs none rw
+33 28 0:25 /etc/a /opt/lie rw - btrfs /dev/a rw
+";
+        let lines = shared(content, "/", false, &["/opt/lie"]);
+        for line in [
+            "/srv/home Counted",
+            "/home Crossed",
+            "/home/x Counted",
+            "/etc/a Counted",
+            "/opt/lie Elsewhere",
+        ] {
+            assert!(lines.contains(&line.to_owned()), "{line} : {lines:?}");
+        }
+        let places = places_under(
+            &visible_mounts(content.as_bytes()),
+            Path::new("/"),
+            &[],
+            false,
+            |path: &Path| path != Path::new("/opt/lie"),
+        );
+        let place = |path: &str| place_of(&places, Path::new(path));
+        assert_eq!(place("/home/x/y"), Place::Counted);
+        assert_eq!(place("/home/y"), Place::Elsewhere);
+        assert_eq!(place("/opt/lie/z"), Place::Elsewhere);
+        assert_eq!(place("/usr"), Place::Counted);
+    }
+
+    /// Un dossier réanalysé seul ne recompte pas ce que l'analyse entière compte ailleurs.
+    #[test]
+    fn a_folder_rescanned_alone_keeps_the_places_of_the_whole_scan() {
+        let content = b"28 1 0:25 /@ / rw - btrfs /dev/a rw
+31 28 0:25 /@home /home rw - btrfs /dev/a rw
+32 28 0:25 / /mnt/tete rw - btrfs /dev/a rw
+33 28 0:50 / /mnt/usb rw - btrfs /dev/b rw
+34 33 0:50 /@x /mnt/usb/x rw - btrfs /dev/b rw
+";
+        let mounts = visible_mounts(content);
+        let within = |whole: &str, walk: &str, path: &str| {
+            let (whole, walk) = (Path::new(whole), Path::new(walk));
+            let places = places_within(&mounts, whole, walk, &[], false, |_| true);
+            place_of(&places, Path::new(path))
+        };
+        assert_eq!(within("/", "/", "/mnt/tete/@home"), Place::Elsewhere);
+        assert_eq!(within("/", "/mnt", "/mnt/tete/@home"), Place::Elsewhere);
+        assert_eq!(within("/mnt", "/mnt", "/mnt/tete/@home"), Place::Counted);
+        // Demandé par l'utilisateur : le dossier laissé de côté est lu.
+        let asked = "/mnt/tete/@home";
+        assert_eq!(within("/", asked, asked), Place::Counted);
+        // Un autre disque a ses propres sous-volumes.
+        assert_eq!(within("/", "/mnt/usb", "/mnt/usb/@x"), Place::Elsewhere);
     }
 
     #[test]
