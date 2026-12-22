@@ -810,6 +810,16 @@ pub fn is_elevated() -> bool {
     true
 }
 
+/// Sans objet sous Unix : pas de programme de Windows.
+pub fn windows_program(_name: &str) -> Option<PathBuf> {
+    None
+}
+
+/// Sans objet sous Unix : l'appelant ouvre la page lui-même.
+pub fn open_page_without_elevation(_url: &str) -> Option<bool> {
+    None
+}
+
 /// Sans objet sous Unix (voir [`is_elevated`]).
 pub fn can_elevate() -> bool {
     false

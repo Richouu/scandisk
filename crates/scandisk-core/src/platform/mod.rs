@@ -15,6 +15,8 @@
 //! - `final_local_path` : chemin final d'un élément d'un disque local (Windows) ;
 //! - `app_data_dirs` : dossiers où les programmes rangent leurs données (Windows) ;
 //! - `NativeSystem` : lancement d'un désinstalleur (Windows ; tout est refusé ailleurs) ;
+//! - `windows_program` : chemin complet d'un programme de Windows ;
+//! - `open_page_without_elevation` : page web ouverte sans les droits d'administrateur (Windows) ;
 //! - `other_account` : la session est, ou peut être, celle d'un autre compte (Windows) ;
 //! - `smb_share_path` : chemin local d'un partage `smb://serveur/partage`.
 
@@ -30,7 +32,7 @@ mod registry;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use launch::NativeSystem;
+pub use launch::{NativeSystem, open_page_without_elevation, windows_program};
 #[cfg(windows)]
 pub use registry::{uninstall_entries, uninstall_entry};
 #[cfg(windows)]

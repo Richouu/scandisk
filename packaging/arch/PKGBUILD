@@ -12,7 +12,7 @@ license=('GPL-3.0-or-later')
 # Bibliothèques chargées à l'exécution (dlopen) par winit et wgpu : Wayland ou X11, clavier,
 # Vulkan ou OpenGL (EGL). namcap ne voit pas ces chargements et les dit « inutiles ».
 depends=('gcc-libs' 'glibc' 'hicolor-icon-theme' 'shared-mime-info' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'libglvnd'
-         'vulkan-icd-loader' 'libx11' 'libxcursor' 'libxi' 'libxrandr')
+         'vulkan-icd-loader' 'libx11' 'libxcursor' 'libxi' 'libxrandr' 'curl')
 makedepends=('cargo')
 optdepends=(
     'xdg-desktop-portal: sélecteur de dossier et boîtes d’enregistrement'

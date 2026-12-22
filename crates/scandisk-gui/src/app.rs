@@ -49,6 +49,7 @@ use crate::search_view::SearchView;
 use crate::style;
 use crate::treemap_view::{TreemapEvent, TreemapView};
 use crate::types_view::TypesView;
+use crate::updates::{Choice, Updates};
 use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction};
 use crate::window;
 use scandisk_core::chart::DiskShare;
@@ -283,6 +284,10 @@ pub struct ScanDiskApp {
     /// Dialogue des nouveautés ouvert (annonce après une mise à jour, ou Réglages ›
     /// Nouveautés).
     news: Option<help::News>,
+    /// Annonce d'une version plus récente.
+    updates: Updates,
+    /// La case « Vérifier automatiquement » a changé ici et n'est pas encore enregistrée.
+    update_choice: bool,
 }
 
 impl ScanDiskApp {
@@ -364,6 +369,8 @@ impl ScanDiskApp {
             window_size: None,
             window_position: None,
             news: None,
+            updates: Updates::new(persist.then(crate::prefs::updates_file).flatten()),
+            update_choice: false,
         };
         app.refresh_volumes();
         if app.programs_available {
@@ -769,11 +776,30 @@ impl ScanDiskApp {
             .is_some_and(|t| force || t.elapsed() >= PREFS_DELAY);
         if due {
             if self.persist_prefs {
-                self.prefs.save();
+                let result = self.prefs.save(self.update_choice);
+                self.prefs_saved(result.is_ok());
             }
             self.prefs_dirty_since = None;
         } else if self.prefs_dirty_since.is_some() {
             ctx.request_repaint_after(PREFS_DELAY);
+        }
+    }
+
+    /// La case « Vérifier automatiquement » vient de changer : enregistrée tout de suite, pour
+    /// qu'un échec se voie avant la fermeture.
+    fn save_update_choice(&mut self, ctx: &egui::Context) {
+        self.update_choice = true;
+        self.prefs_dirty_since.get_or_insert_with(Instant::now);
+        self.sync_prefs(ctx, true);
+    }
+
+    /// Seul le choix de la vérification automatique signale un échec. Il est alors gardé, et
+    /// réessayé à l'enregistrement suivant ou à la fermeture.
+    fn prefs_saved(&mut self, saved: bool) {
+        if saved {
+            self.update_choice = false;
+        } else if self.update_choice {
+            self.error(text::GUI_UPDATE_NOT_SAVED.get().to_owned());
         }
     }
 
@@ -1320,6 +1346,22 @@ impl ScanDiskApp {
         }
     }
 
+    /// Bandeau d'une version plus récente, et sa réponse.
+    fn update_banner(&mut self, ui: &mut egui::Ui) {
+        match self.updates.banner(ui) {
+            Some(Choice::Open) => {
+                self.updates.open(ui.ctx());
+            }
+            Some(Choice::Ignore) => {
+                let saved = self.updates.ignore();
+                if !saved {
+                    self.error(text::GUI_UPDATE_NOT_SAVED.get().to_owned());
+                }
+            }
+            None => {}
+        }
+    }
+
     fn message_bar(&mut self, ui: &mut egui::Ui) {
         let Some(message) = &self.message else { return };
         let color = if message.error {
@@ -1580,8 +1622,8 @@ impl eframe::App for ScanDiskApp {
     }
 
     fn on_exit(&mut self) {
-        if self.prefs_dirty_since.is_some() && self.persist_prefs {
-            self.prefs.save();
+        if (self.prefs_dirty_since.is_some() || self.update_choice) && self.persist_prefs {
+            let _ = self.prefs.save(self.update_choice);
         }
     }
 }
@@ -1656,6 +1698,13 @@ impl ScanDiskApp {
         for event in self.programs.poll(&ctx) {
             self.handle_programs(event);
         }
+        let choice = self.update_choice;
+        self.prefs.update_check = self.updates.poll(&ctx, self.prefs.update_check, || {
+            choice || Prefs::stored_update_check() != Some(false)
+        });
+        if let Some(page) = self.updates.unopened() {
+            self.info(text::GUI_UPDATE_PAGE.fill(page));
+        }
         self.auto_start_duplicates(&ctx);
         self.auto_start_compare();
         self.auto_start_verify(&ctx);
@@ -1680,6 +1729,7 @@ impl ScanDiskApp {
             self.toolbar(ui);
             ui.add_space(4.0);
         });
+        self.update_banner(ui);
         if self.message.is_some() {
             egui::Panel::top("message").show(ui, |ui| self.message_bar(ui));
         }
@@ -1744,7 +1794,7 @@ impl ScanDiskApp {
                                 0.0
                             };
                             let tree_width = if session.show_chart {
-                                width - chart_width - CHART_GAP
+                                (width - chart_width - CHART_GAP).max(0.0)
                             } else {
                                 width
                             };
@@ -4106,6 +4156,62 @@ mod tests {
         style::set_zoom(&h.ctx, 1.0);
         h.frame(vec![]);
         assert_eq!(h.ctx.zoom_factor(), 1.0);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Petite fenêtre, puis la même au plus fort zoom : la fin du menu des réglages s'atteint en
+    /// défilant, et son dernier bouton répond.
+    #[test]
+    fn every_setting_stays_reachable_in_a_small_window() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("petits-reglages");
+        for scale in [1.0, style::ZOOM_MAX] {
+            let mut h = Harness::new(&dir);
+            let settings = h.text_center(text::GUI_TB_SETTINGS.get()).expect("bouton");
+            h.click(settings, PointerButton::Primary);
+            h.size = Vec2::new(760.0, 420.0) / scale;
+            h.frame(vec![]);
+            let inside = Rect::from_min_size(Pos2::ZERO, h.size);
+            let menu = Pos2::new(h.size.x / 2.0 + 20.0, h.size.y - 60.0);
+            for _ in 0..40 {
+                h.frame(vec![
+                    Event::PointerMoved(menu),
+                    Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: Vec2::new(0.0, -100.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]);
+            }
+            let news = h.text_center(text::GUI_RB_NEWS.get()).expect("Nouveautés");
+            assert!(inside.contains(news), "{news:?} hors de {inside:?}");
+            assert!(h.app.news.is_none());
+            h.click(news, PointerButton::Primary);
+            assert!(h.app.news.is_some(), "zoom {scale}");
+        }
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn a_failed_save_of_the_update_choice_is_said_and_kept() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("choix-refuse");
+        let mut h = Harness::new(&dir);
+        h.app.message = None;
+        h.app.prefs_saved(false);
+        assert!(h.app.message.is_none(), "autre préférence : rien à dire");
+        h.app.update_choice = true;
+        h.app.prefs_saved(false);
+        let shown = h.app.message.as_ref().map(|message| message.text.as_str());
+        assert_eq!(shown, Some("Choix non enregistré."));
+        assert!(h.app.update_choice, "à réessayer");
+        h.app.prefs_saved(true);
+        assert!(!h.app.update_choice);
+        let ctx = h.ctx.clone();
+        h.app.save_update_choice(&ctx);
+        assert!(h.app.prefs_dirty_since.is_none(), "enregistré sans délai");
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

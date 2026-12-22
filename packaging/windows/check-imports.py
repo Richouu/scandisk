@@ -16,7 +16,7 @@ ALLOWED = set(
     """
     advapi32 bcryptprimitives combase d3d11 dwmapi dwrite dxgi gdi32 imm32 kernel32 msi netapi32
     ntdll ole32 oleaut32 opengl32 setupapi shell32 shlwapi uiautomationcore user32 userenv
-    uxtheme wtsapi32
+    uxtheme winhttp wtsapi32
     api-ms-win-core-synch-l1-2-0 api-ms-win-core-winrt-error-l1-1-0
     api-ms-win-crt-environment-l1-1-0 api-ms-win-crt-heap-l1-1-0 api-ms-win-crt-locale-l1-1-0
     api-ms-win-crt-math-l1-1-0 api-ms-win-crt-private-l1-1-0 api-ms-win-crt-runtime-l1-1-0

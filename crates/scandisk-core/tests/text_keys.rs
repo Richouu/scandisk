@@ -595,7 +595,13 @@ fn no_french_text_outside_text_rs() {
     }
     let mut files = Vec::new();
     for krate in fs::read_dir(&crates).expect("crates") {
-        let src = krate.expect("crate").path().join("src");
+        let krate = krate.expect("crate");
+        // Module commun à plusieurs logiciels : ses textes ne servent qu'au diagnostic, la fenêtre
+        // affiche ceux de text.rs.
+        if krate.file_name() == "update-notice" {
+            continue;
+        }
+        let src = krate.path().join("src");
         if src.is_dir() {
             rust_sources(&src, &mut files);
         }

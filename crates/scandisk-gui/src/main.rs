@@ -34,6 +34,7 @@ mod search_view;
 mod style;
 mod treemap_view;
 mod types_view;
+mod updates;
 mod view;
 mod window;
 

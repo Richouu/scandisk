@@ -5,6 +5,7 @@ use eframe::egui::{self, PopupCloseBehavior};
 use scandisk_core::copy_estimate::CopyRate;
 use scandisk_core::lang::Lang;
 use scandisk_core::{SizeKind, UnitSystem, text};
+use update_notice::Trigger;
 
 use super::{ScanDiskApp, Tab, sidebar, zoom_controls};
 use crate::icons::{self, Icon};
@@ -12,6 +13,8 @@ use crate::prefs::LanguageChoice;
 
 /// Largeur du menu des réglages.
 const SETTINGS_WIDTH: f32 = 300.0;
+/// Place gardée sous ce menu.
+const MENU_MARGIN: f32 = 24.0;
 
 impl ScanDiskApp {
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -131,160 +134,201 @@ impl ScanDiskApp {
     /// Menu « Réglages » : thème, tailles, zoom, options d'analyse, nouveautés.
     fn settings_menu(&mut self, ui: &mut egui::Ui) {
         let response = icons::button(ui, Icon::Settings, text::GUI_TB_SETTINGS.get());
+        // Petite fenêtre ou fort zoom : le menu défile, tous ses réglages restent accessibles.
+        let height = ui.ctx().content_rect().bottom() - response.rect.bottom() - MENU_MARGIN;
         egui::Popup::menu(&response)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .width(SETTINGS_WIDTH)
             .show(|ui| {
-                ui.set_width(SETTINGS_WIDTH);
-                section(ui, text::GUI_GROUP_LANGUAGE.get());
-                ui.horizontal(|ui| {
-                    let chosen = self.prefs.language_choice();
-                    for choice in LanguageChoice::ALL {
-                        let (icon, label) = match choice {
-                            LanguageChoice::System => {
-                                (Icon::Monitor, text::GUI_RB_LANG_SYSTEM.get())
+                egui::ScrollArea::vertical()
+                    .max_height(height)
+                    .show(ui, |ui| {
+                        ui.set_width(SETTINGS_WIDTH);
+                        section(ui, text::GUI_GROUP_LANGUAGE.get());
+                        ui.horizontal(|ui| {
+                            let chosen = self.prefs.language_choice();
+                            for choice in LanguageChoice::ALL {
+                                let (icon, label) = match choice {
+                                    LanguageChoice::System => {
+                                        (Icon::Monitor, text::GUI_RB_LANG_SYSTEM.get())
+                                    }
+                                    LanguageChoice::Fr => (Icon::Globe, Lang::Fr.native_name()),
+                                    LanguageChoice::En => (Icon::Globe, Lang::En.native_name()),
+                                };
+                                let mut response =
+                                    icons::selectable(ui, chosen == choice, icon, label);
+                                if choice == LanguageChoice::System {
+                                    response =
+                                        response.on_hover_text(text::GUI_RB_LANG_SYSTEM_HINT.get());
+                                }
+                                if response.clicked() {
+                                    self.set_language(choice);
+                                }
                             }
-                            LanguageChoice::Fr => (Icon::Globe, Lang::Fr.native_name()),
-                            LanguageChoice::En => (Icon::Globe, Lang::En.native_name()),
-                        };
-                        let mut response = icons::selectable(ui, chosen == choice, icon, label);
-                        if choice == LanguageChoice::System {
-                            response = response.on_hover_text(text::GUI_RB_LANG_SYSTEM_HINT.get());
+                        });
+                        section(ui, text::GUI_GROUP_THEME.get());
+                        ui.horizontal(|ui| {
+                            for (pref, icon, label) in [
+                                (
+                                    egui::ThemePreference::System,
+                                    Icon::Monitor,
+                                    text::GUI_RB_THEME_SYSTEM.get(),
+                                ),
+                                (
+                                    egui::ThemePreference::Light,
+                                    Icon::Sun,
+                                    text::GUI_RB_THEME_LIGHT.get(),
+                                ),
+                                (
+                                    egui::ThemePreference::Dark,
+                                    Icon::Moon,
+                                    text::GUI_RB_THEME_DARK.get(),
+                                ),
+                            ] {
+                                if icons::selectable(ui, self.theme == pref, icon, label).clicked()
+                                    && self.theme != pref
+                                {
+                                    self.theme = pref;
+                                    ui.ctx().set_theme(pref);
+                                }
+                            }
+                        });
+                        section(ui, text::GUI_GROUP_SIZES.get());
+                        let mut changed = false;
+                        ui.horizontal(|ui| {
+                            for (basis, icon, label) in [
+                                (SizeKind::Logical, Icon::Ruler, text::GUI_RB_LOGICAL.get()),
+                                (
+                                    SizeKind::Allocated,
+                                    Icon::Blocks,
+                                    text::GUI_RB_ALLOCATED.get(),
+                                ),
+                            ] {
+                                if icons::selectable(ui, self.display.basis == basis, icon, label)
+                                    .clicked()
+                                {
+                                    changed |= self.display.basis != basis;
+                                    self.display.basis = basis;
+                                }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            for (units, icon, label) in [
+                                (UnitSystem::Binary, Icon::Binary, text::GUI_RB_BINARY.get()),
+                                (
+                                    UnitSystem::Decimal,
+                                    Icon::Decimal,
+                                    text::GUI_RB_DECIMAL.get(),
+                                ),
+                            ] {
+                                if icons::selectable(ui, self.display.units == units, icon, label)
+                                    .clicked()
+                                {
+                                    changed |= self.display.units != units;
+                                    self.display.units = units;
+                                }
+                            }
+                        });
+                        if changed {
+                            self.display_changed();
                         }
-                        if response.clicked() {
-                            self.set_language(choice);
-                        }
-                    }
-                });
-                section(ui, text::GUI_GROUP_THEME.get());
-                ui.horizontal(|ui| {
-                    for (pref, icon, label) in [
-                        (
-                            egui::ThemePreference::System,
-                            Icon::Monitor,
-                            text::GUI_RB_THEME_SYSTEM.get(),
-                        ),
-                        (
-                            egui::ThemePreference::Light,
-                            Icon::Sun,
-                            text::GUI_RB_THEME_LIGHT.get(),
-                        ),
-                        (
-                            egui::ThemePreference::Dark,
-                            Icon::Moon,
-                            text::GUI_RB_THEME_DARK.get(),
-                        ),
-                    ] {
-                        if icons::selectable(ui, self.theme == pref, icon, label).clicked()
-                            && self.theme != pref
-                        {
-                            self.theme = pref;
-                            ui.ctx().set_theme(pref);
-                        }
-                    }
-                });
-                section(ui, text::GUI_GROUP_SIZES.get());
-                let mut changed = false;
-                ui.horizontal(|ui| {
-                    for (basis, icon, label) in [
-                        (SizeKind::Logical, Icon::Ruler, text::GUI_RB_LOGICAL.get()),
-                        (
-                            SizeKind::Allocated,
-                            Icon::Blocks,
-                            text::GUI_RB_ALLOCATED.get(),
-                        ),
-                    ] {
-                        if icons::selectable(ui, self.display.basis == basis, icon, label).clicked()
-                        {
-                            changed |= self.display.basis != basis;
-                            self.display.basis = basis;
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    for (units, icon, label) in [
-                        (UnitSystem::Binary, Icon::Binary, text::GUI_RB_BINARY.get()),
-                        (
-                            UnitSystem::Decimal,
-                            Icon::Decimal,
-                            text::GUI_RB_DECIMAL.get(),
-                        ),
-                    ] {
-                        if icons::selectable(ui, self.display.units == units, icon, label).clicked()
-                        {
-                            changed |= self.display.units != units;
-                            self.display.units = units;
-                        }
-                    }
-                });
-                if changed {
-                    self.display_changed();
-                }
-                section(ui, text::GUI_TB_ZOOM.get());
-                ui.horizontal(|ui| {
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        zoom_controls,
-                    );
-                });
-                section(ui, text::GUI_GROUP_SCAN_OPTIONS.get());
-                ui.checkbox(&mut self.options.follow_links, text::GUI_OPT_FOLLOW.get());
-                ui.checkbox(&mut self.options.cross_mounts, text::GUI_OPT_CROSS.get());
-                if cfg!(windows) {
-                    ui.checkbox(&mut self.options.fast_ntfs, text::GUI_OPT_FAST_NTFS.get());
-                }
-                ui.label(
-                    egui::RichText::new(text::GUI_OPT_SCAN_NOTE.get())
-                        .weak()
-                        .small(),
-                );
-                section(ui, text::GUI_GROUP_MIGRATION.get());
-                let before = [self.prefs.copy_usb, self.prefs.copy_network];
-                for (label, rate) in [
-                    (text::GUI_ESTIMATE_USB.get(), &mut self.prefs.copy_usb),
-                    (
-                        text::GUI_ESTIMATE_NETWORK.get(),
-                        &mut self.prefs.copy_network,
-                    ),
-                ] {
-                    ui.horizontal(|ui| {
-                        ui.label(label);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut rate.ms_per_file)
-                                    .range(CopyRate::MS_PER_FILE)
-                                    .speed(0.5)
-                                    .suffix(text::GUI_MS_PER_FILE_SUFFIX.get()),
+                        section(ui, text::GUI_TB_ZOOM.get());
+                        ui.horizontal(|ui| {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                zoom_controls,
                             );
-                            ui.add(
-                                egui::DragValue::new(&mut rate.mb_per_s)
-                                    .range(CopyRate::MB_PER_S)
-                                    .speed(1.0)
-                                    .suffix(text::GUI_MB_PER_S_SUFFIX.get()),
+                        });
+                        section(ui, text::GUI_GROUP_SCAN_OPTIONS.get());
+                        ui.checkbox(&mut self.options.follow_links, text::GUI_OPT_FOLLOW.get());
+                        ui.checkbox(&mut self.options.cross_mounts, text::GUI_OPT_CROSS.get());
+                        if cfg!(windows) {
+                            ui.checkbox(&mut self.options.fast_ntfs, text::GUI_OPT_FAST_NTFS.get());
+                        }
+                        ui.label(
+                            egui::RichText::new(text::GUI_OPT_SCAN_NOTE.get())
+                                .weak()
+                                .small(),
+                        );
+                        section(ui, text::GUI_GROUP_MIGRATION.get());
+                        let before = [self.prefs.copy_usb, self.prefs.copy_network];
+                        for (label, rate) in [
+                            (text::GUI_ESTIMATE_USB.get(), &mut self.prefs.copy_usb),
+                            (
+                                text::GUI_ESTIMATE_NETWORK.get(),
+                                &mut self.prefs.copy_network,
+                            ),
+                        ] {
+                            ui.horizontal(|ui| {
+                                ui.label(label);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.add(
+                                            egui::DragValue::new(&mut rate.ms_per_file)
+                                                .range(CopyRate::MS_PER_FILE)
+                                                .speed(0.5)
+                                                .suffix(text::GUI_MS_PER_FILE_SUFFIX.get()),
+                                        );
+                                        ui.add(
+                                            egui::DragValue::new(&mut rate.mb_per_s)
+                                                .range(CopyRate::MB_PER_S)
+                                                .speed(1.0)
+                                                .suffix(text::GUI_MB_PER_S_SUFFIX.get()),
+                                        );
+                                    },
+                                );
+                            });
+                        }
+                        if before != [self.prefs.copy_usb, self.prefs.copy_network] {
+                            self.prefs_dirty_since
+                                .get_or_insert_with(std::time::Instant::now);
+                        }
+                        self.update_settings(ui);
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if icons::button(ui, Icon::Info, text::GUI_RB_NEWS.get()).clicked() {
+                                self.news = Some(crate::help::all());
+                                ui.close();
+                            }
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} {}",
+                                    text::GUI_VERSION.get(),
+                                    crate::help::VERSION
+                                ))
+                                .weak(),
                             );
                         });
                     });
-                }
-                if before != [self.prefs.copy_usb, self.prefs.copy_network] {
-                    self.prefs_dirty_since
-                        .get_or_insert_with(std::time::Instant::now);
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if icons::button(ui, Icon::Info, text::GUI_RB_NEWS.get()).clicked() {
-                        self.news = Some(crate::help::all());
-                        ui.close();
-                    }
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} {}",
-                            text::GUI_VERSION.get(),
-                            crate::help::VERSION
-                        ))
-                        .weak(),
-                    );
-                });
             });
+    }
+
+    /// Recherche des nouvelles versions : case, bouton et résultat en une ligne.
+    fn update_settings(&mut self, ui: &mut egui::Ui) {
+        if !self.updates.active() {
+            return;
+        }
+        section(ui, text::GUI_GROUP_UPDATES.get());
+        if ui
+            .checkbox(&mut self.prefs.update_check, text::GUI_UPDATE_AUTO.get())
+            .changed()
+        {
+            self.save_update_choice(ui.ctx());
+        }
+        let checking = self.updates.checking();
+        let label = if checking {
+            text::GUI_UPDATE_RUNNING.get()
+        } else {
+            text::GUI_UPDATE_NOW.get()
+        };
+        if icons::button_enabled(ui, !checking, Icon::Refresh, label).clicked() {
+            self.updates.check(ui.ctx(), Trigger::Manual);
+        }
+        let result = self.updates.result();
+        if !result.is_empty() {
+            ui.label(result);
+        }
     }
 }
 
