@@ -9,7 +9,7 @@ This file is shown as is in Settings › What's new: one "##" heading per versio
 - After launching the uninstaller, "Check result" shows whether the program is still listed and what remains in its folder. ScanDisk also suggests folders in AppData and ProgramData with similar names. Check these suggestions before taking any action: ScanDisk doesn't delete these folders.
 - Right-clicking a recognized program folder offers "Uninstall…". If ScanDisk can launch the program's uninstaller, the Recycle Bin warning also names the program and recommends uninstalling it instead of moving its folder to the Recycle Bin.
 - Duplicates: after a folder is rescanned, its files leave the results, because their contents may have changed. A message suggests searching again.
-- Windows Server 2016 and Windows 10 before version 1709: the interface of versions 0.4.1 to 0.5.1 didn't start, and Windows reported that cldapi.dll was missing. This is fixed. On these versions, the interface now also opens without a DirectX 12 graphics card.
+- Windows Server 2016: the ScanDisk 0.4.1 through 0.5.1 interface failed to start when `cldapi.dll` was missing. ScanDisk 0.6.0 fixes this and can also display the interface without a DirectX 12–compatible graphics card on Server 2016. Windows 10 versions before 1709 can have the same missing-DLL issue; the fix was not tested on those versions.
 
 ## 0.5.1 — December 21, 2026
 

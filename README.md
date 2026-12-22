@@ -47,7 +47,7 @@ Tested on Fedora 44. To uninstall: `sudo dnf remove scandisk`.
 
 ### Windows 10 and 11 (64-bit)
 
-ScanDisk also runs on Windows Server 2016, 2019, 2022 and 2025, with or without a graphics card. The interface needs the Desktop Experience version (not Server Core).
+ScanDisk also supports Windows Server 2016, 2019, 2022 and 2025 with Desktop Experience. The graphical interface is not available on Server Core. On Windows Server 2016, it was tested without a graphics card.
 
 If you're using ScanDisk 0.5.0 or earlier on Windows, update to version 0.5.1 or later before using 'Move to Recycle Bin' on a network share or USB drive.
 

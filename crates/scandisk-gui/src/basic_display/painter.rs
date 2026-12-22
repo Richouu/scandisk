@@ -313,12 +313,16 @@ impl Painter {
                 return Ok(());
             };
             let (left, top) = (count(left)?, count(top)?);
+            let (Some(right), Some(bottom)) = (left.checked_add(width), top.checked_add(height))
+            else {
+                return Err(E_FAIL.into());
+            };
             let area = D3D11_BOX {
                 left,
                 top,
                 front: 0,
-                right: left + width,
-                bottom: top + height,
+                right,
+                bottom,
                 back: 1,
             };
             let mut size = D3D11_TEXTURE2D_DESC::default();

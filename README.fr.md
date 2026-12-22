@@ -47,7 +47,7 @@ Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 
 ### Windows 10 et 11 (64 bits)
 
-ScanDisk fonctionne aussi sur Windows Server 2016, 2019, 2022 et 2025, avec ou sans carte graphique. L'interface demande la version avec bureau (pas Server Core).
+ScanDisk prend aussi en charge Windows Server 2016, 2019, 2022 et 2025 avec Expérience de bureau. L'interface graphique n'est pas disponible sous Server Core. Sur Windows Server 2016, elle a été testée sans carte graphique.
 
 Si vous utilisez ScanDisk 0.5.0 ou une version antérieure sous Windows, passez à la version 0.5.1 ou ultérieure avant d'utiliser « Envoyer à la corbeille » sur un partage réseau ou une clé USB.
 
