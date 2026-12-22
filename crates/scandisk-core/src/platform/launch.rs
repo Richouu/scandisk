@@ -85,7 +85,7 @@ impl Held {
                 ptr::null_mut(),
             )
         };
-        (handle != INVALID_HANDLE_VALUE && !handle.is_null()).then_some(Held(handle))
+        (handle != INVALID_HANDLE_VALUE && !handle.is_null()).then(|| Held(handle))
     }
 
     /// Informations sur un vrai dossier (`dir`) ou un vrai fichier, pas un point d'analyse.
@@ -224,18 +224,20 @@ impl Drop for Com {
 struct Environment(*mut core::ffi::c_void);
 
 impl Environment {
-    fn of(process: &OwnedHandle) -> Option<Environment> {
+    fn of(process: &OwnedHandle) -> std::io::Result<Environment> {
         let mut token: HANDLE = ptr::null_mut();
         let access = TOKEN_QUERY | TOKEN_DUPLICATE;
         // SAFETY: poignée de processus valide ; `token` est une sortie locale, fermée par `Held`.
         if unsafe { OpenProcessToken(process.0, access, &mut token) } == 0 {
-            return None;
+            return Err(std::io::Error::last_os_error());
         }
         let token = Held(token);
         let mut block = ptr::null_mut();
         // SAFETY: jeton valide ; `block` est une sortie locale, libérée par `drop`.
-        let created = unsafe { CreateEnvironmentBlock(&mut block, token.0, 0) } != 0;
-        (created && !block.is_null()).then_some(Environment(block))
+        if unsafe { CreateEnvironmentBlock(&mut block, token.0, 0) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Environment(block))
     }
 }
 
@@ -269,7 +271,7 @@ fn run_as_child_of(
     elevated: bool,
 ) -> std::io::Result<Option<u32>> {
     let failed = std::io::Error::last_os_error;
-    let environment = Environment::of(parent).ok_or_else(failed)?;
+    let environment = Environment::of(parent)?;
     let directory = system_directory().ok_or(std::io::ErrorKind::NotFound)?;
     let exe = exe.to_str().ok_or(std::io::ErrorKind::InvalidInput)?;
     let (application, directory) = (wide(exe), wide(&directory.to_string_lossy()));
@@ -561,6 +563,14 @@ mod tests {
         assert_eq!(code, None);
         let absent = cmd.with_file_name("absent-scandisk.exe");
         assert!(run_as_child_of(&own, &absent, "", elevated).is_err());
+    }
+
+    #[test]
+    fn an_environment_that_cannot_be_built_is_an_error() {
+        let error = Environment::of(&OwnedHandle(ptr::null_mut()))
+            .err()
+            .unwrap();
+        assert_ne!(error.raw_os_error(), Some(0), "cause de Windows gardée");
     }
 
     #[test]
