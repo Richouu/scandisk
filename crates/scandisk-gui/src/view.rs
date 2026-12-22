@@ -745,17 +745,15 @@ pub(crate) fn context_menu(
         Vec::new()
     };
     uninstall_menu(ui, &programs, actions);
-    // Le programme est connu : le raccourci général n'apporterait rien.
-    let shortcut = cleanup::shortcut(path).filter(|&shortcut| {
-        menu.shortcuts() && (shortcut != Shortcut::Uninstall || programs.is_empty())
-    });
-    if let Some(shortcut) = shortcut {
+    if let Some(shortcut) = cleanup::shortcut(path).filter(|_| menu.shortcuts()) {
         let icon = match shortcut {
             Shortcut::Uninstall => Icon::Settings,
             Shortcut::DiskCleanup => Icon::Drive,
             Shortcut::FreeUpSpace => Icon::Network,
         };
-        ui.separator();
+        if programs.is_empty() || shortcut != Shortcut::Uninstall {
+            ui.separator();
+        }
         if icons::button(ui, icon, shortcut.label()).clicked() {
             actions.push(ViewAction::Shortcut(id, shortcut));
             ui.close();
@@ -1380,6 +1378,10 @@ mod tests {
 
     /// Textes du menu contextuel de `id`, dessiné à plat dans une image.
     fn menu_texts(tree: &Tree, id: NodeId) -> Vec<String> {
+        menu_texts_in(tree, id, MenuState::Local)
+    }
+
+    fn menu_texts_in(tree: &Tree, id: NodeId, menu: MenuState) -> Vec<String> {
         fn collect(shape: &Shape, out: &mut Vec<String>) {
             match shape {
                 Shape::Text(text) => out.push(text.galley.text().to_owned()),
@@ -1396,7 +1398,7 @@ mod tests {
                 tree.get(id).is_dir(),
                 true,
                 tree,
-                MenuState::Local,
+                menu,
                 &mut actions,
             );
         });
@@ -1406,6 +1408,57 @@ mod tests {
             collect(&clipped.shape, &mut texts);
         }
         texts
+    }
+
+    /// Le dossier d'un programme reconnu propose de le désinstaller, sans retirer l'accès à la
+    /// liste des programmes de Windows.
+    #[test]
+    fn a_recognized_program_keeps_the_windows_shortcut_in_the_menu() {
+        use scandisk_core::programs::{EntryId, RawEntry, RawList, Source};
+        let (scanned, dir) = sample_tree("raccourci");
+        fs::remove_dir_all(&dir).unwrap();
+        let root = std::path::PathBuf::from(r"C:\Program Files");
+        let mut tree = Tree::new(root.clone(), None);
+        tree.set_root_real(Some(root));
+        assert!(tree.graft(NodeId::ROOT, scanned));
+        let beta = tree
+            .children(NodeId::ROOT)
+            .find(|&id| tree.get(id).name() == "Beta")
+            .unwrap();
+        let entry = |key: &str| {
+            let id = EntryId {
+                source: Source::Machine64,
+                key: key.into(),
+            };
+            let raw = RawEntry {
+                display_name: Some(key.into()),
+                install_location: Some(r"C:\Program Files\Beta".into()),
+                ..RawEntry::default()
+            };
+            (id, raw)
+        };
+        let windows = text::SHORTCUT_UNINSTALL.get();
+        for (keys, named) in [
+            (vec!["Beta"], text::UNINSTALL_NAMED.fill("Beta")),
+            (
+                vec!["Beta", "Beta 2"],
+                text::UNINSTALL_FROM_FOLDER.get().to_string(),
+            ),
+        ] {
+            let mut list = ProgramList::new(RawList {
+                entries: keys.into_iter().map(entry).collect(),
+                ..RawList::default()
+            });
+            list.locate(|path| Some(path.to_path_buf()));
+            let texts = menu_texts_in(&tree, beta, MenuState::LocalWithPrograms(&list));
+            assert!(texts.contains(&named), "{texts:?}");
+            // Les raccourcis vers Windows ne sont proposés que sous Windows.
+            assert_eq!(
+                texts.iter().any(|shown| shown == windows),
+                cfg!(windows),
+                "{texts:?}"
+            );
+        }
     }
 
     #[test]
