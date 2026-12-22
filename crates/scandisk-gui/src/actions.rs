@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use scandisk_core::platform::FileId;
 pub use scandisk_core::platform::TrashError;
 use scandisk_core::{
-    CancelToken, NodeFlags, NodeId, Progress, ScanOptions, Tree, platform, scan, text,
+    CancelToken, Node, NodeFlags, NodeId, Progress, ScanOptions, Tree, platform, scan, text,
 };
 
 /// Ouvre le gestionnaire de fichiers sur l'élément, sélectionné si possible.
@@ -161,6 +161,27 @@ fn file_uri(path: &Path) -> String {
 pub struct TrashTarget {
     pub path: PathBuf,
     pub id: FileId,
+    /// Contenu réel du dossier, lu à part, quand il diffère de ce que l'arbre affiche : tout ou
+    /// partie est visible par un autre chemin, et compté là-bas.
+    pub shared: Option<Content>,
+}
+
+/// Taille et nombres d'éléments d'un dossier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Content {
+    pub logical: u64,
+    pub files: u32,
+    pub dirs: u32,
+}
+
+impl Content {
+    fn of(node: &Node) -> Content {
+        Content {
+            logical: node.logical,
+            files: node.files,
+            dirs: node.dirs,
+        }
+    }
 }
 
 /// Élément à mettre à la corbeille, revérifié sur le disque. La corbeille du système
@@ -213,41 +234,55 @@ pub fn trash_target(tree: &Tree, id: NodeId) -> Result<TrashTarget, &'static str
         return Err(text::GUI_TRASH_CHANGED.get());
     }
     let entry = platform::entry_id(&path).ok_or(text::GUI_TRASH_CHANGED.get())?;
-    Ok(TrashTarget { path, id: entry })
+    Ok(TrashTarget {
+        path,
+        id: entry,
+        shared: None,
+    })
 }
 
 /// À l'ouverture de la confirmation : la cible est vérifiée comme au clic
 /// ([`trash_target`]), et un dossier est de plus réanalysé avec les options de
 /// l'analyse : il doit avoir la taille et les nombres de fichiers et de dossiers que
 /// l'arbre affiche. Un dossier remplacé depuis l'analyse est ainsi refusé, et il faut
-/// relancer l'analyse. Son identité est relevée ensuite, pour le clic.
+/// relancer l'analyse. Son identité est relevée ensuite, pour le clic. Si une partie du dossier
+/// est comptée à un autre endroit, il est aussi lu à part : la confirmation montre alors tout ce
+/// qui partirait. Un point de montage n'est pas un dossier à déplacer.
 pub fn open_target(
     tree: &Tree,
     id: NodeId,
     options: &ScanOptions,
 ) -> Result<TrashTarget, &'static str> {
-    let target = trash_target(tree, id)?;
+    let mut target = trash_target(tree, id)?;
     let node = tree.get(id);
+    if node.flags.contains(NodeFlags::MOUNT_POINT)
+        && (!options.cross_mounts || node.flags.contains(NodeFlags::SKIPPED))
+    {
+        return Err(text::GUI_TRASH_MOUNT.get());
+    }
     if node.is_dir() && !node.flags.contains(NodeFlags::LINK) {
-        let options = ScanOptions {
-            fast_ntfs: false,
-            whole: tree.root_real().map(Path::to_path_buf),
-            ..options.clone()
+        let read = |whole: Option<PathBuf>| {
+            let options = ScanOptions {
+                fast_ntfs: false,
+                whole,
+                ..options.clone()
+            };
+            let (cancel, progress) = (CancelToken::default(), Progress::default());
+            scan(&target.path, &options, &cancel, &progress)
+                .map(|out| out.tree)
+                .map_err(|_| text::GUI_TRASH_CHANGED.get())
         };
-        let fresh = scan(
-            &target.path,
-            &options,
-            &CancelToken::default(),
-            &Progress::default(),
-        )
-        .map_err(|_| text::GUI_TRASH_CHANGED.get())?
-        .tree;
-        let now = fresh.get(NodeId::ROOT);
-        // Compté ailleurs : ce qui partirait n'est pas ce qui est affiché.
-        let elsewhere = now.flags.contains(NodeFlags::SKIPPED);
-        if elsewhere || (now.logical, now.files, now.dirs) != (node.logical, node.files, node.dirs)
-        {
+        let fresh = read(tree.root_real().map(Path::to_path_buf))?;
+        let shown = Content::of(node);
+        if Content::of(fresh.root()) != shown {
             return Err(text::GUI_TRASH_CHANGED.get());
+        }
+        if fresh
+            .iter()
+            .any(|(_, n)| n.flags.contains(NodeFlags::SKIPPED))
+        {
+            let real = Content::of(read(None)?.root());
+            target.shared = (real != shown).then_some(real);
         }
     }
     Ok(target)
@@ -479,6 +514,101 @@ mod tests {
         assert_eq!(clicked, Err(text::GUI_TRASH_CHANGED.get()));
     }
 
+    /// Un dossier compté à un autre endroit se met encore à la corbeille : la confirmation reçoit
+    /// son contenu réel, un changement avant le clic est refusé, et un point de montage aussi.
+    /// Dans un espace de noms de montage isolé ; sauté sans btrfs ou sans `unshare`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_counted_elsewhere_shows_its_real_content() {
+        use std::process::Command;
+        const INSIDE: &str = "SCANDISK_TEST_SHARED";
+        const NAME: &str = "actions::tests::a_folder_counted_elsewhere_shows_its_real_content";
+        const MOUNTS: &str = r#"
+set -e
+for place in b1 b2; do mount --bind "$1/source" "$1/racine/$place"; done
+mount -t tmpfs none "$1/racine/b1/disque"
+SCANDISK_TEST_SHARED="$1/racine" exec "$2" --exact "$3" --nocapture
+"#;
+        if let Some(root) = std::env::var_os(INSIDE) {
+            return shared_folder(Path::new(&root));
+        }
+        let runs = |command: &mut Command| command.output().is_ok_and(|out| out.status.success());
+        let exe = std::env::current_exe().expect("exécutable");
+        let base = exe.with_file_name(format!("partage-{}", std::process::id()));
+        let source = base.join("source");
+        fs::create_dir_all(base.join("racine/b1")).expect("création");
+        fs::create_dir_all(base.join("racine/b2")).expect("création");
+        let mut create = Command::new("btrfs");
+        create.args(["subvolume", "create"]).arg(&source);
+        if !runs(&mut create) || !runs(Command::new("unshare").args(["-rm", "true"])) {
+            eprintln!("sauté : ni btrfs ni unshare ici");
+            fs::remove_dir_all(&base).expect("nettoyage");
+            return;
+        }
+        fs::create_dir_all(source.join("commun/sous")).expect("création");
+        fs::create_dir_all(source.join("disque")).expect("création");
+        fs::write(source.join("commun/sous/a.bin"), [1u8; 3000]).expect("écriture");
+        fs::write(source.join("disque/b.bin"), [1u8; 4000]).expect("écriture");
+        let mut inside = Command::new("unshare");
+        inside.args(["-rm", "sh", "-c", MOUNTS, "sh"]);
+        let output = inside
+            .arg(&base)
+            .arg(exe)
+            .arg(NAME)
+            .output()
+            .expect("unshare");
+        fs::remove_dir_all(&base).expect("nettoyage");
+        let text = String::from_utf8_lossy(&output.stdout);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{text}\n{errors}");
+        assert!(text.contains("1 passed"), "{text}\n{errors}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[allow(clippy::expect_used)]
+    fn shared_folder(root: &Path) {
+        let options = ScanOptions::default();
+        let (cancel, progress) = (CancelToken::default(), Progress::default());
+        let tree = scan(root, &options, &cancel, &progress)
+            .expect("analyse")
+            .tree;
+        let find = |path: &str| {
+            tree.descendants(NodeId::ROOT)
+                .find(|&id| tree.path(id) == root.join(path))
+                .expect("nœud")
+        };
+        // Compté en b1 : rien de caché.
+        let counted = open_target(&tree, find("b1/commun"), &options).expect("cible");
+        assert_eq!(counted.shared, None);
+        // En b2, l'arbre montre 0 octet : la confirmation montre ce qui partirait.
+        let other = find("b2/commun");
+        assert_eq!(tree.get(other).logical, 0);
+        let seen = open_target(&tree, other, &options).expect("cible");
+        let content = |logical, files| super::Content {
+            logical,
+            files,
+            dirs: 1,
+        };
+        assert_eq!(seen.shared, Some(content(3000, 1)));
+        assert_eq!(
+            confirm_target(&tree, other, &seen, &options).as_ref(),
+            Ok(&seen)
+        );
+        fs::write(root.join("b2/commun/nouveau.bin"), [1u8; 50]).expect("écriture");
+        assert_eq!(
+            confirm_target(&tree, other, &seen, &options),
+            Err(text::GUI_TRASH_CHANGED.get())
+        );
+        let again = open_target(&tree, other, &options).expect("cible");
+        assert_eq!(again.shared, Some(content(3050, 2)));
+        for mount in ["b1", "b2"] {
+            assert_eq!(
+                open_target(&tree, find(mount), &options),
+                Err(text::GUI_TRASH_MOUNT.get())
+            );
+        }
+    }
+
     /// Entre l'ouverture de la confirmation et le clic, le fichier est remplacé par un
     /// autre de même taille et de même date : le clic est refusé.
     #[test]
@@ -522,6 +652,7 @@ mod tests {
         let target = super::TrashTarget {
             path: base.join("g.txt"),
             id: scandisk_core::platform::entry_id(&base.join("g.txt")).expect("identité"),
+            shared: None,
         };
         same_looking_copy(&base.join("g.txt"), &base.join("g.txt")).expect("copie");
         let trashed = super::trash(&target);

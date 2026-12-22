@@ -11,15 +11,24 @@ use std::process::Command;
 use scandisk_core::{CancelToken, NodeFlags, NodeId, Progress, ScanOptions, Tree, scan};
 
 const INSIDE: &str = "SCANDISK_TEST_MOUNTS";
-const NAME: &str = "rescanning_a_place_counted_elsewhere_keeps_the_totals";
 
 /// `b1`, `b2` et `b3` montrent le même sous-volume ; un tmpfs cache `b1/disque`.
-const MOUNTS: &str = r#"
-set -e
+const PLACES: &str = r#"
 for place in b1 b2 b3; do mount --bind "$1/source" "$1/racine/$place"; done
 mount -t tmpfs none "$1/racine/b1/disque"
-SCANDISK_TEST_MOUNTS="$1/racine" exec "$2" --exact "$3" --nocapture
 "#;
+
+/// Un fichier du sous-volume monté en `b1` se voit aussi à deux autres endroits : à la racine,
+/// lue avant `b1`, et dans un dossier profond, lu après.
+const FILES: &str = r#"
+mount --bind "$1/source" "$1/racine/b1"
+mkdir -p "$1/racine/z/1/2/3/4/5/6"
+for file in lien.bin z/1/2/3/4/5/6/lien.bin; do
+    : > "$1/racine/$file"; mount --bind "$1/source/commun.bin" "$1/racine/$file"
+done
+"#;
+
+const RUN: &str = r#"SCANDISK_TEST_MOUNTS="$1/racine" exec "$2" --exact "$3" --nocapture"#;
 
 fn runs(command: &mut Command) -> bool {
     command.output().is_ok_and(|output| output.status.success())
@@ -27,11 +36,22 @@ fn runs(command: &mut Command) -> bool {
 
 #[test]
 fn rescanning_a_place_counted_elsewhere_keeps_the_totals() {
+    let name = "rescanning_a_place_counted_elsewhere_keeps_the_totals";
+    isolated(name, PLACES, places);
+}
+
+#[test]
+fn a_file_mounted_on_another_is_counted_once() {
+    isolated("a_file_mounted_on_another_is_counted_once", FILES, files);
+}
+
+/// Relance le test `name` après les montages de `script` ; là, `check` reçoit la racine.
+fn isolated(name: &str, script: &str, check: fn(&Path)) {
     if let Some(root) = std::env::var_os(INSIDE) {
-        return inside(&PathBuf::from(root));
+        return check(&PathBuf::from(root));
     }
     let base =
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("places-{}", std::process::id()));
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
     let source = base.join("source");
     for place in ["b1", "b2", "b3"] {
         fs::create_dir_all(base.join("racine").join(place)).expect("création");
@@ -50,10 +70,10 @@ fn rescanning_a_place_counted_elsewhere_keeps_the_totals() {
     fs::write(source.join("commun.bin"), [1u8; 3000]).expect("écriture");
     fs::write(source.join("disque/temoin.bin"), [1u8; 4000]).expect("écriture");
     let output = Command::new("unshare")
-        .args(["-rm", "sh", "-c", MOUNTS, "sh"])
+        .args(["-rm", "sh", "-c", &format!("set -e{script}{RUN}"), "sh"])
         .arg(&base)
         .arg(std::env::current_exe().expect("exécutable"))
-        .arg(NAME)
+        .arg(name)
         .output()
         .expect("unshare");
     fs::remove_dir_all(&base).expect("nettoyage");
@@ -77,7 +97,24 @@ fn totals(tree: &Tree) -> (u64, u32) {
     (tree.root().logical, tree.root().files)
 }
 
-fn inside(root: &Path) {
+fn files(root: &Path) {
+    let once = |follow_links: bool| {
+        let options = ScanOptions {
+            follow_links,
+            ..ScanOptions::default()
+        };
+        let read = scan(root, &options, &CancelToken::new(), &Progress::new());
+        totals(&read.expect("analyse").tree)
+    };
+    // Les deux fichiers du sous-volume, et deux autres entrées qui n'ajoutent pas d'octets.
+    assert_eq!(once(false), (7000, 4));
+    assert_eq!(once(true), (7000, 4), "liens suivis");
+    fs::hard_link(root.join("b1/commun.bin"), root.join("b1/dur.bin")).expect("lien dur");
+    assert_eq!(once(false), (7000, 5), "lien dur");
+    assert_eq!(once(true), (7000, 5), "lien dur, liens suivis");
+}
+
+fn places(root: &Path) {
     for cross in [false, true] {
         let mut tree = read(root, None, cross);
         // Un fichier commun aux trois endroits, et celui que b1 cache : deux fichiers en tout.

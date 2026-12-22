@@ -458,6 +458,22 @@ pub static GUI_TRASH_UNDER_LINK: Tr = Tr::new(
         "shown through a followed link, it is somewhere else on the disk: move it to the trash from its real folder"
     },
 );
+pub static GUI_TRASH_MOUNT: Tr = Tr::new(
+    "c'est un point de montage, il ne se met pas à la corbeille",
+    if cfg!(windows) {
+        "it is a mount point and can't be moved to the Recycle Bin"
+    } else {
+        "it is a mount point and can't be moved to the trash"
+    },
+);
+pub static GUI_TRASH_SHARED: Tr = Tr::new(
+    "Ce contenu est aussi visible par un autre chemin, où l'analyse le compte. Il disparaîtra des deux endroits. La taille et les nombres ci-dessus viennent d'être relus et comprennent tout ce qui partira.",
+    "This content is also visible through another path, where the scan counts it. It will disappear from both places. The size and counts above have just been read again and include everything that will go.",
+);
+pub static GUI_TRASH_SHARED_DONE: Tr = Tr::new(
+    "Ce contenu était aussi compté à un autre endroit : relancez l'analyse pour mettre les totaux à jour.",
+    "This content was also counted in another place: scan again to update the totals.",
+);
 pub static GUI_TRASH_CHANGED: Tr = Tr::new(
     "il a changé depuis l'analyse (dossier remplacé par un lien, élément modifié, déplacé ou supprimé) : relancer l'analyse avant de le mettre à la corbeille",
     if cfg!(windows) {

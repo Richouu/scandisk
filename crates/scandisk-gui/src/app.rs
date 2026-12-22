@@ -1260,7 +1260,10 @@ impl ScanDiskApp {
                     let checked = actions::open_target(&session.lock(), id, &self.options);
                     match checked {
                         Ok(target) => {
-                            let size = session.lock().get(id).logical;
+                            let size = match target.shared {
+                                Some(real) => real.logical,
+                                None => session.lock().get(id).logical,
+                            };
                             self.trash_no_bin = (self.recycle_check)(&target.path, size).err();
                             self.trash_seen = Some(target);
                             self.trash_request = Some(id);
@@ -1372,12 +1375,16 @@ impl ScanDiskApp {
             }
         };
         let path = target.path.clone();
+        let shared = match target.shared {
+            Some(_) => format!(". {}", text::GUI_TRASH_SHARED_DONE.get()),
+            None => String::new(),
+        };
         if no_bin.is_some() {
             match actions::delete_permanently(&target) {
                 Ok(()) => {
                     forget_removed(session, id);
                     self.info(format!(
-                        "{} {}",
+                        "{} {}{shared}",
                         text::GUI_DELETE_DONE.get(),
                         path.display()
                     ));
@@ -1410,7 +1417,11 @@ impl ScanDiskApp {
         match actions::trash(&target) {
             Ok(()) => {
                 forget_removed(session, id);
-                self.info(format!("{} {}", text::GUI_TRASH_DONE.get(), path.display()));
+                self.info(format!(
+                    "{} {}{shared}",
+                    text::GUI_TRASH_DONE.get(),
+                    path.display()
+                ));
             }
             // Windows l'aurait supprimé définitivement : rien n'est fait, et la confirmation
             // de suppression définitive s'ouvre à la place.
@@ -1690,6 +1701,7 @@ impl ScanDiskApp {
         };
         self.trash_warning = warning;
         let warning = installed.or(warning.map(str::to_owned));
+        let shared = self.trash_seen.as_ref().and_then(|target| target.shared);
         let no_bin = self.trash_no_bin;
         let again = self.trash_recheck.as_ref().is_some_and(|r| r.again);
         let (armed, first_frame) = if no_bin.is_some() || again {
@@ -1732,7 +1744,16 @@ impl ScanDiskApp {
                 .max_height((ctx.content_rect().height() - used - 78.0).max(20.0))
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new(path.to_string_lossy()).strong());
-                    ui.label(format_size(size, self.display.units));
+                    if let Some(real) = shared {
+                        let size = format_size(real.logical, self.display.units);
+                        let counts = counts_label(real.files.into(), real.dirs.into());
+                        ui.label(format!("{size} · {counts}"));
+                        ui.add_space(6.0);
+                        let note = egui::RichText::new(text::GUI_TRASH_SHARED.get());
+                        ui.label(note.color(ui.visuals().warn_fg_color));
+                    } else {
+                        ui.label(format_size(size, self.display.units));
+                    }
                     ui.add_space(6.0);
                     if let Some(warning) = warning {
                         ui.label(egui::RichText::new(warning).color(ui.visuals().warn_fg_color));
@@ -2660,6 +2681,17 @@ fn segment_widths(segments: &[(Segment, u64)], width: f32) -> Vec<f32> {
         .collect()
 }
 
+/// « 12 fichiers · 3 dossiers ».
+fn counts_label(files: u64, dirs: u64) -> String {
+    format!(
+        "{} {} · {} {}",
+        format::count(files),
+        text::plural(files, &text::FILE_ONE, &text::GUI_SUM_FILES_LOWER),
+        format::count(dirs),
+        text::plural(dirs, &text::DIR_ONE, &text::GUI_SUM_DIRS_LOWER)
+    )
+}
+
 /// Place gardée au chemin du dossier analysé, dans le résumé, avant de passer à deux lignes.
 const PATH_LEAST: f32 = 60.0;
 
@@ -2735,13 +2767,7 @@ fn summary_bar(
         let partial = egui::RichText::new(text::GUI_SUM_PARTIAL.get()).color(warning);
         galley(ui, partial, egui::TextStyle::Small)
     });
-    let counts = egui::RichText::new(format!(
-        "{} {} · {} {}",
-        format::count(files),
-        text::plural(files, &text::FILE_ONE, &text::GUI_SUM_FILES_LOWER),
-        format::count(dirs),
-        text::plural(dirs, &text::DIR_ONE, &text::GUI_SUM_DIRS_LOWER)
-    ));
+    let counts = egui::RichText::new(counts_label(files, dirs));
     let counts = galley(ui, counts, egui::TextStyle::Body);
     let reserved = partial.as_ref().map_or(0.0, |galley| galley.size().x + 8.0)
         + if busy { 140.0 } else { 0.0 };
@@ -6020,6 +6046,31 @@ mod tests {
             );
             assert_eq!(h.total(None), 12110);
         }
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Dossier compté à un autre endroit : la confirmation dit son contenu réel et prévient.
+    #[test]
+    fn the_trash_confirmation_tells_what_is_visible_elsewhere() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("corbeille-partage");
+        let mut h = Harness::new(&dir);
+        let beta = h.id_of("Beta");
+        let ctx = h.ctx.clone();
+        h.app.handle_action(&ctx, ViewAction::Trash(beta));
+        let note = text::GUI_TRASH_SHARED.get();
+        assert!(!h.shown_texts().iter().any(|t| t == note));
+        let target = h.app.trash_seen.as_mut().expect("cible");
+        target.shared = Some(actions::Content {
+            logical: 3072,
+            files: 2,
+            dirs: 1,
+        });
+        h.frame(vec![]);
+        let texts = h.shown_texts();
+        assert!(texts.iter().any(|t| t == note), "{texts:?}");
+        let real = "3,0 Kio · 2 fichiers · 1 dossier";
+        assert!(texts.iter().any(|t| t == real), "{texts:?}");
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

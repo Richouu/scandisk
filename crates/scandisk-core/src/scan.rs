@@ -501,7 +501,9 @@ impl Ctx<'_> {
         if info.cloud {
             flags.insert(NodeFlags::CLOUD);
         }
-        let shared = info.links > 1 || self.options.follow_links;
+        // Déjà compté ailleurs : il ne doit pas passer pour la première occurrence.
+        let shared = !flags.contains(NodeFlags::HARDLINK_DUP)
+            && (info.links > 1 || self.options.follow_links);
         if let Some(id) = info.id.filter(|_| shared) {
             let first_time = self
                 .seen_files
