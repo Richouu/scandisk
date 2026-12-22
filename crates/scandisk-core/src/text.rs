@@ -2037,7 +2037,10 @@ pub static GUI_UPDATE_IGNORE: Tr = Tr::new("Ignorer cette version", "Skip this v
 pub static GUI_UPDATE_NOT_SAVED: Tr =
     Tr::new("Choix non enregistré.", "Your choice could not be saved.");
 /// {} : adresse, quand le navigateur n'a pas pu être ouvert.
-pub static GUI_UPDATE_PAGE: Tr = Tr::new("Page à ouvrir : {}", "Page to open: {}");
+pub static GUI_UPDATE_PAGE: Tr = Tr::new(
+    "À ouvrir dans votre navigateur : {}",
+    "Open in your browser: {}",
+);
 
 // --- Démarrage et plantages : journal crash.log et boîte d'erreur -----------------------
 
