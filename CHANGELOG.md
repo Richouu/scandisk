@@ -8,7 +8,8 @@ This file is shown as is in Settings › What's new: one "##" heading per versio
 - New Programs screen on Windows: installed programs and the space they use. "Uninstall…" asks for confirmation, then starts the program's own uninstaller. ScanDisk itself doesn't delete any files. When it doesn't recognize the uninstaller, it points to Windows Settings › Apps. Microsoft Store apps are not listed.
 - After launching the uninstaller, "Check result" shows whether the program is still listed and what remains in its folder. ScanDisk also suggests folders in AppData and ProgramData with similar names. Check these suggestions before taking any action: ScanDisk doesn't delete these folders.
 - Right-clicking a recognized program folder offers "Uninstall…". If ScanDisk can launch the program's uninstaller, the Recycle Bin warning also names the program and recommends uninstalling it instead of moving its folder to the Recycle Bin.
-- Duplicates: after a folder is rescanned, its files leave the results, because their contents may have changed. A message suggests searching again.
+- Duplicates: after a folder is rescanned, files that are gone or have changed leave the results. The others stay, and a message suggests searching again.
+- Duplicates: before deleting a file from this screen, ScanDisk compares its full contents with the other copy. It warns you if they are no longer identical, if the other copy can't be found, or if they can't be compared.
 - Windows Server 2016: the ScanDisk 0.4.1 through 0.5.1 interface failed to start when `cldapi.dll` was missing. ScanDisk 0.6.0 fixes this and can also display the interface without a DirectX 12–compatible graphics card on Server 2016. Windows 10 versions before 1709 can have the same missing-DLL issue; the fix was not tested on those versions.
 
 ## 0.5.1 — December 21, 2026

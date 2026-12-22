@@ -8,6 +8,7 @@
 //! - `mount_table` : points de montage connus et montages réseau ;
 //! - `default_excluded` : dossiers ignorés par défaut ;
 //! - `modified_secs` : date de modification en secondes Unix ;
+//! - `online_only` : fichier dont le contenu n'est qu'en ligne (Windows) ;
 //! - `list_volumes` : volumes montés / lecteurs, avec leur espace total et libre ;
 //! - `machine` : nom de l'ordinateur et session de l'utilisateur ;
 //! - `work_area` : écran d'une fenêtre (Windows ; inconnu ailleurs) ;

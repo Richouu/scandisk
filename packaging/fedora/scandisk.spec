@@ -107,7 +107,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 %changelog
 * Tue Dec 22 2026 ScanDisk <scandisk@localhost> - 0.6.0-1
 - Windows : nouvel écran Programmes, lancement du désinstalleur après confirmation, puis bilan ; ScanDisk ne supprime lui-même aucun fichier
-- Doublons : les fichiers d'un dossier réanalysé quittent les résultats, avec un message qui propose de relancer la recherche
+- Doublons : après une réanalyse, seuls les fichiers disparus ou modifiés quittent les résultats ; comparaison avec l'autre exemplaire avant une suppression
 
 * Mon Dec 21 2026 ScanDisk <scandisk@localhost> - 0.5.1-1
 - Windows : corbeille du compte comptée à part dans le Nettoyage, corbeilles des autres comptes listées à part

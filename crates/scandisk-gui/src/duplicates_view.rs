@@ -9,7 +9,8 @@ use std::time::Instant;
 use crossbeam_channel::Receiver;
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
 use scandisk_core::duplicates::{
-    DuplicateOptions, DuplicateProgress, DuplicateReport, collect_candidates, find_duplicates,
+    DuplicateGroup, DuplicateOptions, DuplicateProgress, DuplicateReport, collect_candidates,
+    find_duplicates,
 };
 use scandisk_core::units::parse_size;
 use scandisk_core::{CancelToken, NodeId, Tree, format_size, text};
@@ -70,6 +71,14 @@ impl Default for DuplicatesView {
     }
 }
 
+/// Fichiers d'un groupe encore dans l'arbre, du plus ancien au plus récent.
+fn present(tree: &Tree, group: &DuplicateGroup) -> Vec<NodeId> {
+    let files = group.files.iter().copied();
+    let mut present: Vec<NodeId> = files.filter(|&id| tree.is_attached(id)).collect();
+    present.sort_by_key(|&id| tree.get(id).modified_secs().unwrap_or(i64::MAX));
+    present
+}
+
 impl DuplicatesView {
     /// Onglet vide avec une taille minimale donnée (préférences).
     pub fn with_min_size(min_size: String) -> DuplicatesView {
@@ -89,29 +98,45 @@ impl DuplicatesView {
     }
 
     /// Des éléments ont été retirés de l'arbre : ils quittent la sélection et le résultat.
-    /// Renvoie vrai si le résultat a changé.
-    pub fn forget_removed(&mut self, tree: &Tree) -> bool {
+    pub fn forget_removed(&mut self, tree: &Tree) {
         self.selected = self.selected.filter(|&id| tree.is_attached(id));
-        let Some(kept) = self.report.as_mut().and_then(|report| report.prune(tree)) else {
-            return false;
+        if let Some(kept) = self.report.as_mut().and_then(|report| report.prune(tree)) {
+            self.renumber(&kept);
+        }
+    }
+
+    /// Une partie de l'arbre a été réanalysée : les fichiers inchangés restent dans le
+    /// résultat, ceux qui ont disparu ou changé en sortent.
+    pub fn rescanned(&mut self, tree: &Tree) {
+        let Some(report) = self.report.as_mut() else {
+            return;
         };
+        let Some(kept) = report.refresh(tree) else {
+            return;
+        };
+        self.selected = self
+            .selected
+            .and_then(|id| tree.current_ids(&[id]).into_iter().flatten().next())
+            .filter(|id| report.groups.iter().any(|group| group.files.contains(id)));
+        self.renumber(&kept);
+    }
+
+    /// Garde dépliés les mêmes groupes : `kept` donne l'ancienne position de chacun.
+    fn renumber(&mut self, kept: &[usize]) {
         self.expanded = kept
             .iter()
             .enumerate()
             .filter(|(_, old)| self.expanded.contains(old))
             .map(|(new, _)| new)
             .collect();
-        true
     }
 
-    /// Une partie de l'arbre a été réanalysée : ses fichiers quittent le résultat, qu'il faut
-    /// refaire pour les comparer de nouveau.
-    pub fn rescanned(&mut self, tree: &Tree) {
-        if self.forget_removed(tree)
-            && let Some(report) = &mut self.report
-        {
-            report.outdated = true;
-        }
+    /// Exemplaire qui resterait si `id` était supprimé : celui à garder, ou le suivant si
+    /// c'est lui qu'on supprime.
+    pub fn other_copy(&self, tree: &Tree, id: NodeId) -> Option<NodeId> {
+        let mut groups = self.report.as_ref()?.groups.iter();
+        let group = groups.find(|group| group.files.contains(&id))?;
+        present(tree, group).into_iter().find(|&other| other != id)
     }
 
     /// Démarre la recherche : relève les candidats (rapide, sous le verrou déjà pris
@@ -150,7 +175,7 @@ impl DuplicatesView {
     fn poll(&mut self, tree: &Tree) {
         let Some(job) = &self.job else { return };
         if let Ok(mut report) = job.result.try_recv() {
-            report.outdated = report.prune(tree).is_some();
+            report.refresh(tree);
             self.elapsed = job.started.elapsed().as_secs_f64();
             self.report = Some(report);
             self.job = None;
@@ -324,16 +349,10 @@ impl DuplicatesView {
         let mut keep = HashSet::new();
         let (mut groups, mut wasted) = (0, 0);
         for (index, group) in report.groups.iter().enumerate() {
-            let mut present: Vec<NodeId> = group
-                .files
-                .iter()
-                .copied()
-                .filter(|&id| tree.is_attached(id))
-                .collect();
+            let present = present(tree, group);
             if present.len() < 2 {
                 continue;
             }
-            present.sort_by_key(|&id| tree.get(id).modified_secs().unwrap_or(i64::MAX));
             groups += 1;
             wasted += group.size * (present.len() as u64 - 1);
             keep.insert(present[0]);

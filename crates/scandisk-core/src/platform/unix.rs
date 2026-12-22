@@ -68,6 +68,11 @@ pub fn device_id(_path: &Path, meta: &Metadata) -> Option<u64> {
     Some(meta.dev())
 }
 
+/// Contenu seulement en ligne : inconnu hors de Windows.
+pub fn online_only(_meta: &Metadata) -> bool {
+    false
+}
+
 /// Date de modification en secondes Unix.
 pub fn modified_secs(meta: &Metadata) -> Option<i64> {
     Some(meta.mtime())

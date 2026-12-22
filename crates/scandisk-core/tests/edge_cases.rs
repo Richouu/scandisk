@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use scandisk_core::compare::{CompareOptions, compare};
 use scandisk_core::duplicates::{
-    DuplicateOptions, DuplicateProgress, collect_candidates, find_duplicates,
+    DuplicateOptions, DuplicateProgress, Recheck, collect_candidates, find_duplicates, recheck,
 };
 use scandisk_core::filter::{AgeBucket, DateFilter, NamePattern};
 use scandisk_core::snapshot::{self, SnapshotMeta};
@@ -317,6 +317,83 @@ fn a_group_with_one_file_left_is_dropped_from_the_reports() {
     assert_eq!(report.prune(&tree), Some(vec![]));
     assert!(report.groups.is_empty());
     assert_eq!(report.wasted(), 0);
+}
+
+/// Avant la suppression d'un doublon, les deux fichiers sont relus en entier : une différence
+/// à la fin d'un gros fichier de même taille et de même date est vue.
+#[test]
+fn a_duplicate_is_read_again_before_it_is_deleted() {
+    let tmp = TempDir::new();
+    let p = |n: &str| tmp.path().join(n);
+    let check = |other: &str| recheck(&p("a.bin"), &p(other), &CancelToken::new());
+    let mut content = vec![5u8; 3 << 20];
+    fs::write(p("a.bin"), &content).unwrap();
+    fs::write(p("b.bin"), &content).unwrap();
+    assert_eq!(check("b.bin"), Some(Recheck::Identical));
+
+    let date = fs::metadata(p("b.bin")).unwrap().modified().unwrap();
+    *content.last_mut().unwrap() = 6;
+    fs::write(p("b.bin"), &content).unwrap();
+    let file = fs::File::options().write(true).open(p("b.bin")).unwrap();
+    file.set_modified(date).unwrap();
+    drop(file);
+    assert_eq!(check("b.bin"), Some(Recheck::Different));
+
+    assert_eq!(check("absent.bin"), Some(Recheck::OtherMissing));
+    assert_eq!(
+        check("a.bin"),
+        Some(Recheck::OtherMissing),
+        "le même fichier"
+    );
+    fs::create_dir(p("dossier")).unwrap();
+    assert_eq!(check("dossier"), Some(Recheck::OtherMissing));
+
+    let stopped = CancelToken::new();
+    stopped.cancel();
+    assert_eq!(recheck(&p("a.bin"), &p("b.bin"), &stopped), None);
+}
+
+/// L'autre exemplaire est devenu un lien vers le fichier à supprimer : il n'en reste qu'un.
+#[cfg(unix)]
+#[test]
+fn a_link_to_the_deleted_file_is_not_another_copy() {
+    let tmp = TempDir::new();
+    let p = |n: &str| tmp.path().join(n);
+    fs::create_dir(p("a")).unwrap();
+    fs::write(p("a/f.bin"), b"contenu").unwrap();
+    std::os::unix::fs::symlink(p("a/f.bin"), p("lien.bin")).unwrap();
+    std::os::unix::fs::symlink(p("a"), p("b")).unwrap();
+    for other in ["lien.bin", "b/f.bin"] {
+        let found = recheck(&p("a/f.bin"), &p(other), &CancelToken::new());
+        assert_eq!(found, Some(Recheck::OtherMissing), "{other}");
+    }
+}
+
+/// Un fichier qui ne peut pas être ouvert ne passe jamais pour identique.
+#[test]
+fn an_unreadable_copy_is_reported() {
+    let tmp = TempDir::new();
+    let (a, b) = (tmp.path().join("a.bin"), tmp.path().join("b.bin"));
+    fs::write(&a, b"contenu").unwrap();
+    fs::write(&b, b"contenu").unwrap();
+    #[cfg(windows)]
+    let _held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = fs::File::options();
+        options.read(true).share_mode(0).open(&b).unwrap()
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&b, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&b).is_ok() {
+            return;
+        }
+    }
+    for (target, other) in [(&a, &b), (&b, &a)] {
+        let found = recheck(target, other, &CancelToken::new());
+        assert_eq!(found, Some(Recheck::Unreadable));
+    }
 }
 
 #[test]

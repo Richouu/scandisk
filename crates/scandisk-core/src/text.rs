@@ -864,8 +864,24 @@ pub static GUI_DUP_CANCELLED: Tr = Tr::new(
     "Search interrupted: incomplete results.",
 );
 pub static DUP_OUTDATED: Tr = Tr::new(
-    "Les fichiers réanalysés depuis cette recherche ne figurent plus dans ces résultats. Relancer la recherche pour les comparer de nouveau.",
-    "Files rescanned since this search are no longer included in these results. Search again to compare them.",
+    "Des fichiers ont été réanalysés depuis cette recherche. Relancer la recherche pour comparer de nouveau leur contenu.",
+    "Some files have been rescanned since this search. Search again to compare their contents.",
+);
+pub static DUP_RECHECK_RUNNING: Tr = Tr::new(
+    "Comparaison avec l'autre exemplaire…",
+    "Comparing with the other copy…",
+);
+pub static DUP_RECHECK_DIFFERENT: Tr = Tr::new(
+    "Attention : ce fichier n'est plus identique à l'autre exemplaire.",
+    "Warning: this file is no longer identical to the other copy.",
+);
+pub static DUP_RECHECK_MISSING: Tr = Tr::new(
+    "Attention : l'autre exemplaire est introuvable.",
+    "Warning: the other copy can't be found.",
+);
+pub static DUP_RECHECK_UNREADABLE: Tr = Tr::new(
+    "Attention : comparaison impossible, l'un des deux fichiers ne peut pas être lu.",
+    "Warning: the files could not be compared because one of them can't be read.",
 );
 pub static GUI_DUP_COPIES: Tr = Tr::new("exemplaires de", "copies of");
 pub static GUI_DUP_READ: Tr = Tr::new(

@@ -336,6 +336,11 @@ pub fn device_id(_path: &Path, _meta: &Metadata) -> Option<u64> {
     None
 }
 
+/// Le contenu de ce fichier n'est-il qu'en ligne ? Le lire le téléchargerait.
+pub fn online_only(meta: &Metadata) -> bool {
+    meta.file_attributes() & CLOUD_ATTRS != 0
+}
+
 /// Date de modification en secondes Unix.
 pub fn modified_secs(meta: &Metadata) -> Option<i64> {
     let ticks = meta.last_write_time();

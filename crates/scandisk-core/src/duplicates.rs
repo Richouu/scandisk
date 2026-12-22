@@ -11,15 +11,16 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use rayon::prelude::*;
 
 use crate::analysis::counted_file;
+use crate::copy_check::same_content;
 use crate::model::{NodeFlags, NodeId, Tree};
 use crate::progress::CancelToken;
-use crate::text;
+use crate::{platform, text};
 
 /// Taille lue pour l'empreinte partielle.
 pub const PARTIAL_BYTES: usize = 64 * 1024;
@@ -169,7 +170,7 @@ pub struct DuplicateReport {
     pub groups: Vec<DuplicateGroup>,
     /// Vrai si la recherche a été interrompue (résultat partiel ou vide).
     pub cancelled: bool,
-    /// Vrai si des fichiers ont été réanalysés depuis : ils ne sont plus comparés aux autres.
+    /// Vrai si des fichiers ont été réanalysés depuis : leur contenu n'a pas été relu.
     pub outdated: bool,
     /// Fichiers ignorés (illisibles, verrouillés, modifiés ou supprimés depuis le scan).
     pub errors: u64,
@@ -184,24 +185,113 @@ impl DuplicateReport {
         self.groups.iter().map(DuplicateGroup::wasted).sum()
     }
 
-    /// Retire les fichiers qui ne sont plus dans l'arbre (mis à la corbeille ou réanalysés), et
-    /// les groupes où il reste moins de deux fichiers. Un fichier réanalysé n'est pas repris,
-    /// même s'il a la même taille et la même date : son contenu a pu changer. Renvoie les
-    /// anciennes positions des groupes gardés, ou `None` si rien n'a changé.
+    /// Retire les fichiers qui ne sont plus dans l'arbre (mis à la corbeille), et les groupes
+    /// où il reste moins de deux fichiers. Renvoie les anciennes positions des groupes gardés,
+    /// ou `None` si rien n'a changé.
     pub fn prune(&mut self, tree: &Tree) -> Option<Vec<usize>> {
-        let gone = |id: &NodeId| !tree.is_attached(*id);
-        if !self.groups.iter().any(|group| group.files.iter().any(gone)) {
+        self.update(tree, |ids| {
+            let present = |&id: &NodeId| tree.is_attached(id).then_some(id);
+            ids.iter().map(present).collect()
+        })
+    }
+
+    /// Après la réanalyse d'une partie de l'arbre : un fichier retrouvé au même endroit, avec
+    /// la même taille et la même date, reste dans son groupe ; celui qui a disparu ou changé en
+    /// sort, comme les groupes où il reste moins de deux fichiers. Le contenu n'est pas relu :
+    /// le résultat est alors marqué [`outdated`](Self::outdated). Renvoie la même chose que
+    /// [`prune`](Self::prune).
+    pub fn refresh(&mut self, tree: &Tree) -> Option<Vec<usize>> {
+        let excluded = [
+            NodeFlags::DIR,
+            NodeFlags::LINK,
+            NodeFlags::CLOUD,
+            NodeFlags::ERROR,
+        ];
+        let kept = self.update(tree, |ids| {
+            let current = ids.iter().zip(tree.current_ids(ids));
+            current
+                .map(|(&old, now)| {
+                    now.filter(|&now| {
+                        let (before, node) = (tree.get(old), tree.get(now));
+                        now == old
+                            || (node.logical == before.logical
+                                && node.modified == before.modified
+                                && !excluded.iter().any(|&flag| node.flags.contains(flag)))
+                    })
+                })
+                .collect()
+        });
+        self.outdated |= kept.is_some();
+        kept
+    }
+
+    /// Remplace les fichiers du résultat par ceux que rend `current`, dans le même ordre.
+    fn update(
+        &mut self,
+        tree: &Tree,
+        current: impl FnOnce(&[NodeId]) -> Vec<Option<NodeId>>,
+    ) -> Option<Vec<usize>> {
+        let ids: Vec<NodeId> = self
+            .groups
+            .iter()
+            .flat_map(|group| group.files.iter().copied())
+            .collect();
+        if ids.iter().all(|&id| tree.is_attached(id)) {
             return None;
         }
+        let mut current = current(&ids).into_iter();
         let mut kept = Vec::new();
         for (index, mut group) in std::mem::take(&mut self.groups).into_iter().enumerate() {
-            group.files.retain(|id| !gone(id));
+            let count = group.files.len();
+            group.files = current.by_ref().take(count).flatten().collect();
             if group.files.len() > 1 {
                 kept.push(index);
                 self.groups.push(group);
             }
         }
         Some(kept)
+    }
+}
+
+/// Ce que donne la relecture de deux exemplaires avant la suppression de l'un d'eux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recheck {
+    Identical,
+    Different,
+    /// L'exemplaire qui resterait n'est plus là, ou son chemin mène au fichier à supprimer.
+    OtherMissing,
+    /// Un des deux ne peut pas être lu, ou n'est plus qu'en ligne : le lire le
+    /// téléchargerait.
+    Unreadable,
+}
+
+/// Compare en entier `target`, à supprimer, et `other`, l'exemplaire qui resterait. `None` si
+/// `cancel` a arrêté la lecture.
+pub fn recheck(target: &Path, other: &Path, cancel: &CancelToken) -> Option<Recheck> {
+    let missing = |error: &io::Error| {
+        matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        )
+    };
+    match std::fs::symlink_metadata(other) {
+        Ok(meta) if !meta.is_file() => return Some(Recheck::OtherMissing),
+        Ok(meta) if platform::online_only(&meta) => return Some(Recheck::Unreadable),
+        Ok(_) => {}
+        Err(error) if missing(&error) => return Some(Recheck::OtherMissing),
+        Err(_) => return Some(Recheck::Unreadable),
+    }
+    let online = std::fs::symlink_metadata(target).is_ok_and(|meta| platform::online_only(&meta));
+    match (std::fs::canonicalize(target), std::fs::canonicalize(other)) {
+        (Ok(target), Ok(other)) if target == other => return Some(Recheck::OtherMissing),
+        _ if online => return Some(Recheck::Unreadable),
+        _ => {}
+    }
+    match same_content(target, other, cancel) {
+        Ok(None) => None,
+        Ok(Some(true)) => Some(Recheck::Identical),
+        Ok(Some(false)) => Some(Recheck::Different),
+        Err(_) => Some(Recheck::Unreadable),
     }
 }
 
