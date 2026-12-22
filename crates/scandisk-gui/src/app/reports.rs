@@ -9,9 +9,9 @@ use scandisk_core::analysis::{SizeKind, sorted_children};
 use scandisk_core::categories::{Category, type_stats};
 use scandisk_core::filter::now_secs;
 use scandisk_core::text::{self, COLON};
-use scandisk_core::{NodeId, Tree, format_size};
+use scandisk_core::{NodeFlags, NodeId, Tree, format_size};
 
-use super::{ExportKind, ScanDiskApp, chart_folder, session_errors};
+use super::{ExportKind, ScanDiskApp, chart_folder};
 use crate::icons::{self, Icon};
 use crate::{actions, format, style};
 
@@ -115,6 +115,8 @@ pub(super) struct ReportPreview {
     pub(super) folders: Vec<(String, u64)>,
     /// Ses plus grosses catégories de fichiers : catégorie et taille.
     types: Vec<(Category, u64)>,
+    /// Ses éléments non lus.
+    pub(super) errors: u64,
 }
 
 impl ReportPreview {
@@ -139,6 +141,10 @@ impl ReportPreview {
             total: kind.of(tree.get(scope)),
             folders,
             types,
+            errors: tree
+                .descendants(scope)
+                .filter(|&id| tree.get(id).flags.contains(NodeFlags::ERROR))
+                .count() as u64,
         }
     }
 }
@@ -463,7 +469,6 @@ impl ScanDiskApp {
                     session.report_preview = Some(preview);
                 }
                 let whole = scope == NodeId::ROOT;
-                let errors = if whole { session_errors(session) } else { 0 };
                 let duplicates = session.duplicates.current_report().map(|r| {
                     let space = r.space(format_size(r.wasted(), units));
                     (r.groups.len(), space, r.outdated)
@@ -477,6 +482,7 @@ impl ScanDiskApp {
                 let Some(preview) = session.report_preview.as_ref() else {
                     return;
                 };
+                let errors = preview.errors;
                 let small = |s: &str| RichText::new(s).small().weak();
                 let size = |bytes: u64| format_size(bytes, units);
 

@@ -13,26 +13,38 @@ const TAIL: usize = 5;
 const EXTENSION: usize = 9;
 
 /// `text`, coupé au milieu s'il dépasse `width` : le début, « … », puis la fin avec
-/// l'extension.
+/// l'extension. Sans la place de cette fin, seulement le début ; jamais plus large que `width`.
 pub fn elide(painter: &Painter, text: &str, font: &FontId, width: f32) -> String {
-    middle(text, width, |text| {
-        let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE);
-        galley.size().x
-    })
+    let measure = measure(painter, font);
+    middle(text, width, &measure).unwrap_or_else(|| start(text, width, &measure))
 }
 
 /// Comme `elide`, mais rien si même la fin du nom ne tient pas dans `width`.
 pub fn elide_or_nothing(painter: &Painter, text: &str, font: &FontId, width: f32) -> String {
-    let shown = elide(painter, text, font, width);
-    let galley = painter.layout_no_wrap(shown.clone(), font.clone(), Color32::WHITE);
-    if galley.size().x <= width {
-        shown
-    } else {
-        String::new()
+    middle(text, width, measure(painter, font)).unwrap_or_default()
+}
+
+fn measure(painter: &Painter, font: &FontId) -> impl Fn(&str) -> f32 {
+    move |text| {
+        let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE);
+        galley.size().x
     }
 }
 
-fn middle(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
+/// Le début de `text` et « … », rien si même « … » ne tient pas.
+fn start(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let cut = |kept: usize| {
+        let head: String = chars[..kept].iter().collect();
+        format!("{}…", head.trim_end())
+    };
+    let kept = (0..chars.len())
+        .take_while(|&kept| measure(&cut(kept)) <= width)
+        .last();
+    kept.map(cut).unwrap_or_default()
+}
+
+fn middle(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> Option<String> {
     let chars: Vec<char> = text.chars().collect();
     let extension = text
         .rfind('.')
@@ -40,8 +52,11 @@ fn middle(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
         .filter(|&length| (2..=EXTENSION).contains(&length))
         .unwrap_or(0);
     let least = extension + TAIL;
-    if chars.len() <= least + 1 || measure(text) <= width {
-        return text.to_owned();
+    if measure(text) <= width {
+        return Some(text.to_owned());
+    }
+    if chars.len() <= least + 1 {
+        return None;
     }
     let cut = |kept: usize| {
         let tail = least.max(kept / 2);
@@ -58,7 +73,8 @@ fn middle(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
             high = half - 1;
         }
     }
-    cut(low)
+    let shown = cut(low);
+    (measure(&shown) <= width).then_some(shown)
 }
 
 /// Texte entier au survol d'une ligne dont le nom est affiché coupé.
@@ -171,7 +187,9 @@ mod tests {
     use super::*;
 
     fn cut(text: &str, width: usize) -> String {
-        middle(text, width as f32, |text| text.chars().count() as f32)
+        let measure = |text: &str| text.chars().count() as f32;
+        let width = width as f32;
+        middle(text, width, measure).unwrap_or_else(|| start(text, width, measure))
     }
 
     #[test]
@@ -182,8 +200,12 @@ mod tests {
         assert!(shown.chars().count() <= 20, "{shown}");
         assert!(shown.starts_with("Album"), "{shown}");
         assert!(shown.ends_with("ve 42.jpg"), "{shown}");
-        assert_eq!(cut(name, 1), "…ve 42.jpg", "la fin reste même sans place");
-        assert_eq!(cut("photo.jpg", 1), "photo.jpg", "nom court entier");
+        assert_eq!(cut(name, 10), "…ve 42.jpg");
+        assert_eq!(cut(name, 7), "Album…", "pas la place de la fin");
+        assert_eq!(cut("photo.jpg", 9), "photo.jpg");
+        assert_eq!(cut("photo.jpg", 6), "photo…", "nom court coupé aussi");
+        assert_eq!(cut("photo.jpg", 1), "…");
+        assert_eq!(cut("photo.jpg", 0), "");
         assert_eq!(cut("sauvegarde-2026", 9), "sau…-2026");
         assert_eq!(cut("Rapport. Version finale signée", 8), "Ra…ignée");
         assert_eq!(

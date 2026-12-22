@@ -987,17 +987,14 @@ impl ScanDiskApp {
         let whole = scope.is_none_or(|id| id == NodeId::ROOT);
         let tree = export_tree(session, scope);
         // Doublons : seulement pour l'analyse entière (leurs identifiants désignent les
-        // nœuds de l'arbre complet). Erreurs : celles de l'arborescence exportée.
+        // nœuds de l'arbre complet). Erreurs : celles de l'arborescence exportée, comme à
+        // l'écran, même après la réanalyse d'une partie.
         let duplicates = if whole {
             session.duplicates.current_report().cloned()
         } else {
             None
         };
-        let errors = if whole {
-            session_errors(session)
-        } else {
-            error_nodes(&tree).len() as u64
-        };
+        let errors = error_nodes(&tree).len() as u64;
         let scanned_at = session.scanned_at;
         let machine = session.machine.clone();
         let (units, kind_size) = (self.display.units, self.display.basis);
@@ -1784,9 +1781,11 @@ impl ScanDiskApp {
                 if icons::button_enabled(ui, armed, Icon::Trash, label).clicked() {
                     decision = Some(true);
                 }
-                if ui.button(text::GUI_TRASH_CANCEL.get()).clicked()
-                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
-                {
+                let cancel = ui.button(text::GUI_TRASH_CANCEL.get());
+                if ui.memory(|m| m.focused().is_none()) {
+                    cancel.request_focus();
+                }
+                if cancel.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     decision = Some(false);
                 }
             });
@@ -2077,12 +2076,10 @@ impl ScanDiskApp {
                             } else {
                                 total
                             };
-                            let chart_width = if session.show_chart {
-                                chart_width(width)
-                            } else {
-                                0.0
-                            };
-                            let tree_width = if session.show_chart {
+                            let chart_width = chart_width(width);
+                            // Fort zoom dans une petite fenêtre : la place va au tableau.
+                            let show_chart = session.show_chart && chart_width >= CHART_LEAST;
+                            let tree_width = if show_chart {
                                 (width - chart_width - CHART_GAP).max(0.0)
                             } else {
                                 width
@@ -2109,7 +2106,7 @@ impl ScanDiskApp {
                                             );
                                         },
                                     );
-                                    if session.show_chart {
+                                    if show_chart {
                                         ui.separator();
                                         ui.allocate_ui_with_layout(
                                             egui::Vec2::new(chart_width, top_height),
@@ -2318,11 +2315,6 @@ fn default_file_name(tree: &Tree, prefix: &str, extension: &str, scanned_at: i64
     }
 }
 
-/// Erreurs d'accès de la dernière analyse complète.
-fn session_errors(session: &Session) -> u64 {
-    session.summary.as_ref().map_or(0, |s| s.progress.errors)
-}
-
 /// Écrit un export (appelé dans un thread, sur une copie de l'arbre).
 #[allow(clippy::too_many_arguments)]
 fn write_export(
@@ -2419,9 +2411,12 @@ const CHART_GAP: f32 = 16.0;
 /// Plus petite largeur du diagramme quand il cède de la place au tableau.
 const CHART_MIN_WIDTH: f32 = 280.0;
 
+/// Largeur sous laquelle le diagramme n'est plus lisible, et n'est pas dessiné.
+const CHART_LEAST: f32 = 120.0;
+
 /// Largeur du diagramme : un peu moins de la moitié de la fenêtre, réduite jusqu'à
 /// `CHART_MIN_WIDTH` pour laisser au tableau ses colonnes obligatoires et un nom lisible, et
-/// un peu plus dans une très petite fenêtre, pour que le nom et la taille restent entiers.
+/// un peu plus dans une très petite fenêtre, pour que la taille, le pourcentage et le début du nom restent là.
 fn chart_width(width: f32) -> f32 {
     (width * 0.42)
         .clamp(320.0, 760.0)
@@ -5087,7 +5082,7 @@ mod tests {
     }
 
     /// Accueil sous Linux : le dossier personnel d'abord, son bouton a le clavier, et « / »
-    /// s'appelle « Tout le système ».
+    /// s'appelle « Système (/) ».
     #[test]
     fn home_offers_the_partage_first() {
         let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
@@ -5114,7 +5109,7 @@ mod tests {
             "Analyser",
             "Choisir un dossier…",
             "Ouvrir une analyse…",
-            "Tout le système",
+            "Système (/)",
             "/ · Disque · /dev/nvme0n1p2 · btrfs",
             "Actualiser",
         ] {
@@ -5155,7 +5150,8 @@ mod tests {
         assert!(h.text_center("total partiel").is_some());
         let pill = h.session().errors_rect;
         h.click(pill.center(), PointerButton::Primary);
-        let path = dir.join("Beta/inner/prive").to_string_lossy().into_owned();
+        let path = dir.join("Beta").join("inner").join("prive");
+        let path = path.to_string_lossy().into_owned();
         assert_eq!(h.session().unread.as_deref(), Some(&[private][..]));
         let show = h.text_center("Montrer dans la liste").expect("liste");
         // Échap ferme la liste.
@@ -5193,7 +5189,8 @@ mod tests {
         }
         assert_eq!(h.session().view.selected, beta);
         assert_eq!(h.visible_names(), ["Beta", "Gamma.txt", "alpha"]);
-        h.app.news = None;
+        h.key(Key::Escape);
+        assert!(h.app.news.is_none(), "Échap ferme les nouveautés");
         h.frame(vec![]);
         let press = |key, modifiers| Event::Key {
             key,
@@ -5286,6 +5283,136 @@ mod tests {
             );
         }
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Plus petite fenêtre, barre latérale dépliée, graphique affiché : « % » est là, avec sa
+    /// valeur, et un clic sur son en-tête trie.
+    #[test]
+    fn the_percentage_and_its_sort_stay_in_the_smallest_window() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("pourcentage");
+        let mut h = Harness::new(&dir);
+        style::apply(&h.ctx);
+        h.size = Vec2::new(760.0, 420.0);
+        h.app.prefs.sidebar_names = Some(true);
+        for _ in 0..4 {
+            h.frame(vec![]);
+        }
+        let table_right = h.row_rect("Beta").right();
+        let header = |h: &Harness, column| {
+            let headers = &h.session().view.header_rects;
+            let found = headers.iter().find(|(shown, _)| *shown == column);
+            found.expect("en-tête").1
+        };
+        let percent = header(&h, Column::Percent);
+        assert!(percent.right() <= table_right + 0.01, "{percent:?}");
+        assert!(h.shown_texts().iter().any(|t| t == "100,0 %"));
+        let size = header(&h, Column::Size);
+        h.click(size.center(), PointerButton::Primary);
+        h.frame(vec![]);
+        assert_eq!(h.session().view.sort, Column::Size);
+        h.click(percent.center(), PointerButton::Primary);
+        h.frame(vec![]);
+        assert_eq!(h.session().view.sort, Column::Percent);
+        assert_eq!(h.cut_texts(), Vec::<String>::new());
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Dossier profond dans une colonne étroite : le triangle répond encore, et le nom ne
+    /// déborde pas sur la taille.
+    #[test]
+    fn a_deep_folder_keeps_its_arrow_in_a_narrow_column() {
+        let dir = sample_dir("profond");
+        let mut deep = dir.join("Beta");
+        for level in 0..12 {
+            deep.push(format!("niveau-{level}"));
+        }
+        fs::create_dir_all(&deep).expect("création");
+        fs::write(deep.join("fin.bin"), [1u8; 5000]).expect("écriture");
+        let mut h = Harness::new(&dir);
+        style::apply(&h.ctx);
+        h.size = Vec2::new(760.0, 700.0);
+        h.app.prefs.sidebar_names = Some(true);
+        let folder = h.id_of("niveau-11");
+        let file = h.id_of("fin.bin");
+        {
+            let session = h.app.session.as_mut().expect("session");
+            let tree = Arc::clone(&session.tree);
+            session.view.focus(&tree.lock().expect("arbre"), file);
+        }
+        for _ in 0..4 {
+            h.frame(vec![]);
+        }
+        assert_eq!(h.cut_texts(), Vec::<String>::new());
+        let expanded = |h: &Harness| {
+            let rows = h.session().view.rows();
+            rows.iter()
+                .find(|row| row.id == folder)
+                .expect("ligne")
+                .expanded
+        };
+        assert!(expanded(&h));
+        let name_right = h.session().view.header_rects[0].1.right();
+        let row = h.row_rect("niveau-11");
+        // Le triangle est dans la colonne du nom : un clic y replie le dossier.
+        let arrows = &h.session().view.arrows;
+        let arrow = arrows
+            .iter()
+            .find(|(id, _)| *id == folder)
+            .expect("triangle")
+            .1;
+        assert!(
+            arrow + crate::view::INDENT < name_right,
+            "{arrow} {name_right}"
+        );
+        h.click(
+            Pos2::new(arrow + 5.0, row.center().y),
+            PointerButton::Primary,
+        );
+        h.frame(vec![]);
+        assert!(!expanded(&h));
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Après la réanalyse d'une partie, l'écran, l'aperçu et l'export comptent les mêmes
+    /// éléments non lus.
+    #[test]
+    fn unread_items_are_the_same_on_screen_and_in_reports_after_a_rescan() {
+        let dir = sample_dir("non-lus-reanalyse");
+        let out = std::env::temp_dir().join(format!("scandisk-ui-non-lus-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(&out).expect("création");
+        let mut h = Harness::new(&dir);
+        let raw = |h: &Harness| h.session().summary.as_ref().map(|s| s.progress.errors);
+        assert_eq!(raw(&h), Some(0));
+        let inner = h.id_of("inner");
+        {
+            let session = h.app.session.as_mut().expect("session");
+            session.lock().mark_unreadable(inner);
+            session.tree_changed();
+        }
+        h.frame(vec![]);
+        assert_eq!(h.session().unread.as_deref().map(<[_]>::len), Some(1));
+        h.app.session.as_mut().expect("session").tab = Tab::Reports;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let preview = h.session().report_preview.as_ref().expect("aperçu");
+        assert_eq!(preview.errors, 1);
+        assert_eq!(raw(&h), Some(0), "compteur de l'analyse entière inchangé");
+        let json = out.join("rapport.json");
+        h.app.export_to(ExportKind::Json, json.clone(), None);
+        for _ in 0..500 {
+            h.frame(vec![]);
+            if h.app.export_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let written = fs::read_to_string(&json).expect("rapport");
+        let written: String = written.split_whitespace().collect();
+        assert!(written.contains("\"errors\":1"), "{written}");
+        fs::remove_dir_all(&dir).expect("nettoyage");
+        fs::remove_dir_all(&out).expect("nettoyage");
     }
 
     #[test]
@@ -5448,7 +5575,8 @@ mod tests {
             h.size = Vec2::new(760.0, 420.0) / scale;
             h.frame(vec![]);
             let inside = Rect::from_min_size(Pos2::ZERO, h.size);
-            let menu = Pos2::new(h.size.x / 2.0 + 20.0, h.size.y - 60.0);
+            // Au-dessus du menu, qui s'ouvre à droite.
+            let menu = Pos2::new(h.size.x * 0.75, h.size.y - 60.0);
             for _ in 0..40 {
                 h.frame(vec![
                     Event::PointerMoved(menu),
@@ -5694,6 +5822,26 @@ mod tests {
             );
             assert_eq!(h.total(None), 12110);
         }
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// « Annuler » a le clavier dès l'ouverture : Entrée ne met rien à la corbeille.
+    #[test]
+    fn enter_cancels_the_trash_confirmation_when_it_opens() {
+        let dir = sample_dir("corbeille-clavier");
+        let mut h = Harness::new(&dir);
+        h.key(Key::ArrowDown);
+        let gamma = h.id_of("Gamma.txt");
+        let ctx = h.ctx.clone();
+        h.app.handle_action(&ctx, ViewAction::Trash(gamma));
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        assert_eq!(h.app.trash_request, Some(gamma));
+        h.key(Key::Enter);
+        h.frame(vec![]);
+        assert_eq!(h.app.trash_request, None);
+        assert!(dir.join("Gamma.txt").exists());
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

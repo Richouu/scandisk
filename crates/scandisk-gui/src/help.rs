@@ -196,7 +196,7 @@ pub fn show(ctx: &egui::Context, news: &News) -> bool {
                 close = ui.button(text::GUI_NEWS_CLOSE.get()).clicked();
             });
         });
-    close || !open
+    close || !open || ctx.input(|input| input.key_pressed(egui::Key::Escape))
 }
 
 #[cfg(test)]

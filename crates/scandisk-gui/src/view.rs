@@ -31,8 +31,12 @@ const LIVE_REBUILD: Duration = Duration::from_millis(400);
 const NAME_MIN_WIDTH: f32 = 160.0;
 /// Colonne du pourcentage quand la place manque : sa barre est plus courte.
 const PERCENT_NARROW: f32 = 98.0;
-/// Largeur du tableau réduit au nom et à la taille.
-pub(crate) const TABLE_MIN: f32 = NAME_MIN_WIDTH + 92.0;
+/// La même sans sa barre : la valeur et le tri restent là dans la plus petite fenêtre.
+const PERCENT_LEAST: f32 = 64.0;
+/// Largeur du tableau réduit à un nom court, à la taille et au pourcentage.
+pub(crate) const TABLE_MIN: f32 = 120.0 + 92.0 + PERCENT_LEAST;
+/// Largeur du nom quand même `TABLE_MIN` ne tient pas.
+const NAME_LEAST: f32 = 60.0;
 
 /// Colonnes du tableau, dans l'ordre d'affichage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +67,8 @@ const COLUMNS: [(Column, &text::Tr, f32); 8] = [
 /// si l'analyse contient des fichiers en ligne uniquement.
 const OPTIONAL: [Column; 3] = [Column::Files, Column::Allocated, Column::Dirs];
 const NAME_COMFORT: f32 = 320.0;
+/// Place gardée au nom d'un dossier profond, avant de réduire son décalage.
+const NAME_KEPT: f32 = 50.0;
 /// Place qu'un nom garde à côté de ses pastilles.
 const NAME_BESIDE_BADGES: f32 = 80.0;
 
@@ -190,7 +196,7 @@ pub struct Row {
 pub struct TreeView {
     expanded: HashSet<NodeId>,
     pub selected: Option<NodeId>,
-    sort: Column,
+    pub(crate) sort: Column,
     descending: bool,
     rows: Vec<Row>,
     dirty: bool,
@@ -202,6 +208,9 @@ pub struct TreeView {
     /// Rectangles des lignes visibles et des en-têtes au dernier affichage (tests).
     pub(crate) row_rects: Vec<(NodeId, Rect)>,
     pub(crate) header_rects: Vec<(Column, Rect)>,
+    /// Bord gauche des triangles dessinés.
+    #[cfg(test)]
+    pub(crate) arrows: Vec<(NodeId, f32)>,
     /// Taille en ligne uniquement de chaque nœud (`analysis::online_sizes`), recalculée
     /// avec les lignes ; vide sans fichier en ligne, et la colonne « En ligne » disparaît.
     online: Vec<u64>,
@@ -222,6 +231,8 @@ impl Default for TreeView {
             viewport: (0.0, 0.0),
             row_rects: Vec::new(),
             header_rects: Vec::new(),
+            #[cfg(test)]
+            arrows: Vec::new(),
             online: Vec::new(),
         }
     }
@@ -417,6 +428,8 @@ impl TreeView {
         let area = ui.available_rect_before_wrap();
         self.row_rects.clear();
         self.header_rects.clear();
+        #[cfg(test)]
+        self.arrows.clear();
         let widths = column_widths(ui.available_width(), !self.online.is_empty());
         self.header(ui, &widths);
 
@@ -526,7 +539,12 @@ impl TreeView {
                 Vec2::new(widths[i], rect.height()),
             );
             self.header_rects.push((*column, cell));
-            let response = ui.interact(cell, ui.scope_id().with(("header", i)), Sense::click());
+            let mut response = ui.interact(cell, ui.scope_id().with(("header", i)), Sense::click());
+            let mut label = label.get();
+            if *column == Column::Percent && widths[i] < PERCENT_NARROW {
+                response = response.on_hover_text(label);
+                label = "%";
+            }
             if response.hovered() {
                 painter.rect_filled(cell, 0.0, visuals.widgets.hovered.weak_bg_fill);
             }
@@ -556,7 +574,7 @@ impl TreeView {
             let text_rect =
                 painter
                     .with_clip_rect(cell)
-                    .text(pos, align, *label, font.clone(), color);
+                    .text(pos, align, label, font.clone(), color);
             if sorted {
                 let x = if *column == Column::Name {
                     text_rect.right() + 10.0
@@ -607,7 +625,13 @@ impl TreeView {
 
         // Colonne « Nom » : indentation, triangle, icône, nom et pastilles.
         let name_cell = Rect::from_min_size(rect.min, Vec2::new(widths[0], rect.height()));
-        let arrow_x = name_cell.left() + 6.0 + f32::from(row.depth) * INDENT;
+        // Dossier profond dans une colonne étroite : le décalage s'arrête là où le triangle,
+        // l'icône et le début du nom tiennent encore.
+        let deepest = (widths[0] - 6.0 - INDENT - 22.0 - NAME_KEPT).max(0.0);
+        let indent = (f32::from(row.depth) * INDENT).min(deepest);
+        let arrow_x = name_cell.left() + 6.0 + indent;
+        #[cfg(test)]
+        self.arrows.push((row.id, arrow_x));
         if row.has_children {
             painter.add(triangle(
                 Pos2::new(arrow_x + 5.0, rect.center().y),
@@ -949,12 +973,13 @@ pub(crate) fn column_widths(available: f32, online: bool) -> [f32; 8] {
             widths[i] = *w;
         }
     }
-    // Place insuffisante : barre du pourcentage plus courte, puis colonnes masquées une à une.
+    // Place insuffisante : barre du pourcentage plus courte, puis dates et « En ligne »
+    // masquées, puis pourcentage sans barre.
     for (column, width) in [
         (Column::Percent, PERCENT_NARROW),
         (Column::Modified, 0.0),
         (Column::Online, 0.0),
-        (Column::Percent, 0.0),
+        (Column::Percent, PERCENT_LEAST),
     ] {
         if available - widths.iter().sum::<f32>() < NAME_MIN_WIDTH {
             widths[column as usize] = width;
@@ -968,7 +993,7 @@ pub(crate) fn column_widths(available: f32, online: bool) -> [f32; 8] {
             }
         }
     }
-    widths[0] = (available - widths.iter().sum::<f32>()).max(NAME_MIN_WIDTH);
+    widths[0] = (available - widths.iter().sum::<f32>()).max(NAME_LEAST);
     widths
 }
 
@@ -1023,6 +1048,9 @@ pub(crate) fn percent_bar(
         Pos2::new(cell.left() + 8.0, cell.center().y - 2.0),
         Pos2::new(cell.right() - PERCENT_TEXT_WIDTH, cell.center().y + 2.0),
     );
+    if bar.width() <= 0.0 {
+        return;
+    }
     painter.rect_filled(bar, 2.0, visuals.extreme_bg_color);
     let fraction = if whole == 0 {
         0.0
@@ -1067,12 +1095,14 @@ impl Tone {
 /// système de Windows (pagefile.sys, WinSxS…).
 fn row_tooltip(tree: &Tree, id: NodeId) -> String {
     let node = tree.get(id);
-    let mut tooltip = format!(
-        "{}\n{} {}",
-        tree.path(id).to_string_lossy(),
-        text::GUI_MODIFIED_ON.get(),
-        format::date(node.modified_secs())
-    );
+    let mut tooltip = tree.path(id).to_string_lossy().into_owned();
+    // Comme dans le tableau, rien n'est dit d'un élément non lu.
+    if !unread(tree, id) {
+        tooltip.push('\n');
+        tooltip.push_str(text::GUI_MODIFIED_ON.get());
+        tooltip.push(' ');
+        tooltip.push_str(&format::date(node.modified_secs()));
+    }
     if let Some(explanation) = system_items::explain(node.name(), node.is_dir()) {
         tooltip.push_str("\n\n");
         tooltip.push_str(explanation);
@@ -1323,6 +1353,15 @@ mod tests {
             ]
         );
         assert_eq!(shown(column_widths(1400.0, true)).len(), 8);
+        // Même très étroit, le pourcentage et son tri restent là, sans déborder.
+        for online in [false, true] {
+            for width in 216..=700 {
+                let widths = column_widths(width as f32, online);
+                assert!(shown(widths).contains(&Column::Percent), "{width}");
+                assert!(widths.iter().sum::<f32>() <= width as f32 + 0.01, "{width}");
+            }
+        }
+        assert!(column_widths(TABLE_MIN, false)[0] >= 120.0);
     }
 
     #[test]

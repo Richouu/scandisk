@@ -678,14 +678,16 @@ fn paint_label(
                 let ink = readable_on(color);
                 let name = tree.get(tile.id).name().to_string_lossy();
                 let font = FontId::proportional(style::SMALL_SIZE);
+                let name = elide_or_nothing(painter, &name, &font, tile.rect.width() - 8.0);
+                let named = !name.is_empty();
                 text_painter.text(
                     Pos2::new(tile.rect.left() + 5.0, tile.rect.top() + 4.0),
                     Align2::LEFT_TOP,
-                    elide_or_nothing(painter, &name, &font, tile.rect.width() - 8.0),
+                    name,
                     font,
                     ink,
                 );
-                if tile.rect.height() > 36.0 {
+                if named && tile.rect.height() > 36.0 {
                     text_painter.text(
                         Pos2::new(tile.rect.left() + 5.0, tile.rect.top() + 19.0),
                         Align2::LEFT_TOP,

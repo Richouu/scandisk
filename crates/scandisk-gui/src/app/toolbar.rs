@@ -110,7 +110,20 @@ impl ScanDiskApp {
                     } else {
                         session.map_or(text::GUI_NAV_HOME.get(), |s| sidebar::screen_title(s.tab))
                     };
-                    ui.label(egui::RichText::new(title).strong().size(15.0));
+                    // Barre latérale dépliée dans une petite fenêtre : elle montre déjà l'écran
+                    // choisi, le titre laisse la place aux boutons.
+                    let title = egui::RichText::new(title).strong().size(15.0);
+                    let extend = Some(egui::TextWrapMode::Extend);
+                    let title = egui::WidgetText::from(title).into_galley(
+                        ui,
+                        extend,
+                        f32::INFINITY,
+                        egui::TextStyle::Body,
+                    );
+                    if title.size().x > ui.available_width() {
+                        return;
+                    }
+                    ui.label(title);
                     if let Some(session) = session {
                         ui.add(
                             egui::Label::new(egui::RichText::new(session.machine.summary()).weak())

@@ -287,7 +287,7 @@ pub static GUI_HOME_PERSONAL_DETAIL: Tr = Tr::new(
     "your documents, pictures and downloads",
 );
 pub static GUI_HOME_SCAN: Tr = Tr::new("Analyser", "Scan");
-pub static GUI_WHOLE_SYSTEM: Tr = Tr::new("Tout le système", "Entire system");
+pub static GUI_WHOLE_SYSTEM: Tr = Tr::new("Système (/)", "System (/)");
 pub static GUI_HOME_REFRESH: Tr = Tr::new("Actualiser", "Refresh");
 pub static GUI_HOME_LOADING: Tr = Tr::new("Recherche des lecteurs…", "Looking for drives…");
 pub static GUI_HOME_NONE: Tr = Tr::new(
@@ -593,7 +593,7 @@ pub static GUI_ERRORS_ITEM: Tr = Tr::new(
 );
 pub static GUI_ERRORS_PARTIAL: Tr = Tr::new(
     "Lecture incomplète. Une partie n'est pas comptée dans le total.",
-    "Only partly read. Some of it is not included in the total.",
+    "This folder was only partly read. The total excludes what could not be read.",
 );
 pub static GUI_ERRORS_MORE: Tr = Tr::new("autres", "more");
 pub static GUI_ERRORS_MORE_ONE: Tr = Tr::new("autre", "more");
@@ -1681,7 +1681,7 @@ pub static GUI_TB_SIZE_MAP_HINT: Tr = Tr::new(
 pub static GUI_TB_CHART: Tr = Tr::new("Graphique", "Chart");
 pub static GUI_TB_ZOOM: Tr = Tr::new("Zoom", "Zoom");
 pub static GUI_SUM_USED_OF: Tr = Tr::new("utilisés sur", "used of");
-pub static GUI_SUM_DISK: Tr = Tr::new("Disque entier", "Whole disk");
+pub static GUI_SUM_DISK: Tr = Tr::new("Espace du lecteur", "Drive space");
 pub static GUI_SUM_FOLDER_TITLE: Tr = Tr::new("Dossier analysé", "Scanned folder");
 pub static GUI_SUM_DRIVE_TITLE: Tr = Tr::new("Lecteur analysé", "Scanned drive");
 pub static GUI_SUM_THIS_FOLDER: Tr = Tr::new("Ce dossier", "This folder");
