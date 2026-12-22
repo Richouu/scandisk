@@ -5,6 +5,7 @@
 //! l'`unsafe` (appels FFI Win32).
 #![allow(unsafe_code)]
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs::{DirEntry, Metadata};
 use std::os::windows::ffi::OsStrExt;
@@ -359,6 +360,11 @@ pub fn default_excluded() -> Vec<PathBuf> {
 /// Pas de table de montage à lire : voir [`device_id`].
 pub fn mount_table() -> MountTable {
     MountTable::default()
+}
+
+/// Sous-volumes btrfs : sans objet sous Windows.
+pub fn mounted_subvolumes(_root: &Path, _excluded: &[PathBuf]) -> HashMap<FileId, PathBuf> {
+    HashMap::new()
 }
 
 // Types de lecteurs renvoyés par `GetDriveTypeW` (valeurs documentées, `winbase.h`).

@@ -6,7 +6,7 @@
 //! partagé est cohérent à tout instant, ce qui permet l'affichage progressif). Les
 //! sous-dossiers sont ensuite confiés à de nouvelles tâches.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, DirEntry, Metadata};
 
 use std::io;
@@ -32,8 +32,9 @@ const PARALLEL_ENTRIES: usize = 64;
 pub struct ScanOptions {
     /// Suivre les liens symboliques et jonctions (désactivé par défaut).
     pub follow_links: bool,
-    /// Traverser les points de montage (désactivé par défaut). Les montages réseau et
-    /// les dossiers de `excluded` restent ignorés même dans ce cas.
+    /// Traverser les points de montage (désactivé par défaut) : les autres disques et partitions.
+    /// Les sous-volumes btrfs montés du disque analysé le sont toujours ; les montages réseau et
+    /// les dossiers de `excluded`, jamais.
     pub cross_mounts: bool,
     /// Dossiers jamais parcourus (par défaut `/proc`, `/sys`, `/dev`, `/run` sous Linux).
     pub excluded: Vec<PathBuf>,
@@ -171,6 +172,7 @@ pub(crate) fn run(
         progress,
         volume: VolumeCtx::for_root(&root.walk),
         mounts: platform::mount_table(),
+        subvolumes: platform::mounted_subvolumes(&root.walk, &options.excluded),
         seen_files: Mutex::new(HashSet::new()),
         seen_dirs: Mutex::new(HashSet::new()),
     };
@@ -237,6 +239,8 @@ struct Ctx<'a> {
     progress: &'a Progress,
     volume: VolumeCtx,
     mounts: MountTable,
+    /// Sous-volumes montés du disque analysé : parcourus à cet endroit, et nulle part ailleurs.
+    subvolumes: HashMap<FileId, PathBuf>,
     /// Fichiers déjà comptés (liens durs, ou tous les fichiers si on suit les liens).
     seen_files: Mutex<HashSet<FileId>>,
     /// Dossiers déjà parcourus (uniquement si [`ScanOptions::dedup_dirs`]).
@@ -474,7 +478,14 @@ impl Ctx<'_> {
     ) -> (Node, Option<(PathBuf, Option<u64>)>) {
         flags.insert(NodeFlags::DIR);
         let dev = platform::device_id(&path, meta);
-        let descend = if self.options.excluded.iter().any(|ex| ex == &path) {
+        let counted_at = (!self.subvolumes.is_empty())
+            .then(|| platform::dir_id(&path, meta))
+            .flatten()
+            .and_then(|id| self.subvolumes.get(&id));
+        let here = counted_at.is_some_and(|place| *place == path);
+        let descend = if self.options.excluded.iter().any(|ex| ex == &path)
+            || (counted_at.is_some() && !here)
+        {
             flags.insert(NodeFlags::SKIPPED);
             false
         } else if self.is_mount_point(&path, dev, parent_dev) {
@@ -483,7 +494,7 @@ impl Ctx<'_> {
             if network {
                 flags.insert(NodeFlags::SKIPPED);
             }
-            self.options.cross_mounts && !network
+            (self.options.cross_mounts || here) && !network
         } else {
             true
         };
