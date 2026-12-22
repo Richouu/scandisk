@@ -238,7 +238,8 @@ Check 'Suivi des liens : boucle stoppée, cible comptée une fois' (($follow.tre
 # Attribut hors ligne (comme un fichier OneDrive « en ligne uniquement »)
 $d = New-Item -ItemType Directory "$Cases\offline"
 New-RandomFile "$d\o.bin" 10000
-attrib +O "$d\o.bin"
+# attrib +O n'existe pas sur Windows Server 2016.
+[IO.File]::SetAttributes("$d\o.bin", 'Offline')
 $node = Find-Node (Invoke-Scan $d).tree 'o.bin'
 Check 'Attribut hors ligne détecté (cloud)' ((@($node.flags) -contains 'cloud') -and ($node.logical -eq 10000)) "indicateurs [$(@($node.flags) -join ',')]"
 

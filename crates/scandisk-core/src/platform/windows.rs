@@ -5,21 +5,23 @@
 //! l'`unsafe` (appels FFI Win32).
 #![allow(unsafe_code)]
 
+use std::ffi::c_void;
 use std::fs::{DirEntry, Metadata};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr;
+use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, E_UNEXPECTED, ERROR_ACCESS_DENIED, ERROR_MORE_DATA, GENERIC_READ, GENERIC_WRITE,
-    GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, NO_ERROR,
+    GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE, LocalFree, NO_ERROR,
 };
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Storage::CloudFilters::{
-    CF_PLACEHOLDER_INFO_BASIC, CF_PLACEHOLDER_STATE_PLACEHOLDER, CF_SYNC_ROOT_BASIC_INFO,
-    CF_SYNC_ROOT_INFO_BASIC, CfGetPlaceholderInfo, CfGetPlaceholderStateFromAttributeTag,
-    CfGetSyncRootInfoByPath,
+    CF_PLACEHOLDER_INFO_BASIC, CF_PLACEHOLDER_INFO_CLASS, CF_PLACEHOLDER_STATE,
+    CF_PLACEHOLDER_STATE_PLACEHOLDER, CF_SYNC_ROOT_BASIC_INFO, CF_SYNC_ROOT_INFO_BASIC,
+    CF_SYNC_ROOT_INFO_CLASS,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_PINNED,
@@ -59,6 +61,9 @@ use windows_sys::Win32::Security::{
     TokenElevation, TokenElevationType, TokenElevationTypeLimited, TokenUser,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
+use windows_sys::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
 use windows_sys::Win32::System::RemoteDesktop::{
     ProcessIdToSessionId, WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS, WTSDomainName, WTSFreeMemory,
     WTSGetActiveConsoleSessionId, WTSQuerySessionInformationW, WTSUserName,
@@ -77,6 +82,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetShellWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
 };
+use windows_sys::core::{HRESULT, PCWSTR, s};
 
 // Attributs de fichier utiles (valeurs documentées par Microsoft, `winnt.h`).
 const ATTR_OFFLINE: u32 = 0x0000_1000;
@@ -1301,6 +1307,71 @@ pub fn free_up_check(path: &Path) -> Result<(), FreeUpRefusal> {
     Ok(())
 }
 
+/// Fonctions de `cldapi.dll` (API Cloud Files). Cette bibliothèque manque avant Windows 10
+/// 1709, donc sur Windows Server 2016 : importée à la compilation, elle empêcherait ScanDisk
+/// d'y démarrer.
+struct CloudFiles {
+    sync_root_info: SyncRootInfo,
+    placeholder_info: PlaceholderInfo,
+    placeholder_state: PlaceholderState,
+}
+
+/// Fonction rendue par `GetProcAddress`, avant d'avoir sa vraie signature.
+type Function = unsafe extern "system" fn() -> isize;
+/// `CfGetSyncRootInfoByPath`.
+type SyncRootInfo = unsafe extern "system" fn(
+    PCWSTR,
+    CF_SYNC_ROOT_INFO_CLASS,
+    *mut c_void,
+    u32,
+    *mut u32,
+) -> HRESULT;
+/// `CfGetPlaceholderInfo`.
+type PlaceholderInfo = unsafe extern "system" fn(
+    HANDLE,
+    CF_PLACEHOLDER_INFO_CLASS,
+    *mut c_void,
+    u32,
+    *mut u32,
+) -> HRESULT;
+/// `CfGetPlaceholderStateFromAttributeTag`.
+type PlaceholderState = unsafe extern "system" fn(u32, u32) -> CF_PLACEHOLDER_STATE;
+
+impl CloudFiles {
+    /// Chargée une fois ; `None` si ce Windows ne l'a pas : aucun dossier n'est alors
+    /// synchronisé.
+    fn get() -> Option<&'static CloudFiles> {
+        static API: OnceLock<Option<CloudFiles>> = OnceLock::new();
+        API.get_or_init(|| CloudFiles::load("cldapi.dll")).as_ref()
+    }
+
+    fn load(library: &str) -> Option<CloudFiles> {
+        let module = system_library(library)?;
+        // SAFETY: `module` est valide, les noms sont terminés par NUL et les signatures sont
+        // celles de windows-sys (cfapi.h).
+        unsafe {
+            let root = GetProcAddress(module, s!("CfGetSyncRootInfoByPath"))?;
+            let info = GetProcAddress(module, s!("CfGetPlaceholderInfo"))?;
+            let state = GetProcAddress(module, s!("CfGetPlaceholderStateFromAttributeTag"))?;
+            Some(CloudFiles {
+                sync_root_info: std::mem::transmute::<Function, SyncRootInfo>(root),
+                placeholder_info: std::mem::transmute::<Function, PlaceholderInfo>(info),
+                placeholder_state: std::mem::transmute::<Function, PlaceholderState>(state),
+            })
+        }
+    }
+}
+
+/// Charge une bibliothèque de System32, jamais du dossier de ScanDisk. Elle reste chargée
+/// jusqu'à la fin du processus, comme les fonctions prises dedans.
+fn system_library(name: &str) -> Option<HMODULE> {
+    let name = to_wide(Path::new(name));
+    // SAFETY: nom UTF-16 terminé par NUL, vivant pendant l'appel.
+    let module =
+        unsafe { LoadLibraryExW(name.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    (!module.is_null()).then_some(module)
+}
+
 /// `path` est-il dans une racine de synchronisation enregistrée (`CfGetSyncRootInfoByPath`) ?
 fn in_sync_root(path: &Path) -> bool {
     sync_root_id(path).is_some()
@@ -1309,6 +1380,7 @@ fn in_sync_root(path: &Path) -> bool {
 /// Identifiant de fichier de la racine de synchronisation qui contient `path`, si elle
 /// existe (`CfGetSyncRootInfoByPath`).
 fn sync_root_id(path: &Path) -> Option<i64> {
+    let cloud = CloudFiles::get()?;
     let wide = to_wide(path);
     let mut info = CF_SYNC_ROOT_BASIC_INFO { SyncRootFileId: 0 };
     let size = u32::try_from(std::mem::size_of::<CF_SYNC_ROOT_BASIC_INFO>()).ok()?;
@@ -1316,7 +1388,7 @@ fn sync_root_id(path: &Path) -> Option<i64> {
     // SAFETY: chemin UTF-16 terminé par NUL, vivant pendant l'appel ; `info` est une
     // sortie locale de la taille annoncée.
     let result = unsafe {
-        CfGetSyncRootInfoByPath(
+        (cloud.sync_root_info)(
             wide.as_ptr(),
             CF_SYNC_ROOT_INFO_BASIC,
             (&mut info as *mut CF_SYNC_ROOT_BASIC_INFO).cast(),
@@ -1330,6 +1402,9 @@ fn sync_root_id(path: &Path) -> Option<i64> {
 /// `path` est-il un placeholder du service de synchronisation ? Lu sur le point
 /// d'analyse lui-même, avec le seul droit « lire les attributs » : rien n'est téléchargé.
 fn is_placeholder(path: &Path) -> bool {
+    let Some(cloud) = CloudFiles::get() else {
+        return false;
+    };
     let wide = to_wide(path);
     // SAFETY: `wide` est terminé par NUL ; pas d'attributs de sécurité ni de modèle.
     let raw = unsafe {
@@ -1366,17 +1441,17 @@ fn is_placeholder(path: &Path) -> bool {
     };
     // SAFETY: fonction pure sur deux entiers.
     let tagged = ok != 0
-        && unsafe { CfGetPlaceholderStateFromAttributeTag(tag.FileAttributes, tag.ReparseTag) }
+        && unsafe { (cloud.placeholder_state)(tag.FileAttributes, tag.ReparseTag) }
             & CF_PLACEHOLDER_STATE_PLACEHOLDER
             != 0;
     // Par défaut, Windows déguise les placeholders aux yeux des processus (pas de point
     // d'analyse visible) : seul le filtre Cloud Files sait les reconnaître.
-    tagged || filter_knows_placeholder(&handle)
+    tagged || filter_knows_placeholder(cloud, &handle)
 }
 
 /// Le filtre Cloud Files connaît-il cette poignée comme un placeholder
 /// (`CfGetPlaceholderInfo`, qui échoue avec `ERROR_NOT_A_CLOUD_FILE` sinon) ?
-fn filter_knows_placeholder(handle: &OwnedHandle) -> bool {
+fn filter_knows_placeholder(cloud: &CloudFiles, handle: &OwnedHandle) -> bool {
     // Assez pour l'identité de fichier la plus longue (4 Kio) ; aligné sur 8 octets.
     let mut info = vec![0u64; 520];
     let Ok(size) = u32::try_from(info.len() * std::mem::size_of::<u64>()) else {
@@ -1385,7 +1460,7 @@ fn filter_knows_placeholder(handle: &OwnedHandle) -> bool {
     let mut returned = 0u32;
     // SAFETY: poignée valide ; `info` est une sortie locale, alignée, de la taille annoncée.
     let result = unsafe {
-        CfGetPlaceholderInfo(
+        (cloud.placeholder_info)(
             handle.0,
             CF_PLACEHOLDER_INFO_BASIC,
             info.as_mut_ptr().cast(),
@@ -2012,6 +2087,29 @@ mod tests {
         assert!(absent.is_err());
     }
 
+    /// Windows Server 2016 n'a pas cldapi.dll : l'absence est une réponse, pas une erreur. Une
+    /// bibliothèque posée à côté de l'exécutable n'est pas chargée.
+    #[test]
+    fn cloud_files_are_optional_and_loaded_from_system32_only() {
+        assert!(CloudFiles::load("scandisk-absente.dll").is_none());
+        let name = "scandisk-essai-cldapi.dll";
+        let beside = std::env::current_exe().unwrap().with_file_name(name);
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        std::fs::copy(system.join("version.dll"), &beside).unwrap();
+        let loaded = system_library(name).is_some();
+        let _ = std::fs::remove_file(&beside);
+        assert!(!loaded, "chargée depuis le dossier de l'exécutable");
+        assert!(system_library("version.dll").is_some());
+    }
+
+    /// Fonction de cldapi.dll, chargée à l'exécution : importée, elle empêcherait tous ces
+    /// tests de démarrer sur Windows Server 2016.
+    fn cloud_function(name: windows_sys::core::PCSTR) -> Function {
+        let module = system_library("cldapi.dll").expect("cldapi.dll");
+        // SAFETY: `module` est valide et `name` est terminé par NUL.
+        unsafe { GetProcAddress(module, name) }.expect("fonction de cldapi.dll")
+    }
+
     /// Racine de synchronisation Cloud Files jetable, désinscrite et effacée à la fin.
     struct TestSyncRoot(PathBuf);
 
@@ -2021,8 +2119,14 @@ mod tests {
                 CF_HARDLINK_POLICY_NONE, CF_HYDRATION_POLICY, CF_HYDRATION_POLICY_PARTIAL,
                 CF_INSYNC_POLICY_NONE, CF_PLACEHOLDER_MANAGEMENT_POLICY_DEFAULT,
                 CF_POPULATION_POLICY, CF_POPULATION_POLICY_ALWAYS_FULL, CF_REGISTER_FLAG_NONE,
-                CF_SYNC_POLICIES, CF_SYNC_REGISTRATION, CfRegisterSyncRoot,
+                CF_REGISTER_FLAGS, CF_SYNC_POLICIES, CF_SYNC_REGISTRATION,
             };
+            type Register = unsafe extern "system" fn(
+                PCWSTR,
+                *const CF_SYNC_REGISTRATION,
+                *const CF_SYNC_POLICIES,
+                CF_REGISTER_FLAGS,
+            ) -> HRESULT;
             let base = std::env::temp_dir().join(format!("scandisk-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&base);
             std::fs::create_dir_all(base.join("OneDrive")).unwrap();
@@ -2057,9 +2161,11 @@ mod tests {
                 PlaceholderManagement: CF_PLACEHOLDER_MANAGEMENT_POLICY_DEFAULT,
             };
             let wide = to_wide(&root.root());
-            // SAFETY: chaînes et structures locales, vivantes pendant l'appel.
+            let register = cloud_function(s!("CfRegisterSyncRoot"));
+            // SAFETY: signature de cfapi.h ; chaînes et structures locales, vivantes pendant
+            // l'appel.
             let result = unsafe {
-                CfRegisterSyncRoot(
+                std::mem::transmute::<Function, Register>(register)(
                     wide.as_ptr(),
                     &registration,
                     &policies,
@@ -2077,8 +2183,16 @@ mod tests {
         /// Fait de `path` (déjà présent sous la racine) un placeholder synchronisé.
         fn placeholder(&self, path: &Path) {
             use windows_sys::Win32::Storage::CloudFilters::{
-                CF_CONVERT_FLAG_MARK_IN_SYNC, CfConvertToPlaceholder,
+                CF_CONVERT_FLAG_MARK_IN_SYNC, CF_CONVERT_FLAGS,
             };
+            type Convert = unsafe extern "system" fn(
+                HANDLE,
+                *const c_void,
+                u32,
+                CF_CONVERT_FLAGS,
+                *mut i64,
+                *mut c_void,
+            ) -> HRESULT;
             let wide = to_wide(path);
             // SAFETY: `wide` est terminé par NUL ; pas d'attributs de sécurité ni de modèle.
             let raw = unsafe {
@@ -2099,9 +2213,11 @@ mod tests {
             );
             let handle = OwnedHandle(raw);
             let id = b"id";
-            // SAFETY: poignée valide, identité locale de la longueur annoncée, appel synchrone.
+            let convert = cloud_function(s!("CfConvertToPlaceholder"));
+            // SAFETY: signature de cfapi.h (le dernier pointeur est un OVERLAPPED, ici nul) ;
+            // poignée valide, identité locale de la longueur annoncée, appel synchrone.
             let result = unsafe {
-                CfConvertToPlaceholder(
+                std::mem::transmute::<Function, Convert>(convert)(
                     handle.0,
                     id.as_ptr().cast(),
                     2,
@@ -2120,11 +2236,13 @@ mod tests {
 
     impl Drop for TestSyncRoot {
         fn drop(&mut self) {
-            use windows_sys::Win32::Storage::CloudFilters::CfUnregisterSyncRoot;
+            type Unregister = unsafe extern "system" fn(PCWSTR) -> HRESULT;
             let wide = to_wide(&self.root());
-            // SAFETY: chemin UTF-16 terminé par NUL, vivant pendant l'appel.
+            let unregister = cloud_function(s!("CfUnregisterSyncRoot"));
+            // SAFETY: signature de cfapi.h ; chemin UTF-16 terminé par NUL, vivant pendant
+            // l'appel.
             unsafe {
-                CfUnregisterSyncRoot(wide.as_ptr());
+                std::mem::transmute::<Function, Unregister>(unregister)(wide.as_ptr());
             }
             let _ = std::fs::remove_dir_all(&self.0);
         }
@@ -2136,6 +2254,10 @@ mod tests {
     /// n'est pas suivi, et un chemin qui passe par une jonction est refusé.
     #[test]
     fn free_up_space_unpins_only_the_placeholders_of_a_sync_root() {
+        if CloudFiles::get().is_none() {
+            eprintln!("cldapi.dll absente : aucune racine de synchronisation possible ici");
+            return;
+        }
         let sync = TestSyncRoot::new("unpin-sync");
         let root = sync.root();
         let factures = root.join("Factures");

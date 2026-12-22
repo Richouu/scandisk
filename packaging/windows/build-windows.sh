@@ -21,6 +21,10 @@ export CARGO_ENCODED_RUSTFLAGS
 (cd "$root" && CARGO_PROFILE_RELEASE_STRIP=symbols \
     cargo build --release --locked -p scandisk-gui -p scandisk-cli --target "$target")
 
+# Une DLL absente d'un ancien Windows empêcherait ScanDisk d'y démarrer.
+python3 -I "$root/packaging/windows/check-imports.py" \
+    "$root/target/$target/release/scandisk.exe" "$root/target/$target/release/scandisk-cli.exe"
+
 rm -rf "$stage"
 mkdir -p "$stage"
 cp "$root/target/$target/release/scandisk.exe" "$root/target/$target/release/scandisk-cli.exe" "$stage/"
