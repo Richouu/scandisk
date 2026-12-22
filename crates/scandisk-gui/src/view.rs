@@ -251,6 +251,14 @@ pub(crate) fn unread(tree: &Tree, id: NodeId) -> bool {
         && tree.children(id).next().is_none()
 }
 
+/// Ligne grisée : l'élément ne compte pas dans le total. Un sous-volume monté et parcouru, comme
+/// `/home`, compte.
+fn left_out(flags: NodeFlags) -> bool {
+    flags.contains(NodeFlags::SKIPPED)
+        || flags.contains(NodeFlags::LINK)
+        || flags.contains(NodeFlags::HARDLINK_DUP)
+}
+
 /// Explication d'un anneau ou d'une carte sans contenu : dossier non lu, ou dossier vide.
 pub(crate) fn nothing_detail(tree: &Tree, id: NodeId) -> (&'static str, &'static str) {
     let flags = tree.get(id).flags;
@@ -612,11 +620,7 @@ impl TreeView {
         row_background(&painter, rect, selected, response.hovered(), &visuals);
         let color = if selected {
             visuals.selection.stroke.color
-        } else if node.flags.contains(NodeFlags::SKIPPED)
-            || node.flags.contains(NodeFlags::MOUNT_POINT)
-            || node.flags.contains(NodeFlags::LINK)
-            || node.flags.contains(NodeFlags::HARDLINK_DUP)
-        {
+        } else if left_out(node.flags) {
             visuals.weak_text_color()
         } else {
             visuals.text_color()
@@ -1274,6 +1278,16 @@ mod tests {
     use super::*;
     use scandisk_core::{CancelToken, Progress, ScanOptions, scan};
     use std::fs;
+
+    /// `/home` monté à part mais compté n'est pas grisé ; un disque laissé de côté, si.
+    #[test]
+    fn a_counted_mount_point_is_not_greyed() {
+        let mut flags = NodeFlags::DIR;
+        flags.insert(NodeFlags::MOUNT_POINT);
+        assert!(!left_out(flags));
+        flags.insert(NodeFlags::SKIPPED);
+        assert!(left_out(flags));
+    }
 
     fn sample_tree(tag: &str) -> (Tree, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("scandisk-gui-{tag}-{}", std::process::id()));
