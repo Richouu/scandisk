@@ -42,6 +42,19 @@ pub fn open(path: &Path) {
     });
 }
 
+/// Ouvre une page dans le navigateur, avec les droits de la session et non ceux, plus élevés, de
+/// ScanDisk. Rend la réussite ; à appeler hors du thread de l'interface.
+pub fn open_page(url: &str) -> bool {
+    platform::open_page_without_elevation(url).unwrap_or_else(|| opener::open(url).is_ok())
+}
+
+/// Programme de Windows, par son chemin complet.
+fn windows_command(name: &str) -> io::Result<std::process::Command> {
+    platform::windows_program(name)
+        .map(std::process::Command::new)
+        .ok_or_else(|| io::ErrorKind::NotFound.into())
+}
+
 /// Ouvre le Nettoyage de disque de Windows sur le lecteur de `root` (`cleanmgr /d C`).
 /// Sans objet ailleurs.
 pub fn open_disk_cleanup(root: &Path) {
@@ -51,7 +64,9 @@ pub fn open_disk_cleanup(root: &Path) {
         .chars()
         .next()
         .filter(char::is_ascii_alphabetic);
-    let mut command = std::process::Command::new("cleanmgr.exe");
+    let Ok(mut command) = windows_command("cleanmgr.exe") else {
+        return;
+    };
     if let Some(letter) = drive {
         command.arg("/d").arg(letter.to_string());
     }
@@ -60,9 +75,7 @@ pub fn open_disk_cleanup(root: &Path) {
 
 /// Ouvre « Désinstaller ou modifier un programme » du Panneau de configuration.
 pub fn open_uninstall() {
-    let _ = std::process::Command::new("control.exe")
-        .arg("appwiz.cpl")
-        .spawn();
+    let _ = windows_command("control.exe").and_then(|mut c| c.arg("appwiz.cpl").spawn());
 }
 
 /// Ouvre Paramètres › Applications, sinon le Panneau de configuration.
@@ -76,7 +89,7 @@ pub fn open_apps_settings() {
 
 /// Ouvre la Protection du système de Windows (points de restauration).
 pub fn open_system_protection() {
-    let _ = std::process::Command::new("SystemPropertiesProtection.exe").spawn();
+    let _ = windows_command("SystemPropertiesProtection.exe").and_then(|mut c| c.spawn());
 }
 
 #[cfg(windows)]
@@ -86,7 +99,7 @@ fn reveal_selected(path: &Path) -> io::Result<()> {
         path,
         platform::current_user_sid().as_deref(),
     ) {
-        std::process::Command::new("explorer.exe")
+        windows_command("explorer.exe")?
             .arg("shell:RecycleBinFolder")
             .spawn()?;
         return Ok(());
@@ -96,9 +109,7 @@ fn reveal_selected(path: &Path) -> io::Result<()> {
     arg.push("\"");
     // explorer.exe renvoie souvent un code non nul même en cas de succès : on ne
     // vérifie que le lancement.
-    std::process::Command::new("explorer.exe")
-        .raw_arg(arg)
-        .spawn()?;
+    windows_command("explorer.exe")?.raw_arg(arg).spawn()?;
     Ok(())
 }
 

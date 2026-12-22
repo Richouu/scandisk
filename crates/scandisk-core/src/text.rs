@@ -2016,6 +2016,33 @@ pub static UNINSTALL_ELEVATED: Tr = Tr::new(
      Windows Settings › Apps.",
 );
 
+// --- Annonce d'une version plus récente --------------------------------------------------
+
+pub static GUI_GROUP_UPDATES: Tr = Tr::new("Nouvelles versions", "New versions");
+pub static GUI_UPDATE_AUTO: Tr = Tr::new("Vérifier automatiquement", "Check automatically");
+pub static GUI_UPDATE_NOW: Tr = Tr::new("Vérifier maintenant", "Check now");
+pub static GUI_UPDATE_RUNNING: Tr = Tr::new("Vérification…", "Checking…");
+pub static GUI_UPDATE_AVAILABLE: Tr = Tr::new(
+    "Mise à jour disponible : ScanDisk {}",
+    "Update available: ScanDisk {}",
+);
+pub static GUI_UPDATE_NONE: Tr =
+    Tr::new("Aucune nouvelle version trouvée.", "No new version found.");
+pub static GUI_UPDATE_FAILED: Tr = Tr::new("Vérification impossible.", "Could not check.");
+pub static GUI_UPDATE_NO_CURL: Tr = Tr::new(
+    "Vérification impossible : ScanDisk ne trouve pas curl.",
+    "Could not check: ScanDisk couldn't find curl.",
+);
+pub static GUI_UPDATE_OPEN: Tr = Tr::new("Voir la version", "View version");
+pub static GUI_UPDATE_IGNORE: Tr = Tr::new("Ignorer cette version", "Skip this version");
+pub static GUI_UPDATE_NOT_SAVED: Tr =
+    Tr::new("Choix non enregistré.", "Your choice could not be saved.");
+/// {} : adresse, quand le navigateur n'a pas pu être ouvert.
+pub static GUI_UPDATE_PAGE: Tr = Tr::new(
+    "À ouvrir dans votre navigateur : {}",
+    "Open in your browser: {}",
+);
+
 // --- Démarrage et plantages : journal crash.log et boîte d'erreur -----------------------
 
 pub static CRASH_FALLBACK: Tr = Tr::new(

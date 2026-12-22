@@ -162,6 +162,42 @@ fn system_directory() -> Option<PathBuf> {
     String::from_utf16(&buffer[..len]).ok().map(PathBuf::from)
 }
 
+/// Chemin complet d'un programme de Windows. Lancé par son seul nom, il serait d'abord cherché à
+/// côté de ScanDisk, où une copie portable peut voisiner avec un homonyme.
+pub fn windows_program(name: &str) -> Option<PathBuf> {
+    let system = system_directory()?;
+    let path = if name.eq_ignore_ascii_case("explorer.exe") {
+        system.parent()?.join(name)
+    } else {
+        system.join(name)
+    };
+    path.is_file().then_some(path)
+}
+
+/// Ouvre une page web dans le navigateur quand ScanDisk a plus de droits que la session : le
+/// navigateur reçoit ceux de l'Explorateur, contrôlés, jamais ceux d'administrateur. Rend la
+/// réussite, ou `None` si les droits sont les mêmes : l'appelant ouvre alors la page lui-même.
+pub fn open_page_without_elevation(url: &str) -> Option<bool> {
+    if elevation() == Some(false)
+        || session_shell() == (SessionShell::SameAccount { elevated: true })
+    {
+        return None;
+    }
+    let access = PROCESS_CREATE_PROCESS | PROCESS_QUERY_LIMITED_INFORMATION;
+    let shell = shell_process(access)
+        .ok()
+        .filter(|shell| account_of(shell.0) == UNPRIVILEGED_SHELL);
+    let (Some(shell), Some(explorer)) = (shell, windows_program("explorer.exe")) else {
+        return Some(false);
+    };
+    if url.contains(|c: char| c == '"' || c.is_whitespace()) {
+        return Some(false);
+    }
+    // explorer.exe rend un code non nul même en cas de succès : seul le lancement compte.
+    let opened = run_as_child_of(&shell, &explorer, &format!("\"{url}\""), false);
+    Some(matches!(opened, Ok(Some(_))))
+}
+
 /// Propriété d'un produit MSI pour l'ordinateur ou le compte courant.
 fn msi_property(
     product: &str,
@@ -603,6 +639,27 @@ mod tests {
         };
         assert_eq!(final_local_path(&own), Some(exe.path.clone()));
         assert!(fs::File::options().write(true).open(&exe.path).is_err());
+    }
+
+    #[test]
+    fn windows_programs_never_come_from_the_folder_of_scandisk() {
+        let own = std::env::current_exe().unwrap();
+        let decoy = own.with_file_name("explorer.exe");
+        fs::write(&decoy, b"homonyme").unwrap();
+        let found = ["explorer.exe", "cleanmgr.exe", "control.exe", "cmd.exe"]
+            .map(|name| (name, windows_program(name)));
+        let absent = windows_program("absent-scandisk.exe");
+        fs::remove_file(&decoy).unwrap();
+        for (name, path) in found {
+            // Le Nettoyage de disque manque sur certaines éditions.
+            let Some(path) = path else {
+                assert_eq!(name, "cleanmgr.exe");
+                continue;
+            };
+            assert!(path.is_absolute(), "{path:?}");
+            assert_ne!(path.parent(), own.parent());
+        }
+        assert_eq!(absent, None);
     }
 
     #[test]

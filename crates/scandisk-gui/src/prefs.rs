@@ -121,6 +121,8 @@ pub struct Prefs {
     /// Débits de l'estimation de copie (écran « Migration ») : clé USB 3 et réseau.
     pub copy_usb: CopyRate,
     pub copy_network: CopyRate,
+    /// Cherche une fois par jour si une version plus récente est annoncée, sur internet.
+    pub update_check: bool,
 }
 
 impl Default for Prefs {
@@ -150,6 +152,7 @@ impl Default for Prefs {
             recent_reports: Vec::new(),
             copy_usb: CopyRate::USB3,
             copy_network: CopyRate::NETWORK_1G,
+            update_check: true,
         }
     }
 }
@@ -284,6 +287,39 @@ pub fn crash_log() -> Option<PathBuf> {
     prefs_file().map(|file| file.with_file_name(name))
 }
 
+/// Mémoire des annonces de nouvelles versions, à côté des préférences.
+pub fn updates_file() -> Option<PathBuf> {
+    prefs_file().map(|file| updates_beside(&file))
+}
+
+fn updates_beside(prefs: &Path) -> PathBuf {
+    let portable = prefs
+        .file_name()
+        .is_some_and(|name| name == PORTABLE_FILE_NAME);
+    prefs.with_file_name(if portable {
+        "scandisk-avis.json"
+    } else {
+        "avis.json"
+    })
+}
+
+/// Attend son tour entre les fenêtres de ScanDisk, avec le verrou de la mémoire des annonces.
+/// Rendu quand le fichier est fermé.
+// File::lock (Rust 1.89) : déjà nécessaire à update-notice.
+#[allow(clippy::incompatible_msrv)]
+fn lock(prefs: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(dir) = prefs.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(updates_beside(prefs).with_extension("lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// Des préférences existent déjà (celles-ci, ou celles d'une ancienne version portable) :
 /// ScanDisk a déjà servi ici. À lire avant le premier enregistrement.
 pub fn stored() -> bool {
@@ -314,6 +350,8 @@ impl Prefs {
             .unwrap_or_default()
     }
 
+    /// Fichier illisible : valeurs par défaut, mais sans recherche de nouvelle version, car le
+    /// choix de l'utilisateur n'est plus connu.
     pub fn load_from(path: &Path) -> Prefs {
         let bytes = std::fs::read(path).or_else(|error| {
             if error.kind() == std::io::ErrorKind::NotFound
@@ -327,6 +365,9 @@ impl Prefs {
                 Err(error)
             }
         });
+        if matches!(&bytes, Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+            return Prefs::default();
+        }
         bytes
             .ok()
             .and_then(|bytes| {
@@ -336,15 +377,44 @@ impl Prefs {
                 serde_json::from_slice::<Prefs>(json).ok()
             })
             .map(Prefs::sanitized)
-            .unwrap_or_default()
+            .unwrap_or_else(|| Prefs {
+                update_check: false,
+                ..Prefs::default()
+            })
     }
 
-    /// Enregistre dans le dossier de configuration (erreurs ignorées : les préférences
-    /// ne doivent jamais gêner l'utilisation).
-    pub fn save(&self) {
-        if let Some(file) = prefs_file() {
-            let _ = self.save_to(&file);
+    /// Enregistre dans le dossier de configuration. `update_choice` : la vérification automatique
+    /// a été cochée ou décochée dans cette fenêtre.
+    pub fn save(&mut self, update_choice: bool) -> std::io::Result<()> {
+        match prefs_file() {
+            Some(file) => self.save_choice(&file, update_choice),
+            None => Ok(()),
         }
+    }
+
+    /// Vérification automatique enregistrée ; `None` sans fichier.
+    pub fn stored_update_check() -> Option<bool> {
+        let file = prefs_file().filter(|file| file.is_file())?;
+        Some(Prefs::load_from(&file).update_check)
+    }
+
+    /// Sans choix fait ici, celui du fichier l'emporte : une autre fenêtre a pu l'enregistrer
+    /// depuis le démarrage de celle-ci. Un verrou sépare les fenêtres, de la lecture au
+    /// remplacement. Verrou inutilisable (partage réseau qui n'en a pas, fichier refusé) : les
+    /// autres préférences sont enregistrées quand même ; un choix fait ici reste à réessayer.
+    fn save_choice(&mut self, path: &Path, update_choice: bool) -> std::io::Result<()> {
+        let lock = lock(path);
+        let mut saved = self.clone();
+        if (!update_choice || lock.is_err()) && path.is_file() {
+            saved.update_check = Prefs::load_from(path).update_check;
+        }
+        saved.save_to(path)?;
+        if update_choice {
+            lock?;
+        } else {
+            self.update_check = saved.update_check;
+        }
+        Ok(())
     }
 
     /// Écriture atomique : fichier temporaire puis renommage.
@@ -591,6 +661,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().expect("dossier"));
     }
 
+    /// Deux fenêtres ouvertes : la case décochée dans l'une n'est pas recochée par l'autre.
+    #[test]
+    fn a_second_window_never_restores_the_update_check() {
+        let path = temp_file("deux-fenetres");
+        Prefs::default().save_to(&path).expect("écriture");
+        let (mut first, mut second) = (Prefs::load_from(&path), Prefs::load_from(&path));
+        first.update_check = false;
+        first.save_choice(&path, true).expect("écriture");
+        second.zoom = 1.5;
+        second.save_choice(&path, false).expect("écriture");
+        let stored = Prefs::load_from(&path);
+        assert!(!stored.update_check && !second.update_check);
+        assert_eq!(stored.zoom, 1.5);
+        second.update_check = true;
+        second.save_choice(&path, true).expect("écriture");
+        assert!(Prefs::load_from(&path).update_check, "choix fait ici");
+        // Enregistrements simultanés : quel que soit l'ordre, le choix fait dans une fenêtre reste.
+        for _ in 0..50 {
+            Prefs::default().save_to(&path).expect("écriture");
+            let (mut first, mut second) = (Prefs::load_from(&path), Prefs::load_from(&path));
+            first.update_check = false;
+            std::thread::scope(|scope| {
+                scope.spawn(|| first.save_choice(&path, true).expect("écriture"));
+                scope.spawn(|| second.save_choice(&path, false).expect("écriture"));
+            });
+            assert!(!Prefs::load_from(&path).update_check);
+        }
+        std::fs::remove_dir_all(path.parent().expect("dossier")).expect("nettoyage");
+    }
+
+    /// Un dossier à la place du verrou : seul le choix de la vérification automatique échoue.
+    #[test]
+    fn an_unusable_lock_only_blocks_the_update_choice() {
+        let path = temp_file("verrou-inutilisable");
+        let mut prefs = Prefs::default();
+        prefs.save_to(&path).expect("écriture");
+        std::fs::create_dir(updates_beside(&path).with_extension("lock")).expect("dossier");
+        prefs.zoom = 1.5;
+        prefs.save_choice(&path, false).expect("écriture");
+        assert_eq!(Prefs::load_from(&path).zoom, 1.5);
+        prefs.zoom = 1.7;
+        prefs.update_check = false;
+        prefs
+            .save_choice(&path, true)
+            .expect_err("choix non enregistré");
+        let stored = Prefs::load_from(&path);
+        assert_eq!(stored.zoom, 1.7);
+        assert!(stored.update_check, "choix du fichier gardé");
+        assert!(!prefs.update_check, "choix d'ici gardé, à réessayer");
+        std::fs::remove_dir_all(path.parent().expect("dossier")).expect("nettoyage");
+    }
+
     #[test]
     fn save_replaces_preferences_without_touching_an_existing_temporary_file() {
         let path = temp_file("ecriture-exclusive");
@@ -637,7 +759,11 @@ mod tests {
         let path = temp_file("broken");
         std::fs::create_dir_all(path.parent().expect("dossier")).expect("création");
         std::fs::write(&path, b"{ pas du json").expect("écriture");
-        assert_eq!(Prefs::load_from(&path), Prefs::default());
+        let unreadable = Prefs {
+            update_check: false,
+            ..Prefs::default()
+        };
+        assert_eq!(Prefs::load_from(&path), unreadable);
         std::fs::write(&path, br#"{ "theme": "dark", "zoom": 99.0 }"#).expect("écriture");
         let prefs = Prefs::load_from(&path);
         assert_eq!(prefs.theme, ThemeChoice::Dark);
@@ -648,6 +774,7 @@ mod tests {
         );
         assert!(!prefs.show_size_map, "valeur manquante : défaut");
         assert!(prefs.show_chart, "valeur manquante : défaut");
+        assert!(prefs.update_check, "valeur manquante : défaut");
         std::fs::write(
             &path,
             br#"{ "copy_usb": { "mb_per_s": 0.0, "ms_per_file": 1e13 }, "copy_network": { "mb_per_s": 1e9, "ms_per_file": -5.0 } }"#,

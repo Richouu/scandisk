@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/scandisk-core", "crates/scandisk-cli", "crates/scandisk-gui"]
+members = ["crates/scandisk-core", "crates/scandisk-cli", "crates/scandisk-gui", "crates/update-notice"]
 
 [workspace.package]
 version = "0.6.0"

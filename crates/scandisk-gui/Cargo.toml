@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 scandisk-core = { path = "../scandisk-core" }
+update-notice = { path = "../update-notice" }
 chrono.workspace = true
 crossbeam-channel.workspace = true
 eframe = "0.37"
