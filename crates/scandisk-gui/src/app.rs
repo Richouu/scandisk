@@ -5065,6 +5065,8 @@ mod tests {
                 .lock()
                 .set_root_real(Some(PathBuf::from(r"C:\Program Files")));
             h.app.programs_available = true;
+            // Sous Windows, l'application a déjà lu les vrais programmes du poste.
+            h.app.programs = ProgramsView::default();
             h.app.programs.backend = Backend {
                 system: Arc::new(system),
                 read,
