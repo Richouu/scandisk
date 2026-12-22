@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::platform;
-use crate::programs::{Program, ProgramList};
+use crate::programs::{EntryState, Program, ProgramList};
 
 /// Longueur minimale d'un nom comparé, une fois simplifié.
 const MIN_CHARS: usize = 4;
@@ -122,23 +122,27 @@ pub struct Leftover {
 
 /// Dossiers au nom proche de `removed` ou de son éditeur, dans AppData (compte courant) et
 /// ProgramData. `installed` est la liste relue après la désinstallation. `None` si on ne peut
-/// rien en conclure : liste incomplète, ou programme toujours présent. À appeler hors du
+/// rien en conclure : liste incomplète, autre compte, ou programme toujours présent. À appeler hors du
 /// thread de l'interface.
 pub fn suggest(removed: &Program, installed: &ProgramList) -> Option<Vec<Leftover>> {
     let roots: Vec<PathBuf> = platform::app_data_dirs()
         .iter()
         .filter_map(|dir| platform::final_local_path(dir))
         .collect();
-    suggest_in(&roots, removed, installed)
+    // Relue ici : la liste ne montre pas toutes les entrées.
+    let state = platform::uninstall_entry(&removed.id);
+    suggest_in(&roots, removed, &state, installed)
 }
 
 fn suggest_in(
     roots: &[PathBuf],
     removed: &Program,
+    state: &EntryState,
     installed: &ProgramList,
 ) -> Option<Vec<Leftover>> {
     let present = installed.programs.iter().any(|p| p.id == removed.id);
-    if installed.incomplete || present {
+    let gone = *state == EntryState::Absent && !present;
+    if installed.incomplete || installed.other_account || !gone {
         return None;
     }
     let mut found = Vec::new();
@@ -333,7 +337,7 @@ mod tests {
                     )
                 })
                 .collect(),
-            incomplete: false,
+            ..RawList::default()
         });
         list.locate(|path| Some(path.to_path_buf()));
         list
@@ -446,7 +450,7 @@ mod tests {
         let removed = program("Outil", "Lambda");
         let roots = [base.clone(), base.join("absent")];
         let paths = |installed: &ProgramList| {
-            suggest_in(&roots, &removed, installed).map(|found| {
+            suggest_in(&roots, &removed, &EntryState::Absent, installed).map(|found| {
                 found
                     .into_iter()
                     .map(|l| l.path.strip_prefix(&base).unwrap().to_path_buf())
@@ -459,7 +463,21 @@ mod tests {
             incomplete: true,
             ..ProgramList::default()
         });
+        let other_account = paths(&ProgramList {
+            other_account: true,
+            ..ProgramList::default()
+        });
+        // Une entrée devenue composant du système quitte la liste sans être désinstallée.
+        let hidden = EntryState::Present(Box::new(RawEntry {
+            system_component: Some(1),
+            ..RawEntry::default()
+        }));
+        for state in [hidden, EntryState::Unreadable] {
+            let found = suggest_in(&roots, &removed, &state, &ProgramList::default());
+            assert_eq!(found, None, "{state:?}");
+        }
         fs::remove_dir_all(&base).unwrap();
+        assert_eq!(other_account, None, "AppData d'un autre compte");
         assert_eq!(
             found,
             Some(vec![

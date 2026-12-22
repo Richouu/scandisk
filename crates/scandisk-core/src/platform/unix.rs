@@ -16,7 +16,7 @@ use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
 use crate::programs::{EntryId, EntryState, RawList};
 use crate::text::COLON;
-use crate::uninstall::{Guarded, MsiContext, MsiState, Outcome, Refusal, System};
+use crate::uninstall::{Guarded, MsiContext, MsiState, Outcome, Refusal, Rights, System};
 
 /// Taille d'un bloc pour `st_blocks` (toujours 512 octets, quelle que soit la taille de
 /// bloc du système de fichiers).
@@ -831,20 +831,30 @@ pub fn final_local_path(_path: &Path) -> Option<PathBuf> {
 }
 
 /// Sans objet sous Unix (voir [`uninstall_entries`]).
+pub fn uninstall_entry(_id: &EntryId) -> EntryState {
+    EntryState::Unreadable
+}
+
+/// Sans objet sous Unix (voir [`uninstall_entries`]).
 pub fn app_data_dirs() -> Vec<PathBuf> {
     Vec::new()
+}
+
+/// Sans objet sous Unix (voir [`uninstall_entries`]).
+pub fn other_account() -> bool {
+    false
 }
 
 /// Sans objet sous Unix (voir [`uninstall_entries`]) : tout est refusé.
 pub struct NativeSystem;
 
 impl System for NativeSystem {
-    fn elevated(&self) -> bool {
-        true
+    fn rights(&self) -> Rights {
+        Rights::Elevated
     }
 
-    fn entry(&self, _id: &EntryId) -> EntryState {
-        EntryState::Unreadable
+    fn entry(&self, id: &EntryId) -> EntryState {
+        uninstall_entry(id)
     }
 
     fn msi(&self, _product: &str, _context: MsiContext) -> MsiState {
@@ -864,6 +874,10 @@ impl System for NativeSystem {
     }
 
     fn run_exe(&self, _file: &Guarded, _argument: Option<&str>) -> Outcome {
+        Outcome::Unconfirmed
+    }
+
+    fn run_relay(&self, _arguments: &str) -> Outcome {
         Outcome::Unconfirmed
     }
 }

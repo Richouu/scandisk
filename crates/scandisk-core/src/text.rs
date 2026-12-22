@@ -1811,6 +1811,147 @@ pub static GUI_MS_PER_FILE_SUFFIX: Tr = Tr::new(" ms/fichier", " ms/file");
 
 // --- Programmes installés ------------------------------------------------------------------
 
+pub static GUI_NAV_PROGRAMS: Tr = Tr::new("Programmes", "Programs");
+pub static PROGRAMS_INTRO: Tr = Tr::new(
+    "Programmes détectés sur cet ordinateur et place qu'ils occupent.",
+    "Programs detected on this computer and the space they use.",
+);
+pub static PROGRAMS_SEARCH: Tr = Tr::new("Rechercher un programme", "Search programs");
+pub static PROGRAMS_LOADING: Tr = Tr::new(
+    "Recherche des programmes installés…",
+    "Finding installed programs…",
+);
+pub static PROGRAMS_NONE: Tr = Tr::new("Aucun programme trouvé.", "No programs found.");
+pub static PROGRAMS_NO_MATCH: Tr = Tr::new(
+    "Aucun programme ne correspond à cette recherche.",
+    "No programs match this search.",
+);
+pub static PROGRAMS_INCOMPLETE: Tr = Tr::new(
+    "Liste incomplète : certaines entrées de Windows n'ont pas pu être lues.",
+    "Incomplete list: some Windows entries couldn't be read.",
+);
+pub static PROGRAMS_OTHER_ACCOUNT: Tr = Tr::new(
+    "Seuls les programmes installés pour tous les comptes sont affichés. ScanDisk utilise un autre \
+     compte Windows que celui de la session ouverte, ou n'a pas pu confirmer qu'il s'agit du même \
+     compte.",
+    "Only programs installed for all users are shown. ScanDisk is running under a different \
+     Windows account from the one signed in, or couldn't confirm that the accounts match.",
+);
+pub static PROGRAMS_PUBLISHER: Tr = Tr::new("Éditeur", "Publisher");
+pub static PROGRAMS_INSTALLED: Tr = Tr::new("Installé le", "Installed on");
+pub static PROGRAMS_MEASURED: Tr = Tr::new("Taille mesurée dans {}", "Size measured in {}");
+pub static PROGRAMS_ESTIMATE: Tr = Tr::new("{} (estimation)", "{} (estimate)");
+pub static PROGRAMS_ESTIMATE_HINT: Tr = Tr::new(
+    "Estimation indiquée par l'éditeur, non vérifiée par ScanDisk.",
+    "Estimate provided by the publisher, not checked by ScanDisk.",
+);
+pub static PROGRAMS_UNKNOWN_SIZE: Tr = Tr::new("Inconnue", "Unknown");
+pub static UNINSTALL_BUTTON: Tr = Tr::new("Désinstaller…", "Uninstall…");
+pub static UNINSTALL_NAMED: Tr = Tr::new("Désinstaller {}…", "Uninstall {}…");
+pub static UNINSTALL_FROM_FOLDER: Tr = Tr::new(
+    "Désinstaller un programme de ce dossier",
+    "Uninstall a program from this folder",
+);
+pub static UNINSTALL_OPEN_SETTINGS: Tr =
+    Tr::new("Ouvrir Paramètres › Applications", "Open Settings › Apps");
+pub static UNINSTALL_TITLE: Tr = Tr::new("Désinstaller {} ?", "Uninstall {}?");
+pub static UNINSTALL_NOTE: Tr = Tr::new(
+    "ScanDisk lance le désinstalleur prévu par le programme. ScanDisk ne supprime aucun fichier \
+     pendant la désinstallation.",
+    "ScanDisk launches the uninstaller provided for this program. ScanDisk itself doesn't delete \
+     any files during uninstallation.",
+);
+pub static UNINSTALL_NO_QUESTION: Tr = Tr::new(
+    "Une fois lancé, ce désinstalleur peut retirer le programme sans autre confirmation.",
+    "Once started, this uninstaller may remove the program without asking again.",
+);
+pub static UNINSTALL_INSTALLER_NAME: Tr = Tr::new(
+    "Nom enregistré par Windows Installer : {}",
+    "Name recorded by Windows Installer: {}",
+);
+pub static UNINSTALL_COMMAND: Tr = Tr::new("Commande lancée :", "Command to run:");
+pub static UNINSTALL_RUN: Tr = Tr::new("Lancer le désinstalleur", "Run uninstaller");
+pub static UNINSTALL_STARTING: Tr = Tr::new(
+    "Lancement du désinstalleur de {}…",
+    "Starting the uninstaller for {}…",
+);
+pub static UNINSTALL_STARTED: Tr =
+    Tr::new("Désinstalleur de {} lancé.", "Uninstaller for {} started.");
+pub static UNINSTALL_UNCONFIRMED: Tr = Tr::new(
+    "ScanDisk a demandé à Windows de lancer le désinstalleur de {}. S'il s'ouvre, suivre ses \
+     instructions.",
+    "ScanDisk asked Windows to open the uninstaller for {}. If it opens, follow its instructions.",
+);
+pub static UNINSTALL_FAILED: Tr = Tr::new(
+    "Impossible de lancer le désinstalleur de {}",
+    "Couldn't run the uninstaller for {}",
+);
+pub static UNINSTALL_CANCELLED: Tr = Tr::new(
+    "La demande d'autorisation Windows a été annulée. Le désinstalleur de {} n'a pas été lancé.",
+    "The Windows permission prompt was cancelled. The uninstaller for {} did not start.",
+);
+pub static UNINSTALL_CHANGED: Tr = Tr::new(
+    "Les informations de désinstallation ont changé depuis l'ouverture de cette fenêtre. Rien \
+     n'a été lancé.",
+    "The uninstall information changed after this dialog opened. Nothing was run.",
+);
+pub static UNINSTALL_CHECK: Tr = Tr::new("Vérifier le résultat", "Check result");
+pub static UNINSTALL_GONE: Tr = Tr::new(
+    "{} n'est plus dans la liste des programmes installés.",
+    "{} is no longer in the list of installed programs.",
+);
+pub static UNINSTALL_STILL_THERE: Tr = Tr::new(
+    "{} est toujours dans la liste des programmes installés. La désinstallation n'est peut-être \
+     pas terminée.",
+    "{} is still in the list of installed programs. The uninstall may not be finished.",
+);
+pub static UNINSTALL_UNREADABLE: Tr = Tr::new(
+    "Impossible de vérifier si {} est encore installé : ScanDisk n'a pas pu lire les \
+     informations de Windows sur ce programme.",
+    "ScanDisk couldn't check whether {} is still installed because it couldn't read Windows' \
+     information for this program.",
+);
+pub static UNINSTALL_REMAINING: Tr = Tr::new("Il reste {} dans {}.", "{} remains in {}.");
+pub static LEFTOVERS_TITLE: Tr = Tr::new(
+    "Dossiers peut-être liés à {}",
+    "Folders that may be related to {}",
+);
+pub static LEFTOVERS_NOTE: Tr = Tr::new(
+    "Ces suggestions se fondent uniquement sur le nom des dossiers. Vérifier leur contenu avant \
+     d'y toucher : ils peuvent contenir des réglages ou des documents, ou servir à un autre \
+     programme. ScanDisk ne les supprime pas.",
+    "These suggestions are based only on folder names. Check the contents before changing \
+     anything: they may contain settings or documents, or be used by another program. ScanDisk \
+     doesn't delete them.",
+);
+pub static LEFTOVERS_PROGRAM: Tr = Tr::new(
+    "Nom proche de celui du programme",
+    "Name matches or resembles the program's name",
+);
+pub static LEFTOVERS_PUBLISHER: Tr = Tr::new(
+    "Nom proche de celui de l'éditeur",
+    "Name matches or resembles the publisher's name",
+);
+pub static LEFTOVERS_SAME_PUBLISHER: Tr = Tr::new(
+    "D'autres programmes de cet éditeur sont encore installés : {}. Ce dossier peut leur servir.",
+    "Other programs from this publisher are still installed: {}. They may use this folder.",
+);
+pub static LEFTOVERS_SAME_NAME: Tr = Tr::new(
+    "Un autre programme du même nom est encore installé : {}. Ce dossier peut lui servir.",
+    "Another program with the same name is still installed: {}. It may use this folder.",
+);
+pub static LEFTOVERS_NONE: Tr = Tr::new(
+    "Aucun dossier au nom proche dans AppData et ProgramData.",
+    "No folders with a similar name in AppData or ProgramData.",
+);
+pub static GUI_TRASH_INSTALLED_WARNING: Tr = Tr::new(
+    "Mettre cet élément à la corbeille peut empêcher un programme installé de fonctionner. Pour \
+     retirer {}, mieux vaut le désinstaller : Programmes › Désinstaller…, ou Paramètres › \
+     Applications dans Windows.",
+    "Moving this item to the Recycle Bin may stop an installed program from working. To remove \
+     {}, uninstall it instead: Programs › Uninstall…, or Windows Settings › Apps.",
+);
+
 pub static UNINSTALL_ITSELF: Tr = Tr::new(
     "Pour désinstaller ScanDisk, passer par Windows : Paramètres › Applications.",
     "To uninstall ScanDisk, use Windows Settings › Apps.",

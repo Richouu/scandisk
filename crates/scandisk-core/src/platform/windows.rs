@@ -67,13 +67,16 @@ use windows_sys::Win32::System::SystemInformation::{
     COMPUTER_NAME_FORMAT, ComputerNameDnsHostname, ComputerNameNetBIOS, GetComputerNameExW,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, OpenProcessToken,
+    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
 use windows_sys::Win32::UI::Shell::{
     SHERB_NOCONFIRMATION, SHEmptyRecycleBinW, SHQUERYRBINFO, SHQueryRecycleBinW, ShellExecuteW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetShellWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
+};
 
 // Attributs de fichier utiles (valeurs documentées par Microsoft, `winnt.h`).
 const ATTR_OFFLINE: u32 = 0x0000_1000;
@@ -166,7 +169,7 @@ fn compressed_size(wide: &[u16]) -> Option<u64> {
 }
 
 /// Poignée fermée automatiquement.
-struct OwnedHandle(HANDLE);
+pub(super) struct OwnedHandle(pub(super) HANDLE);
 
 impl Drop for OwnedHandle {
     fn drop(&mut self) {
@@ -1404,14 +1407,94 @@ pub fn is_elevated() -> bool {
 
 /// Le jeton du processus est-il élevé ? `None` s'il est illisible.
 pub(super) fn elevation() -> Option<bool> {
+    token_elevation(&current_token()?)
+}
+
+/// Jeton du processus courant.
+fn current_token() -> Option<OwnedHandle> {
+    // SAFETY: pseudo-poignée du processus courant, pas à fermer.
+    process_token(unsafe { GetCurrentProcess() })
+}
+
+/// Jeton d'un processus, dont `process` est une poignée valide.
+fn process_token(process: HANDLE) -> Option<OwnedHandle> {
     let mut token: HANDLE = ptr::null_mut();
-    // SAFETY: pseudo-poignée du processus courant (pas à fermer) ; `token` reçoit une
-    // poignée valide en cas de succès, fermée par `OwnedHandle`.
-    let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
-    if opened == 0 {
-        return None;
+    // SAFETY: `token` reçoit une poignée valide en cas de succès, fermée par `OwnedHandle`.
+    let opened = unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) };
+    (opened != 0).then(|| OwnedHandle(token))
+}
+
+/// Compte et élévation de l'Explorateur qui tient le bureau de la session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SessionShell {
+    Absent,
+    /// Le compte qui exécute ScanDisk.
+    SameAccount {
+        elevated: bool,
+    },
+    /// Un autre compte, ou un compte illisible : celui qui exécute ScanDisk lirait le sien.
+    OtherAccount,
+}
+
+/// Compte et élévation de l'Explorateur de la session.
+pub(super) fn session_shell() -> SessionShell {
+    match shell_process(PROCESS_QUERY_LIMITED_INFORMATION) {
+        Ok(process) => account_of(process.0),
+        Err(shell) => shell,
     }
-    let token = OwnedHandle(token);
+}
+
+/// Ouvre le processus de l'Explorateur qui tient le bureau de la session, avec les droits
+/// `access`. Tant que la poignée existe, elle désigne ce processus et aucun autre.
+pub(super) fn shell_process(access: u32) -> Result<OwnedHandle, SessionShell> {
+    let shell_pid = || {
+        let mut pid = 0u32;
+        // SAFETY: fenêtre nulle si aucun Explorateur ne tient le bureau ; l'appel échoue alors,
+        // et `pid` reste nul.
+        unsafe { GetWindowThreadProcessId(GetShellWindow(), &mut pid) };
+        pid
+    };
+    let pid = shell_pid();
+    if pid == 0 {
+        return Err(SessionShell::Absent);
+    }
+    // SAFETY: la poignée est fermée par `OwnedHandle`.
+    let process = unsafe { OpenProcess(access, 0, pid) };
+    if process.is_null() {
+        return Err(SessionShell::OtherAccount);
+    }
+    let process = OwnedHandle(process);
+    // Le numéro a pu être repris par un autre processus avant l'ouverture.
+    if shell_pid() == pid {
+        Ok(process)
+    } else {
+        Err(SessionShell::Absent)
+    }
+}
+
+/// Compte et élévation d'un processus, dont `process` est une poignée valide.
+pub(super) fn account_of(process: HANDLE) -> SessionShell {
+    let account = process_token(process)
+        .and_then(|token| Some((token_sid(&token)?, token_elevation(&token)?)));
+    match (account, current_user_sid()) {
+        (Some((sid, elevated)), Some(own)) if sid == own => SessionShell::SameAccount { elevated },
+        _ => SessionShell::OtherAccount,
+    }
+}
+
+/// La session est celle d'un autre compte que celui qui exécute ScanDisk (invite validée avec
+/// le compte d'un administrateur), ou ScanDisk est administrateur et on ne peut pas le savoir :
+/// le registre et les dossiers du compte courant ne sont pas forcément ceux de l'utilisateur.
+pub fn other_account() -> bool {
+    match session_shell() {
+        SessionShell::SameAccount { .. } => false,
+        SessionShell::OtherAccount => true,
+        SessionShell::Absent => elevation() != Some(false),
+    }
+}
+
+/// Ce jeton est-il élevé ?
+fn token_elevation(token: &OwnedHandle) -> Option<bool> {
     let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
     let mut returned = 0u32;
     let size = u32::try_from(std::mem::size_of::<TOKEN_ELEVATION>()).ok()?;
@@ -1464,14 +1547,11 @@ pub fn can_elevate() -> bool {
 /// `$Recycle.Bin` sur chaque lecteur, c'est-à-dire la corbeille que Windows lui montre et
 /// que [`empty_recycle_bin`] vide. `None` si le jeton est illisible.
 pub fn current_user_sid() -> Option<String> {
-    let mut token: HANDLE = ptr::null_mut();
-    // SAFETY: pseudo-poignée du processus courant (pas à fermer) ; `token` reçoit une
-    // poignée valide en cas de succès, fermée par `OwnedHandle`.
-    let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
-    if opened == 0 {
-        return None;
-    }
-    let token = OwnedHandle(token);
+    token_sid(&current_token()?)
+}
+
+/// SID du compte d'un jeton.
+fn token_sid(token: &OwnedHandle) -> Option<String> {
     let mut needed = 0u32;
     // SAFETY: première demande sans tampon (taille nulle) : Windows indique seulement la
     // taille nécessaire dans `needed`.

@@ -68,6 +68,8 @@ pub struct RawList {
     pub entries: Vec<(EntryId, RawEntry)>,
     /// Une source ou une entrée n'a pas pu être lue.
     pub incomplete: bool,
+    /// ScanDisk est exécuté par un autre compte que celui de la session.
+    pub other_account: bool,
 }
 
 /// Programme de la liste.
@@ -168,6 +170,9 @@ impl Program {
 pub struct ProgramList {
     pub programs: Vec<Program>,
     pub incomplete: bool,
+    /// ScanDisk est exécuté par un autre compte que celui de la session : les programmes
+    /// propres à un compte ne sont pas dans la liste, ce ne sont pas ceux de l'utilisateur.
+    pub other_account: bool,
 }
 
 impl ProgramList {
@@ -178,6 +183,7 @@ impl ProgramList {
         let mut programs: Vec<Program> = raw
             .entries
             .into_iter()
+            .filter(|(id, _)| !(raw.other_account && id.source == Source::User))
             .filter(|(id, _)| seen.insert((id.source, id.key.to_lowercase())))
             .filter_map(|(id, entry)| Program::new(id, entry))
             .collect();
@@ -185,6 +191,7 @@ impl ProgramList {
         ProgramList {
             programs,
             incomplete: raw.incomplete,
+            other_account: raw.other_account,
         }
     }
 
@@ -257,8 +264,16 @@ pub fn usable_location(
 }
 
 /// Taille allouée du dossier `location` (chemin final) dans une analyse terminée. `None` s'il
-/// n'y figure pas ou si son contenu n'a pas été lu.
+/// n'y figure pas ou si une partie de son contenu n'a pas été lue : ce serait un minimum.
 pub fn measure_in_tree(tree: &Tree, location: &Path) -> Option<u64> {
+    let id = node_at(tree, location)?;
+    let error = |id: NodeId| tree.get(id).flags.contains(NodeFlags::ERROR);
+    let partial = error(id) || tree.descendants(id).any(error);
+    (!partial).then_some(tree.get(id).allocated)
+}
+
+/// Dossier `location` (chemin final) dans une analyse terminée, si son contenu a été lu.
+pub fn node_at(tree: &Tree, location: &Path) -> Option<NodeId> {
     let root = parts(tree.root_real()?)?;
     let location = parts(location)?;
     let unread = [
@@ -267,32 +282,48 @@ pub fn measure_in_tree(tree: &Tree, location: &Path) -> Option<u64> {
         NodeFlags::MOUNT_POINT,
         NodeFlags::SKIPPED,
     ];
-    let id =
-        location
-            .strip_prefix(root.as_slice())?
-            .iter()
-            .try_fold(NodeId::ROOT, |dir, name| {
-                tree.children(dir).find(|&child| {
-                    let node = tree.get(child);
-                    node.is_dir()
-                        && !unread.iter().any(|&flag| node.flags.contains(flag))
-                        && node.name().to_string_lossy().to_lowercase() == *name
-                })
-            })?;
-    Some(tree.get(id).allocated)
+    location
+        .strip_prefix(root.as_slice())?
+        .iter()
+        .try_fold(NodeId::ROOT, |dir, name| {
+            tree.children(dir).find(|&child| {
+                let node = tree.get(child);
+                node.is_dir()
+                    && !unread.iter().any(|&flag| node.flags.contains(flag))
+                    && node.name().to_string_lossy().to_lowercase() == *name
+            })
+        })
 }
 
-/// Taille allouée du dossier `location`, lue sur le disque. `None` si la lecture est annulée ou
-/// impossible.
+/// Dossier d'installation encore là après la désinstallation de `removed`, et sa taille
+/// allouée. `None` s'il a disparu, s'il sert à un autre programme ou si on ne peut pas le
+/// savoir. À appeler hors du thread de l'interface.
+pub fn remaining(removed: &Program, installed: &ProgramList) -> Option<(PathBuf, u64)> {
+    let folder = own_folder(removed, installed, platform::final_local_path)?;
+    let size = measure(&folder, &CancelToken::default())?;
+    Some((folder, size))
+}
+
+fn own_folder(
+    removed: &Program,
+    installed: &ProgramList,
+    resolve: impl Fn(&Path) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let known = !installed.incomplete && !installed.other_account;
+    let folder = usable_location(removed.declared_location.as_deref()?, resolve)?;
+    (known && installed.sharing(&folder, &removed.id).is_empty()).then_some(folder)
+}
+
+/// Taille allouée du dossier `location`, lue sur le disque. `None` si la lecture est annulée,
+/// impossible ou incomplète.
 pub fn measure(location: &Path, cancel: &CancelToken) -> Option<u64> {
     let options = ScanOptions {
         fast_ntfs: false,
         ..ScanOptions::default()
     };
     let outcome = scan(location, &options, cancel, &Progress::default()).ok()?;
-    let root = outcome.tree.root();
-    let read = !outcome.cancelled && !root.flags.contains(NodeFlags::ERROR);
-    read.then_some(root.allocated)
+    let whole = !outcome.cancelled && outcome.errors == 0;
+    whole.then_some(outcome.tree.root().allocated)
 }
 
 /// Dossier commun à plusieurs programmes ou au compte, qui ne peut pas être celui d'un seul
@@ -373,7 +404,7 @@ mod tests {
     fn list(entries: Vec<(EntryId, RawEntry)>) -> ProgramList {
         ProgramList::new(RawList {
             entries,
-            incomplete: false,
+            ..RawList::default()
         })
     }
 
@@ -423,6 +454,57 @@ mod tests {
         ]);
         let shown: Vec<&str> = shown.programs.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(shown, ["outil", "sans-commande", "verrou", "Éditeur"]);
+    }
+
+    #[test]
+    fn a_remaining_folder_belongs_to_the_removed_program_only() {
+        let mut before = installed_in(&[("Outil", r"C:\Program Files\Outil")]);
+        let removed = before.programs.remove(0);
+        let left = |installed: &ProgramList| {
+            own_folder(&removed, installed, |path| Some(path.to_path_buf()))
+        };
+        let folder = Some(PathBuf::from(r"C:\Program Files\Outil"));
+        assert_eq!(left(&before), folder);
+        let neighbour = installed_in(&[("Autre", r"C:\Program Files\Outil2")]);
+        assert_eq!(left(&neighbour), folder);
+        for shared in [r"C:\Program Files\Outil", r"C:\Program Files\Outil\Module"] {
+            assert_eq!(left(&installed_in(&[("Autre", shared)])), None, "{shared}");
+        }
+        assert_eq!(own_folder(&removed, &before, |_| None), None, "disparu");
+        for unknown in [
+            ProgramList {
+                incomplete: true,
+                ..ProgramList::default()
+            },
+            ProgramList {
+                other_account: true,
+                ..ProgramList::default()
+            },
+        ] {
+            assert_eq!(left(&unknown), None);
+        }
+    }
+
+    #[test]
+    fn programs_of_another_account_are_not_shown_as_the_users() {
+        let raw = RawList {
+            entries: vec![
+                entry("commun", "Commun"),
+                entry_in(Source::User, "perso", "Perso"),
+            ],
+            incomplete: false,
+            other_account: true,
+        };
+        let names = |raw| -> Vec<String> {
+            let list = ProgramList::new(raw);
+            list.programs.into_iter().map(|p| p.name).collect()
+        };
+        assert_eq!(names(raw.clone()), ["Commun"]);
+        let own = RawList {
+            other_account: false,
+            ..raw
+        };
+        assert_eq!(names(own), ["Commun", "Perso"]);
     }
 
     #[test]
@@ -644,12 +726,36 @@ mod tests {
         ] {
             assert_eq!(size(&tree, absent), None, "{absent}");
         }
+        // Un sous-dossier illisible : la taille lue ne serait qu'un minimum.
+        assert!(node_at(&tree, Path::new(r"C:\Program Files")).is_some());
+        assert_eq!(size(&tree, r"C:\Program Files"), None);
         // Le chemin réel de la racine compte, pas la lettre affichée.
         tree.set_root_real(Some(PathBuf::from(r"\\?\E:\Copie")));
         assert_eq!(size(&tree, r"C:\Program Files\App"), None);
         assert_eq!(size(&tree, r"E:\Copie\Program Files\App"), Some(100));
         tree.set_root_real(None);
         assert_eq!(size(&tree, r"C:\Program Files\App"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_part_leaves_the_size_unknown() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("scandisk-partiel-{}", std::process::id()));
+        let closed = dir.join("prive");
+        std::fs::create_dir_all(&closed).unwrap();
+        let mode = |mode| {
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o000);
+        // root lit tout : rien à constater.
+        let refused = std::fs::read_dir(&closed).is_err();
+        let partial = measure(&dir, &CancelToken::new());
+        mode(0o755);
+        let whole = measure(&dir, &CancelToken::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(partial.is_none(), refused);
+        assert!(whole.is_some());
     }
 
     #[test]

@@ -8,8 +8,9 @@ use std::ptr;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_CANCELLED, ERROR_MORE_DATA, ERROR_SUCCESS, ERROR_UNKNOWN_PRODUCT,
-    GENERIC_READ, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    GENERIC_READ, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
+use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -21,18 +22,28 @@ use windows_sys::Win32::System::ApplicationInstallationAndServicing::{
     MSIINSTALLCONTEXT_MACHINE, MSIINSTALLCONTEXT_USERMANAGED, MSIINSTALLCONTEXT_USERUNMANAGED,
     MsiGetProductInfoExW,
 };
+use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
-use windows_sys::Win32::System::Threading::{CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW};
+use windows_sys::Win32::System::Threading::{
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
+    LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
+    PROCESS_CREATE_PROCESS, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, ResumeThread,
+    STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+};
 use windows_sys::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
     ShellExecuteExW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, SW_SHOWNORMAL};
 use windows_sys::core::PCWSTR;
 
-use super::{FileId, elevation, final_local_path, resolve_local, to_wide, uninstall_entry};
+use super::windows::{
+    OwnedHandle, SessionShell, account_of, elevation, resolve_local, session_shell, shell_process,
+};
+use super::{FileId, final_local_path, to_wide, uninstall_entry};
 use crate::programs::{EntryId, EntryState};
-use crate::uninstall::{Guarded, MsiContext, MsiState, Outcome, Refusal, System};
+use crate::uninstall::{Guarded, MsiContext, MsiState, Outcome, Refusal, Rights, System};
 
 /// État d'un produit installé, et pas seulement annoncé (`INSTALLSTATE_DEFAULT`).
 const STATE_INSTALLED: &str = "5";
@@ -186,9 +197,166 @@ fn msi_property(
     }
 }
 
+/// Explorateur dont un relais peut recevoir les droits.
+const UNPRIVILEGED_SHELL: SessionShell = SessionShell::SameAccount { elevated: false };
+
+/// COM initialisé sur ce thread, le temps d'un appel.
+struct Com(bool);
+
+impl Com {
+    fn new() -> Com {
+        // SAFETY: appel sans adresse, équilibré par `drop` s'il réussit.
+        Com(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: équilibre `CoInitializeEx`, sur le même thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// Variables d'environnement du compte et des droits d'un processus, telles qu'à l'ouverture de
+/// session : celles de ScanDisk administrateur ne passent pas à un processus qui ne l'est pas.
+struct Environment(*mut core::ffi::c_void);
+
+impl Environment {
+    fn of(process: &OwnedHandle) -> Option<Environment> {
+        let mut token: HANDLE = ptr::null_mut();
+        let access = TOKEN_QUERY | TOKEN_DUPLICATE;
+        // SAFETY: poignée de processus valide ; `token` est une sortie locale, fermée par `Held`.
+        if unsafe { OpenProcessToken(process.0, access, &mut token) } == 0 {
+            return None;
+        }
+        let token = Held(token);
+        let mut block = ptr::null_mut();
+        // SAFETY: jeton valide ; `block` est une sortie locale, libérée par `drop`.
+        let created = unsafe { CreateEnvironmentBlock(&mut block, token.0, 0) } != 0;
+        (created && !block.is_null()).then_some(Environment(block))
+    }
+}
+
+impl Drop for Environment {
+    fn drop(&mut self) {
+        // SAFETY: bloc rendu par `CreateEnvironmentBlock`, libéré une seule fois.
+        unsafe { DestroyEnvironmentBlock(self.0) };
+    }
+}
+
+/// L'exécutable de ScanDisk, tenu : c'est lui, à son chemin final, que lance le relais. `None`
+/// s'il ne peut pas l'être (clé USB, partage) : il n'y a alors pas de relais.
+fn relay_exe() -> Option<Guarded> {
+    guard(&std::env::current_exe().ok()?).ok()
+}
+
+/// `parent` et `child` sont tous deux, de façon certaine, du compte de ScanDisk et avec
+/// l'élévation voulue. Un compte illisible n'est égal à rien, pas même à un autre illisible.
+fn both_are(parent: SessionShell, child: SessionShell, elevated: bool) -> bool {
+    let wanted = SessionShell::SameAccount { elevated };
+    parent == wanted && child == wanted
+}
+
+/// Exécute `exe` avec les droits du processus `parent` et attend sa fin : son code de sortie, ou
+/// `None` si l'un des deux n'est pas du compte de ScanDisk avec l'élévation `elevated` (`exe` est
+/// alors arrêté avant d'avoir démarré).
+fn run_as_child_of(
+    parent: &OwnedHandle,
+    exe: &Path,
+    arguments: &str,
+    elevated: bool,
+) -> std::io::Result<Option<u32>> {
+    let failed = std::io::Error::last_os_error;
+    let environment = Environment::of(parent).ok_or_else(failed)?;
+    let directory = system_directory().ok_or(std::io::ErrorKind::NotFound)?;
+    let exe = exe.to_str().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let (application, directory) = (wide(exe), wide(&directory.to_string_lossy()));
+    let mut command = wide(&format!("\"{exe}\" {arguments}"));
+    let mut size = 0usize;
+    // SAFETY: premier appel sans tampon : seule la taille nécessaire est rendue.
+    unsafe { InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size) };
+    // Mots de la taille d'un pointeur : aligné pour la liste d'attributs.
+    let mut buffer = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
+    let attributes: LPPROC_THREAD_ATTRIBUTE_LIST = buffer.as_mut_ptr().cast();
+    // SAFETY: tampon local d'au moins `size` octets.
+    if unsafe { InitializeProcThreadAttributeList(attributes, 1, 0, &mut size) } == 0 {
+        return Err(failed());
+    }
+    let startup = STARTUPINFOEXW {
+        StartupInfo: STARTUPINFOW {
+            cb: u32::try_from(std::mem::size_of::<STARTUPINFOEXW>()).unwrap_or(0),
+            ..STARTUPINFOW::default()
+        },
+        lpAttributeList: attributes,
+    };
+    let mut process = PROCESS_INFORMATION::default();
+    // SAFETY: liste initialisée ci-dessus ; l'adresse et la taille sont celles de la poignée
+    // `parent.0`, qui vit jusqu'à la libération de la liste. Textes terminés par NUL, vivants
+    // pendant l'appel ; aucune poignée héritée ; `process` est une sortie locale.
+    let started = unsafe {
+        let updated = UpdateProcThreadAttribute(
+            attributes,
+            0,
+            PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize,
+            (&raw const parent.0).cast(),
+            std::mem::size_of::<HANDLE>(),
+            ptr::null_mut(),
+            ptr::null(),
+        ) != 0;
+        let created = updated
+            && CreateProcessW(
+                application.as_ptr(),
+                command.as_mut_ptr(),
+                ptr::null(),
+                ptr::null(),
+                0,
+                CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                environment.0,
+                directory.as_ptr(),
+                &startup.StartupInfo,
+                &mut process,
+            ) != 0;
+        let result = if created { Ok(()) } else { Err(failed()) };
+        DeleteProcThreadAttributeList(attributes);
+        result
+    };
+    started?;
+    let (thread, child) = (Held(process.hThread), Held(process.hProcess));
+    let expected = both_are(account_of(parent.0), account_of(child.0), elevated);
+    let mut code = 0u32;
+    // SAFETY: poignées valides du processus créé, encore suspendu ; `code` est une sortie locale.
+    unsafe {
+        if !expected {
+            TerminateProcess(child.0, 1);
+            return Ok(None);
+        }
+        // Le désinstalleur, ou la demande de Windows, doit pouvoir passer au premier plan.
+        AllowSetForegroundWindow(process.dwProcessId);
+        if ResumeThread(thread.0) == u32::MAX {
+            let error = failed();
+            TerminateProcess(child.0, 1);
+            return Err(error);
+        }
+        if WaitForSingleObject(child.0, INFINITE) != WAIT_OBJECT_0
+            || GetExitCodeProcess(child.0, &mut code) == 0
+        {
+            return Err(failed());
+        }
+    }
+    Ok(Some(code))
+}
+
 impl System for NativeSystem {
-    fn elevated(&self) -> bool {
-        elevation().unwrap_or(true)
+    fn rights(&self) -> Rights {
+        match elevation() {
+            Some(false) => Rights::Normal,
+            Some(true) if session_shell() == UNPRIVILEGED_SHELL && relay_exe().is_some() => {
+                Rights::ElevatedWithShell
+            }
+            _ => Rights::Elevated,
+        }
     }
 
     fn entry(&self, id: &EntryId) -> EntryState {
@@ -262,8 +430,7 @@ impl System for NativeSystem {
         let path = wide(&file.path.to_string_lossy());
         let argument = argument.map(wide);
         let directory = wide(&directory.to_string_lossy());
-        // SAFETY: appel sans adresse ; équilibré plus bas s'il réussit.
-        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        let com = Com::new();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: u32::try_from(std::mem::size_of::<SHELLEXECUTEINFOW>()).unwrap_or(0),
             fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI,
@@ -277,10 +444,7 @@ impl System for NativeSystem {
         // jusqu'à la fin de l'appel. L'erreur est lue aussitôt, sur le même thread.
         let (started, error) = unsafe { (ShellExecuteExW(&mut info) != 0, GetLastError()) };
         let process = (!info.hProcess.is_null()).then(|| Held(info.hProcess));
-        if com {
-            // SAFETY: équilibre `CoInitializeEx`, sur le même thread.
-            unsafe { CoUninitialize() };
-        }
+        drop(com);
         match (started, process) {
             (true, Some(_)) => Outcome::Started,
             (true, None) => Outcome::Unconfirmed,
@@ -288,6 +452,24 @@ impl System for NativeSystem {
             (false, _) => {
                 Outcome::Failed(std::io::Error::from_raw_os_error(error as i32).to_string())
             }
+        }
+    }
+
+    fn run_relay(&self, arguments: &str) -> Outcome {
+        let access = PROCESS_CREATE_PROCESS | PROCESS_QUERY_LIMITED_INFORMATION;
+        // La même poignée est contrôlée puis donnée comme parent : l'Explorateur ne peut pas
+        // être échangé entre les deux.
+        let shell = shell_process(access)
+            .ok()
+            .filter(|shell| account_of(shell.0) == UNPRIVILEGED_SHELL);
+        let (Some(shell), Some(exe)) = (shell, relay_exe()) else {
+            return Outcome::Changed;
+        };
+        // `exe` reste tenu jusqu'à la fin du relais.
+        match run_as_child_of(&shell, &exe.path, arguments, false) {
+            Ok(Some(code)) => Outcome::from_code(code),
+            Ok(None) => Outcome::Changed,
+            Err(error) => Outcome::Failed(error.to_string()),
         }
     }
 }
@@ -357,6 +539,60 @@ mod tests {
         assert_eq!(being_written, Some(Refusal::Unsupported));
         let share = guard(Path::new(r"\\localhost\C$\Windows\explorer.exe")).err();
         assert_eq!(share, Some(Refusal::Unsupported));
+    }
+
+    #[test]
+    fn a_child_runs_with_the_rights_of_its_parent_and_reports_its_code() {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcessId, OpenProcess};
+        let access = PROCESS_CREATE_PROCESS | PROCESS_QUERY_LIMITED_INFORMATION;
+        // SAFETY: processus courant ; poignée fermée par `OwnedHandle`.
+        let own = OwnedHandle(unsafe { OpenProcess(access, 0, GetCurrentProcessId()) });
+        assert!(!own.0.is_null());
+        let cmd = system_directory().unwrap().join("cmd.exe");
+        let elevated = elevation().unwrap();
+        let code = run_as_child_of(&own, &cmd, "/d /c exit 42", elevated).unwrap();
+        assert_eq!(code, Some(42));
+        // Une variable propre à ce processus (posée par cargo) ne passe pas au nouveau.
+        let witness = "/d /c if defined CARGO_PKG_NAME (exit 7) else if defined SystemRoot exit 9";
+        let code = run_as_child_of(&own, &cmd, witness, elevated).unwrap();
+        assert_eq!(code, Some(9));
+        // Pas l'élévation voulue : arrêté sans avoir démarré.
+        let code = run_as_child_of(&own, &cmd, "/d /c exit 42", !elevated).unwrap();
+        assert_eq!(code, None);
+        let absent = cmd.with_file_name("absent-scandisk.exe");
+        assert!(run_as_child_of(&own, &absent, "", elevated).is_err());
+    }
+
+    #[test]
+    fn an_unreadable_account_matches_nothing() {
+        let unreadable = account_of(ptr::null_mut());
+        assert_eq!(unreadable, SessionShell::OtherAccount);
+        let normal = SessionShell::SameAccount { elevated: false };
+        let administrator = SessionShell::SameAccount { elevated: true };
+        assert!(both_are(normal, normal, false));
+        for (parent, child) in [
+            (unreadable, unreadable),
+            (normal, unreadable),
+            (unreadable, normal),
+            (SessionShell::Absent, SessionShell::Absent),
+            (normal, administrator),
+            (administrator, normal),
+            (administrator, administrator),
+        ] {
+            assert!(!both_are(parent, child, false), "{parent:?} {child:?}");
+        }
+    }
+
+    #[test]
+    fn the_relay_runs_the_held_executable_or_nothing() {
+        let own = std::env::current_exe().unwrap();
+        // Sur un lecteur amovible ou derrière un point de montage, il n'y a pas de relais.
+        let Some(exe) = relay_exe() else {
+            assert!(guard(&own).is_err());
+            return;
+        };
+        assert_eq!(final_local_path(&own), Some(exe.path.clone()));
+        assert!(fs::File::options().write(true).open(&exe.path).is_err());
     }
 
     #[test]

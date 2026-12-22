@@ -15,6 +15,7 @@
 //! - `final_local_path` : chemin final d'un élément d'un disque local (Windows) ;
 //! - `app_data_dirs` : dossiers où les programmes rangent leurs données (Windows) ;
 //! - `NativeSystem` : lancement d'un désinstalleur (Windows ; tout est refusé ailleurs) ;
+//! - `other_account` : la session est, ou peut être, celle d'un autre compte (Windows) ;
 //! - `smb_share_path` : chemin local d'un partage `smb://serveur/partage`.
 
 #[cfg(unix)]

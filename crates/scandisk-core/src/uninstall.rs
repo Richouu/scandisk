@@ -5,6 +5,12 @@
 //! seulement sont lancées : un paquet MSI, par son code produit, et un exécutable désigné
 //! sans ambiguïté, sans argument ou avec un seul argument connu. Tout le reste est refusé,
 //! avec un renvoi aux Paramètres de Windows. ScanDisk n'ajoute et n'enlève aucune option.
+//!
+//! ScanDisk administrateur ne transmet jamais ses droits. Il démarre un relais, une seconde
+//! instance de ScanDisk sans fenêtre, avec les droits normaux de l'Explorateur de la session. Le
+//! relais refait tous les contrôles ([`relay`]), tient lui-même l'exécutable jusqu'au démarrage,
+//! et Windows demande l'autorisation s'il en faut une. Seul un paquet MSI de l'ordinateur est
+//! lancé directement.
 
 use std::any::Any;
 use std::path::{Path, PathBuf};
@@ -15,6 +21,10 @@ use crate::{system_items, text};
 
 /// Sous-clé de ScanDisk : l'`AppId` de son installateur, suivi de `_is1` (Inno Setup).
 const OWN_KEY: &str = "{6C2B5E7A-3F1D-4C8B-9E2A-7D41B0C9F3E5}_is1";
+
+/// Option de la ligne de commande du relais, suivie de la source, de la sous-clé (octets UTF-8
+/// en hexadécimal) et de l'empreinte attendue.
+pub const RELAY_OPTION: &str = "--uninstall-relay";
 
 /// Pourquoi la désinstallation n'est pas proposée ou pas lancée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,9 +38,10 @@ pub enum Refusal {
     Missing,
     /// Commande silencieuse, ambiguë ou inconnue, ou cible qui ne peut pas être garantie.
     Unsupported,
-    /// ScanDisk est administrateur, et le programme est propre à un compte.
+    /// ScanDisk est administrateur sans Explorateur utilisable, et le programme est propre à un
+    /// compte.
     ElevatedUser,
-    /// ScanDisk est administrateur, et ce n'est pas un paquet MSI.
+    /// ScanDisk est administrateur sans Explorateur utilisable, et ce n'est pas un paquet MSI.
     Elevated,
 }
 
@@ -46,6 +57,18 @@ impl Refusal {
             Refusal::Elevated => text::UNINSTALL_ELEVATED.get(),
         }
     }
+}
+
+/// Droits de ScanDisk, et ce qu'ils lui permettent de lancer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rights {
+    /// Ceux du compte : le désinstalleur les reçoit tels quels.
+    Normal,
+    /// Administrateur, mais l'Explorateur de la session a les droits normaux du même compte :
+    /// un relais peut lancer avec ces droits-là.
+    ElevatedWithShell,
+    /// Administrateur sans un tel Explorateur, ou droits inconnus.
+    Elevated,
 }
 
 /// Commande reconnue dans une entrée, avant tout contrôle sur le disque.
@@ -111,10 +134,33 @@ pub enum Outcome {
     Failed(String),
 }
 
+impl Outcome {
+    /// Code de sortie du relais.
+    pub fn code(&self) -> u8 {
+        match self {
+            Outcome::Started => 10,
+            Outcome::Unconfirmed => 11,
+            Outcome::Cancelled => 12,
+            Outcome::Changed => 13,
+            Outcome::Failed(_) => 14,
+        }
+    }
+
+    /// Résultat d'un relais. Un code inconnu (relais arrêté) ne dit rien du démarrage.
+    pub fn from_code(code: u32) -> Outcome {
+        match code {
+            10 => Outcome::Started,
+            12 => Outcome::Cancelled,
+            13 => Outcome::Changed,
+            14 => Outcome::Failed(String::new()),
+            _ => Outcome::Unconfirmed,
+        }
+    }
+}
+
 /// Ce que le lancement demande au système. Remplaçable dans les tests.
 pub trait System: Send + Sync {
-    /// ScanDisk a les droits d'administrateur, ou on n'a pas pu le savoir.
-    fn elevated(&self) -> bool;
+    fn rights(&self) -> Rights;
     fn entry(&self, id: &EntryId) -> EntryState;
     fn msi(&self, product: &str, context: MsiContext) -> MsiState;
     /// Chemin de `msiexec.exe` dans le dossier système.
@@ -124,6 +170,9 @@ pub trait System: Send + Sync {
     fn guard(&self, path: &Path) -> Result<Guarded, Refusal>;
     fn run_msi(&self, msiexec: &Path, product: &str) -> Outcome;
     fn run_exe(&self, file: &Guarded, argument: Option<&str>) -> Outcome;
+    /// Démarre ScanDisk avec `arguments` et les droits de l'Explorateur de la session, contrôlé
+    /// de nouveau, et attend son résultat.
+    fn run_relay(&self, arguments: &str) -> Outcome;
 }
 
 enum Target {
@@ -141,6 +190,7 @@ enum Target {
 /// Désinstallation contrôlée, à confirmer. L'exécutable reste protégé tant qu'elle existe.
 pub struct Prepared {
     pub program: Program,
+    rights: Rights,
     target: Target,
 }
 
@@ -169,6 +219,38 @@ impl Prepared {
         }
     }
 
+    /// Empreinte de tout ce qui a été confirmé : l'entrée, la commande et l'identité du fichier.
+    fn fingerprint(&self) -> String {
+        let file = match &self.target {
+            Target::Exe { file, .. } => Some(file.id),
+            Target::Msi { .. } => None,
+        };
+        let confirmed = (
+            &self.program.id,
+            &self.program.entry,
+            self.command(),
+            self.installer_name(),
+            file,
+        );
+        blake3::hash(format!("{confirmed:?}").as_bytes()).to_string()
+    }
+
+    /// Arguments du relais, sans espace ni guillemet à protéger.
+    fn relay_arguments(&self) -> String {
+        let source = SOURCES
+            .iter()
+            .position(|&source| source == self.program.id.source)
+            .unwrap_or(SOURCES.len());
+        let key: String = self
+            .program
+            .id
+            .key
+            .bytes()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        format!("{RELAY_OPTION} {source} {key} {}", self.fingerprint())
+    }
+
     /// Au clic : tout est relu et contrôlé de nouveau, et rien n'est lancé si quelque chose a
     /// changé. Attend la réponse à la demande d'autorisation de Windows : à appeler hors du
     /// thread de l'interface.
@@ -177,9 +259,17 @@ impl Prepared {
             EntryState::Present(entry) if *entry == self.program.entry => {}
             _ => return Outcome::Changed,
         }
-        let Ok(now) = check(&self.program, system) else {
+        let rights = system.rights();
+        if rights != self.rights {
+            return Outcome::Changed;
+        }
+        let Ok(now) = check(&self.program, rights, system) else {
             return Outcome::Changed;
         };
+        // Avec les droits d'administrateur, rien d'autre qu'un paquet de l'ordinateur n'est
+        // lancé directement.
+        let direct = rights == Rights::Normal;
+        let machine = self.program.id.source != Source::User;
         match (&self.target, &now) {
             (
                 Target::Msi { product, name, .. },
@@ -188,7 +278,13 @@ impl Prepared {
                     product: product_now,
                     name: name_now,
                 },
-            ) if product == product_now && name == name_now => system.run_msi(msiexec, product),
+            ) if product == product_now && name == name_now => {
+                if direct || machine {
+                    system.run_msi(msiexec, product)
+                } else {
+                    system.run_relay(&self.relay_arguments())
+                }
+            }
             (
                 Target::Exe { file, argument },
                 Target::Exe {
@@ -199,15 +295,57 @@ impl Prepared {
                 && file.id == file_now.id
                 && argument == argument_now =>
             {
-                system.run_exe(file, argument.as_deref())
+                if direct {
+                    system.run_exe(file, argument.as_deref())
+                } else {
+                    system.run_relay(&self.relay_arguments())
+                }
             }
             _ => Outcome::Changed,
         }
     }
 }
 
+/// Sources, dans l'ordre des numéros passés au relais.
+const SOURCES: [Source; 3] = [Source::Machine64, Source::Machine32, Source::User];
+
+/// Relais, avec les droits normaux du compte : refait les contrôles, compare le résultat à ce qui
+/// a été confirmé, puis lance. `arguments` : ce qui suit [`RELAY_OPTION`].
+pub fn relay(arguments: &[String], system: &dyn System) -> Outcome {
+    let [source, key, fingerprint] = arguments else {
+        return Outcome::Changed;
+    };
+    let id = source
+        .parse()
+        .ok()
+        .and_then(|index: usize| SOURCES.get(index))
+        .and_then(|&source| {
+            let key = from_hex(key)?;
+            Some(EntryId { source, key })
+        });
+    let Some(id) = id.filter(|_| system.rights() == Rights::Normal) else {
+        return Outcome::Changed;
+    };
+    match prepare(&id, system) {
+        Ok(prepared) if prepared.fingerprint() == *fingerprint => prepared.launch(system),
+        _ => Outcome::Changed,
+    }
+}
+
+fn from_hex(text: &str) -> Option<String> {
+    let digits: Vec<u8> = text
+        .chars()
+        .map(|c| c.to_digit(16).and_then(|digit| u8::try_from(digit).ok()))
+        .collect::<Option<_>>()?;
+    let bytes = digits.chunks(2).map(|pair| match pair {
+        [high, low] => Some(high * 16 + low),
+        _ => None,
+    });
+    String::from_utf8(bytes.collect::<Option<_>>()?).ok()
+}
+
 /// Commande de désinstallation que ScanDisk accepterait, sans rien lire sur le disque.
-pub fn declared(program: &Program, elevated: bool) -> Result<Declared, Refusal> {
+pub fn declared(program: &Program, rights: Rights) -> Result<Declared, Refusal> {
     let entry = &program.entry;
     let source = program.id.source;
     if program.id.key.eq_ignore_ascii_case(OWN_KEY) {
@@ -221,14 +359,14 @@ pub fn declared(program: &Program, elevated: bool) -> Result<Declared, Refusal> 
     if !msi && command.is_empty() {
         return Err(Refusal::NoCommand);
     }
-    if elevated && source == Source::User {
+    if rights == Rights::Elevated && source == Source::User {
         return Err(Refusal::ElevatedUser);
     }
     if msi {
         return Ok(Declared::Msi(program.id.key.clone()));
     }
     let (path, argument) = parse(command, source).ok_or(Refusal::Unsupported)?;
-    if elevated {
+    if rights == Rights::Elevated {
         return Err(Refusal::Elevated);
     }
     Ok(Declared::Exe {
@@ -244,12 +382,17 @@ pub fn prepare(id: &EntryId, system: &dyn System) -> Result<Prepared, Refusal> {
         return Err(Refusal::NoCommand);
     };
     let program = Program::new(id.clone(), *entry).ok_or(Refusal::NoCommand)?;
-    let target = check(&program, system)?;
-    Ok(Prepared { program, target })
+    let rights = system.rights();
+    let target = check(&program, rights, system)?;
+    Ok(Prepared {
+        program,
+        rights,
+        target,
+    })
 }
 
-fn check(program: &Program, system: &dyn System) -> Result<Target, Refusal> {
-    match declared(program, system.elevated())? {
+fn check(program: &Program, rights: Rights, system: &dyn System) -> Result<Target, Refusal> {
+    match declared(program, rights)? {
         Declared::Msi(product) => {
             let mut installed = Vec::new();
             for context in MsiContext::ALL {
@@ -348,22 +491,25 @@ mod tests {
 
     const GUID: &str = "{0A1B2C3D-1111-2222-3333-444455556666}";
     const EXE: &str = r"C:\Program Files\Outil\unins000.exe";
+    const EXE_ALONE: &str = r#""C:\Program Files\Outil\unins000.exe""#;
 
     /// Système factice : compte les lancements.
     struct Fake {
-        elevated: bool,
+        rights: Mutex<Rights>,
         entry: Mutex<EntryState>,
         msi: [MsiState; 3],
         /// Chemin final et identité de l'exécutable.
         file: Mutex<Result<(PathBuf, u64), Refusal>>,
         outcome: Outcome,
         launched: Mutex<Vec<String>>,
+        /// Ce qui change entre le clic et le relais.
+        before_relay: fn(&Fake),
     }
 
     impl Fake {
         fn new(entry: RawEntry) -> Fake {
             Fake {
-                elevated: false,
+                rights: Mutex::new(Rights::Normal),
                 entry: Mutex::new(EntryState::Present(Box::new(entry))),
                 msi: [
                     MsiState::Installed("Outil MSI".into()),
@@ -373,6 +519,7 @@ mod tests {
                 file: Mutex::new(Ok((PathBuf::from(EXE), 1))),
                 outcome: Outcome::Started,
                 launched: Mutex::new(Vec::new()),
+                before_relay: |_| {},
             }
         }
 
@@ -387,8 +534,8 @@ mod tests {
     }
 
     impl System for Fake {
-        fn elevated(&self) -> bool {
-            self.elevated
+        fn rights(&self) -> Rights {
+            *self.rights.lock().unwrap()
         }
 
         fn entry(&self, _id: &EntryId) -> EntryState {
@@ -419,6 +566,18 @@ mod tests {
 
         fn run_exe(&self, file: &Guarded, argument: Option<&str>) -> Outcome {
             self.run(format!("{}|{argument:?}", file.path.display()))
+        }
+
+        /// Le relais voit le même système, avec les droits normaux du compte.
+        fn run_relay(&self, arguments: &str) -> Outcome {
+            self.launched.lock().unwrap().push("relais".into());
+            (self.before_relay)(self);
+            let rights = std::mem::replace(&mut *self.rights.lock().unwrap(), Rights::Normal);
+            let arguments: Vec<String> = arguments.split(' ').map(str::to_string).collect();
+            assert_eq!(arguments[0], RELAY_OPTION);
+            let outcome = relay(&arguments[1..], self);
+            *self.rights.lock().unwrap() = rights;
+            Outcome::from_code(u32::from(outcome.code()))
         }
     }
 
@@ -589,12 +748,15 @@ mod tests {
             ),
             (
                 |fake, id| {
-                    fake.elevated = true;
+                    *fake.rights.get_mut().unwrap() = Rights::Elevated;
                     id.source = Source::User;
                 },
                 Refusal::ElevatedUser,
             ),
-            (|fake, _| fake.elevated = true, Refusal::Elevated),
+            (
+                |fake, _| *fake.rights.get_mut().unwrap() = Rights::Elevated,
+                Refusal::Elevated,
+            ),
         ];
         for (change, reason) in cases {
             let mut fake = Fake::new(exe_entry(&format!("\"{EXE}\"")));
@@ -607,7 +769,10 @@ mod tests {
 
     #[test]
     fn a_change_between_confirmation_and_click_launches_nothing() {
-        let changes: [fn(&Fake); 6] = [
+        let changes: [fn(&Fake); 8] = [
+            // Explorateur disparu ou remplacé, ou droits devenus illisibles.
+            |fake| *fake.rights.lock().unwrap() = Rights::Elevated,
+            |fake| *fake.rights.lock().unwrap() = Rights::ElevatedWithShell,
             // Exécutable remplacé, même commande.
             |fake| *fake.file.lock().unwrap() = Ok((PathBuf::from(EXE), 2)),
             // Chemin redirigé.
@@ -641,9 +806,14 @@ mod tests {
             MsiState::Installed("Outil MSI".into()),
             MsiState::NotInstalled,
         );
-        let run = |source, elevated, msi: [&MsiState; 3]| {
+        let run = |source, elevated: bool, msi: [&MsiState; 3]| {
+            let rights = if elevated {
+                Rights::Elevated
+            } else {
+                Rights::Normal
+            };
             let fake = Fake {
-                elevated,
+                rights: Mutex::new(rights),
                 msi: msi.map(Clone::clone),
                 ..Fake::new(msi_entry())
             };
@@ -690,6 +860,114 @@ mod tests {
         let fake = Fake::new(entry);
         let result = try_all(&id(Source::Machine64, GUID), &fake);
         assert_eq!(result, Err(Refusal::Unsupported));
+    }
+
+    fn with_shell(entry: RawEntry) -> Fake {
+        Fake {
+            rights: Mutex::new(Rights::ElevatedWithShell),
+            ..Fake::new(entry)
+        }
+    }
+
+    #[test]
+    fn an_administrator_relays_everything_but_machine_packages() {
+        for source in [Source::Machine64, Source::Machine32, Source::User] {
+            let fake = with_shell(exe_entry(&format!("\"{EXE}\" /uninstall")));
+            let result = try_all(&id(source, "Outil \"é\" 2"), &fake);
+            assert_eq!(result, Ok(Outcome::Started), "{source:?}");
+            let command = format!(r#"{EXE}|Some("/uninstall")"#);
+            assert_eq!(fake.launched(), ["relais", &command], "{source:?}");
+        }
+        let command = format!(r"C:\Windows\System32\msiexec.exe /x {GUID}");
+        let fake = with_shell(msi_entry());
+        let result = try_all(&id(Source::Machine64, GUID), &fake);
+        assert_eq!(result, Ok(Outcome::Started));
+        assert_eq!(
+            fake.launched(),
+            [command.as_str()],
+            "paquet de l'ordinateur"
+        );
+        let mut fake = with_shell(msi_entry());
+        fake.msi.swap(0, 2);
+        let result = try_all(&id(Source::User, GUID), &fake);
+        assert_eq!(result, Ok(Outcome::Started));
+        assert_eq!(fake.launched(), ["relais", &command], "paquet du compte");
+        let fake = Fake {
+            outcome: Outcome::Cancelled,
+            ..with_shell(exe_entry(EXE_ALONE))
+        };
+        assert_eq!(try_all(&machine(), &fake), Ok(Outcome::Cancelled));
+    }
+
+    #[test]
+    fn the_relay_launches_only_what_was_confirmed() {
+        let changes: [fn(&Fake); 4] = [
+            |fake| *fake.file.lock().unwrap() = Ok((PathBuf::from(EXE), 2)),
+            |fake| *fake.file.lock().unwrap() = Err(Refusal::Unsupported),
+            |fake| {
+                let entry = RawEntry {
+                    display_version: Some("2".into()),
+                    ..exe_entry(EXE_ALONE)
+                };
+                *fake.entry.lock().unwrap() = EntryState::Present(Box::new(entry));
+            },
+            |fake| *fake.entry.lock().unwrap() = EntryState::Absent,
+        ];
+        for (index, before_relay) in changes.into_iter().enumerate() {
+            let fake = Fake {
+                before_relay,
+                ..with_shell(exe_entry(EXE_ALONE))
+            };
+            assert_eq!(try_all(&machine(), &fake), Ok(Outcome::Changed), "{index}");
+            assert_eq!(fake.launched(), ["relais"], "{index}");
+        }
+    }
+
+    #[test]
+    fn a_relay_without_a_confirmation_or_with_privileges_launches_nothing() {
+        let arguments = |fake: &Fake| -> Vec<String> {
+            let prepared = prepare(&machine(), fake).ok().unwrap();
+            let arguments = prepared.relay_arguments();
+            arguments.split(' ').skip(1).map(str::to_string).collect()
+        };
+        let fake = Fake::new(exe_entry(EXE_ALONE));
+        let good = arguments(&fake);
+        let with = |index: usize, value: &str| {
+            let mut arguments = good.clone();
+            arguments[index] = value.to_string();
+            arguments
+        };
+        for wrong in [
+            Vec::new(),
+            good[..2].to_vec(),
+            with(0, "3"),
+            with(0, "x"),
+            with(1, "4f7"),
+            with(1, "zz"),
+            with(1, "ff"),
+            with(2, "0"),
+        ] {
+            assert_eq!(relay(&wrong, &fake), Outcome::Changed, "{wrong:?}");
+        }
+        for rights in [Rights::Elevated, Rights::ElevatedWithShell] {
+            *fake.rights.lock().unwrap() = rights;
+            assert_eq!(relay(&good, &fake), Outcome::Changed, "{rights:?}");
+        }
+        assert!(fake.launched().is_empty());
+        *fake.rights.lock().unwrap() = Rights::Normal;
+        assert_eq!(relay(&good, &fake), Outcome::Started);
+    }
+
+    #[test]
+    fn a_shell_lost_after_the_confirmation_launches_nothing() {
+        let fake = Fake {
+            rights: Mutex::new(Rights::ElevatedWithShell),
+            ..Fake::new(exe_entry(&format!("\"{EXE}\"")))
+        };
+        let prepared = prepare(&machine(), &fake).ok().unwrap();
+        *fake.rights.lock().unwrap() = Rights::Elevated;
+        assert_eq!(prepared.launch(&fake), Outcome::Changed);
+        assert!(fake.launched().is_empty());
     }
 
     #[test]

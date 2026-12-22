@@ -196,7 +196,10 @@ fn place(source: Source) -> (HKEY, u32) {
 /// Entrées de désinstallation de l'ordinateur (vues 64 et 32 bits du registre) et du compte
 /// courant, sans tri ni filtre.
 pub fn uninstall_entries() -> RawList {
-    let mut list = RawList::default();
+    let mut list = RawList {
+        other_account: super::other_account(),
+        ..RawList::default()
+    };
     for source in [Source::Machine64, Source::Machine32, Source::User] {
         let (root, view) = place(source);
         read_source(&mut list, source, root, UNINSTALL, view);
