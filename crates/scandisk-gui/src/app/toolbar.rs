@@ -8,17 +8,21 @@ use scandisk_core::{SizeKind, UnitSystem, text};
 use update_notice::Trigger;
 
 use super::{ScanDiskApp, Tab, sidebar, zoom_controls};
+use crate::format;
 use crate::icons::{self, Icon};
 use crate::prefs::LanguageChoice;
 
 /// Largeur du menu des réglages.
 const SETTINGS_WIDTH: f32 = 300.0;
+/// Largeur à partir de laquelle le bouton du diagramme porte son nom.
+const CHART_NAMED_FROM: f32 = 860.0;
 /// Place gardée sous ce menu.
 const MENU_MARGIN: f32 = 24.0;
 
 impl ScanDiskApp {
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
         let busy = self.busy();
+        let named = ui.available_width() >= CHART_NAMED_FROM;
         ui.horizontal(|ui| {
             ui.set_min_height(30.0);
             // De droite à gauche : les boutons d'abord, le titre prend la place restante.
@@ -87,14 +91,15 @@ impl ScanDiskApp {
                     {
                         session.show_treemap = !session.show_treemap;
                     }
-                    if icons::icon_toggle(
-                        ui,
-                        session.show_chart,
-                        Icon::Ring,
-                        text::GUI_TB_RING_HINT.get(),
-                    )
-                    .clicked()
-                    {
+                    let hint = text::GUI_TB_RING_HINT.get();
+                    let chart = if named {
+                        let label = text::GUI_TB_CHART.get();
+                        icons::selectable(ui, session.show_chart, Icon::Ring, label)
+                            .on_hover_text(hint)
+                    } else {
+                        icons::icon_toggle(ui, session.show_chart, Icon::Ring, hint)
+                    };
+                    if chart.clicked() {
                         session.show_chart = !session.show_chart;
                     }
                 }
@@ -247,11 +252,6 @@ impl ScanDiskApp {
                         if cfg!(windows) {
                             ui.checkbox(&mut self.options.fast_ntfs, text::GUI_OPT_FAST_NTFS.get());
                         }
-                        ui.label(
-                            egui::RichText::new(text::GUI_OPT_SCAN_NOTE.get())
-                                .weak()
-                                .small(),
-                        );
                         section(ui, text::GUI_GROUP_MIGRATION.get());
                         let before = [self.prefs.copy_usb, self.prefs.copy_network];
                         for (label, rate) in [
@@ -270,12 +270,17 @@ impl ScanDiskApp {
                                             egui::DragValue::new(&mut rate.ms_per_file)
                                                 .range(CopyRate::MS_PER_FILE)
                                                 .speed(0.5)
+                                                .fixed_decimals(1)
+                                                .custom_formatter(format::field)
+                                                .custom_parser(format::typed)
                                                 .suffix(text::GUI_MS_PER_FILE_SUFFIX.get()),
                                         );
                                         ui.add(
                                             egui::DragValue::new(&mut rate.mb_per_s)
                                                 .range(CopyRate::MB_PER_S)
                                                 .speed(1.0)
+                                                .custom_formatter(format::field)
+                                                .custom_parser(format::typed)
                                                 .suffix(text::GUI_MB_PER_S_SUFFIX.get()),
                                         );
                                     },

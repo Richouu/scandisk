@@ -14,6 +14,7 @@ use crate::file_list::FileList;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::view::{DisplayOptions, MenuState, ViewAction, empty_state};
+use crate::widgets::together;
 
 /// Nombre de fichiers listés.
 const FILES_SHOWN: usize = 500;
@@ -74,6 +75,8 @@ pub struct SearchView {
     applied: Option<(FileFilter, SizeKind)>,
     result: SearchResult,
     pub list: FileList,
+    /// Le champ du nom doit prendre le clavier (Ctrl + F).
+    pub focus_name: bool,
 }
 
 impl SearchView {
@@ -181,18 +184,21 @@ impl SearchView {
     fn filter_bar(&mut self, ui: &mut egui::Ui) -> Result<FileFilter, ()> {
         // Chaque libellé reste collé à son champ quand la barre passe à la ligne.
         ui.horizontal_wrapped(|ui| {
-            ui.horizontal(|ui| {
+            together(ui, "name", |ui| {
                 ui.label(text::GUI_SEARCH_NAME.get());
-                ui.add(
+                let field = ui.add(
                     egui::TextEdit::singleline(&mut self.pattern)
                         .hint_text(text::GUI_SEARCH_NAME_HINT.get())
                         .desired_width(220.0),
-                )
-                .on_hover_text(text::GUI_SEARCH_NAME_TIP.get());
+                );
+                if std::mem::take(&mut self.focus_name) {
+                    field.request_focus();
+                }
+                field.on_hover_text(text::GUI_SEARCH_NAME_TIP.get());
             });
             ui.add_space(8.0);
 
-            ui.horizontal(|ui| {
+            together(ui, "size", |ui| {
                 ui.label(text::GUI_SEARCH_MIN_SIZE.get());
                 let invalid = self.filter().is_err();
                 let mut edit = egui::TextEdit::singleline(&mut self.min_size)
@@ -208,7 +214,7 @@ impl SearchView {
             });
             ui.add_space(8.0);
 
-            ui.horizontal(|ui| {
+            together(ui, "date", |ui| {
                 ui.label(text::GUI_SEARCH_DATE.get());
                 egui::ComboBox::from_id_salt("search-date")
                     .selected_text(self.date.label())
@@ -220,7 +226,7 @@ impl SearchView {
             });
             ui.add_space(8.0);
 
-            ui.horizontal(|ui| {
+            together(ui, "type", |ui| {
                 ui.label(text::GUI_SEARCH_TYPE.get());
                 let current = self
                     .category
@@ -249,12 +255,14 @@ impl SearchView {
                     });
             });
             ui.add_space(8.0);
-            if icons::button(ui, Icon::Close, text::GUI_SEARCH_CLEAR.get()).clicked() {
-                self.pattern.clear();
-                self.min_size.clear();
-                self.date = DatePreset::Any;
-                self.category = None;
-            }
+            together(ui, "clear", |ui| {
+                if icons::button(ui, Icon::Close, text::GUI_SEARCH_CLEAR.get()).clicked() {
+                    self.pattern.clear();
+                    self.min_size.clear();
+                    self.date = DatePreset::Any;
+                    self.category = None;
+                }
+            });
         });
         self.filter()
     }

@@ -15,6 +15,7 @@ use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
 use crate::view::{DisplayOptions, INDENT, ROW_HEIGHT, ViewAction, triangle};
+use crate::widgets::{elide, whole_on_hover};
 
 /// Colonnes numériques : avant, maintenant, écart.
 const COLUMNS: [f32; 3] = [100.0, 100.0, 110.0];
@@ -245,16 +246,23 @@ impl ChangesView {
         if node.is_dir {
             name.push(std::path::MAIN_SEPARATOR);
         }
-        match node.kind {
-            ChangeKind::Added => name.push_str(&format!("  [{}]", text::DIFF_ADDED.get())),
-            ChangeKind::Removed => name.push_str(&format!("  [{}]", text::DIFF_REMOVED.get())),
-            ChangeKind::Changed => {}
-        }
+        let note = match node.kind {
+            ChangeKind::Added => format!("  [{}]", text::DIFF_ADDED.get()),
+            ChangeKind::Removed => format!("  [{}]", text::DIFF_REMOVED.get()),
+            ChangeKind::Changed => String::new(),
+        };
         let name_cell = Rect::from_min_size(rect.min, Vec2::new(name_width, rect.height()));
+        let note_width = painter
+            .layout_no_wrap(note.clone(), font.clone(), color)
+            .size()
+            .x;
+        let room = name_cell.right() - x0 - INDENT - note_width - 8.0;
+        let shown = elide(&painter, &name, &font, room);
+        whole_on_hover(&response, &shown, &name);
         painter.with_clip_rect(name_cell).text(
             Pos2::new(x0 + INDENT, rect.center().y),
             Align2::LEFT_CENTER,
-            name,
+            shown + &note,
             font.clone(),
             if node.kind == ChangeKind::Removed {
                 visuals.weak_text_color()

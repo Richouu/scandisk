@@ -22,7 +22,10 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
-use crate::view::{DisplayOptions, MenuState, ViewAction, context_menu, paint_empty};
+use crate::view::{
+    DisplayOptions, MenuState, ViewAction, context_menu, nothing_detail, paint_empty,
+};
+use crate::widgets::{elide, elided_label};
 
 /// Pendant un scan, délai minimal entre deux calculs de la répartition par type (elle
 /// parcourt tout le dossier).
@@ -232,13 +235,14 @@ impl ChartView {
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         self.placed.clear();
         if total == 0 {
+            let (title, detail) = nothing_detail(tree, folder);
             paint_empty(
                 ui.painter(),
                 area,
                 ui.visuals(),
                 Icon::FolderOpen,
-                text::GUI_EMPTY_NOTHING.get(),
-                Some(text::GUI_EMPTY_NOTHING_DETAIL.get()),
+                title,
+                Some(detail),
             );
             return;
         }
@@ -342,7 +346,12 @@ impl ChartView {
                 .text(
                     self.center + Vec2::new(0.0, 14.0),
                     Align2::CENTER_CENTER,
-                    name,
+                    elide(
+                        &painter,
+                        &name,
+                        &FontId::proportional(style::SMALL_SIZE),
+                        radius * HOLE * 1.7,
+                    ),
                     FontId::proportional(style::SMALL_SIZE),
                     visuals.weak_text_color(),
                 );
@@ -416,30 +425,26 @@ impl ChartView {
                     + ui.spacing().icon_spacing
                     + spacing;
             }
-            // Panneau étroit (fenêtre d'un écran de 1024 × 768) : la taille de référence et
-            // la case passent sur une seconde ligne plutôt que de déborder.
-            let inline = ui.available_width() - reserved >= PATH_MIN_WIDTH;
-            let path_width = if inline {
-                ui.available_width() - reserved
-            } else {
-                ui.available_width()
-            };
-            ui.scope(|ui| {
-                ui.set_max_width(path_width.max(40.0));
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(tree.path(folder).to_string_lossy()).strong(),
-                    )
-                    .truncate(),
-                );
-            });
-            if inline {
-                self.basis_and_free_toggle(ui, basis, can_show_free);
+            // Panneau étroit : le chemin, la taille de référence et la case passent sur une
+            // seconde ligne plutôt que de déborder.
+            if ui.available_width() - reserved < PATH_MIN_WIDTH {
+                return Some((basis, reserved));
             }
-            (!inline).then_some(basis)
+            folder_path(ui, tree, folder, reserved);
+            self.basis_and_free_toggle(ui, basis, can_show_free);
+            None
         });
-        if let Some(basis) = second_line.inner {
+        let Some((basis, reserved)) = second_line.inner else {
+            return;
+        };
+        if ui.available_width() - reserved < PATH_MIN_WIDTH {
+            folder_path(ui, tree, folder, 0.0);
             ui.horizontal(|ui| self.basis_and_free_toggle(ui, basis, can_show_free));
+        } else {
+            ui.horizontal(|ui| {
+                folder_path(ui, tree, folder, reserved);
+                self.basis_and_free_toggle(ui, basis, can_show_free);
+            });
         }
     }
 
@@ -532,7 +537,12 @@ impl ChartView {
                 .text(
                     Pos2::new(row.left() + 24.0, y),
                     Align2::LEFT_CENTER,
-                    name,
+                    elide(
+                        &painter,
+                        name,
+                        font,
+                        value_rect.left() - 10.0 - row.left() - 24.0,
+                    ),
                     font.clone(),
                     visuals.text_color(),
                 );
@@ -714,6 +724,14 @@ fn draw_slice(
         mesh.add_triangle(i + 1, i + 3, i + 2);
     }
     painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Chemin du dossier détaillé, coupé au milieu pour laisser `reserved` points à sa droite.
+fn folder_path(ui: &mut egui::Ui, tree: &Tree, folder: NodeId, reserved: f32) {
+    let path = tree.path(folder);
+    let color = ui.visuals().strong_text_color();
+    let width = ui.available_width() - reserved;
+    elided_label(ui, &path.to_string_lossy(), color, width);
 }
 
 #[cfg(test)]

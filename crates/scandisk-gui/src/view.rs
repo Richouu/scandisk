@@ -18,6 +18,7 @@ use crate::file_list::row_background;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
+use crate::widgets::{elide, item_menu};
 use scandisk_core::categories::category_of;
 
 /// Hauteur d'une ligne, en points.
@@ -28,6 +29,10 @@ pub(crate) const INDENT: f32 = 16.0;
 const LIVE_REBUILD: Duration = Duration::from_millis(400);
 /// Largeur minimale de la colonne « Nom ».
 const NAME_MIN_WIDTH: f32 = 160.0;
+/// Colonne du pourcentage quand la place manque : sa barre est plus courte.
+const PERCENT_NARROW: f32 = 98.0;
+/// Largeur du tableau réduit au nom et à la taille.
+pub(crate) const TABLE_MIN: f32 = NAME_MIN_WIDTH + 92.0;
 
 /// Colonnes du tableau, dans l'ordre d'affichage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +63,8 @@ const COLUMNS: [(Column, &text::Tr, f32); 8] = [
 /// si l'analyse contient des fichiers en ligne uniquement.
 const OPTIONAL: [Column; 3] = [Column::Files, Column::Allocated, Column::Dirs];
 const NAME_COMFORT: f32 = 320.0;
+/// Place qu'un nom garde à côté de ses pastilles.
+const NAME_BESIDE_BADGES: f32 = 80.0;
 
 /// Largeur où le tableau a ses colonnes obligatoires et un nom de `NAME_COMFORT`.
 pub(crate) fn comfortable_width() -> f32 {
@@ -154,6 +161,8 @@ impl ReportFormat {
 pub enum ViewAction {
     Reveal(NodeId),
     CopyPath(NodeId),
+    /// Copie la liste des éléments inaccessibles.
+    CopyUnread,
     Rescan(NodeId),
     Trash(NodeId),
     /// Ouvre l'arborescence sur cet élément (depuis l'onglet des types).
@@ -217,6 +226,40 @@ impl Default for TreeView {
         }
     }
 }
+
+/// Identifiant de l'arbre pour le clavier.
+fn tree_focus() -> egui::Id {
+    egui::Id::unique("tree-focus")
+}
+
+/// Élément dont rien n'est connu : inaccessible, ou laissé de côté (autre disque, dossier du
+/// système). Un dossier vraiment vide, lui, a été lu.
+pub(crate) fn unread(tree: &Tree, id: NodeId) -> bool {
+    let flags = tree.get(id).flags;
+    (flags.contains(NodeFlags::ERROR) || flags.contains(NodeFlags::SKIPPED))
+        && tree.children(id).next().is_none()
+}
+
+/// Explication d'un anneau ou d'une carte sans contenu : dossier non lu, ou dossier vide.
+pub(crate) fn nothing_detail(tree: &Tree, id: NodeId) -> (&'static str, &'static str) {
+    let flags = tree.get(id).flags;
+    if unread(tree, id) && flags.contains(NodeFlags::ERROR) {
+        (text::GUI_EMPTY_UNREAD.get(), text::GUI_ERRORS_FOLDER.get())
+    } else if unread(tree, id) {
+        (
+            text::GUI_EMPTY_NOTHING.get(),
+            text::GUI_EMPTY_LEFT_OUT.get(),
+        )
+    } else {
+        (
+            text::GUI_EMPTY_NOTHING.get(),
+            text::GUI_EMPTY_NOTHING_DETAIL.get(),
+        )
+    }
+}
+
+/// Valeur d'un élément dont rien n'est connu.
+pub(crate) const UNKNOWN: &str = "—";
 
 /// Enfants triés selon une colonne. Le nom est comparé sans tenir compte de la casse.
 /// `online` : tailles en ligne uniquement par nœud (vide s'il n'y en a pas).
@@ -365,29 +408,33 @@ impl TreeView {
         tree: &Tree,
         opts: DisplayOptions,
         menu: MenuState,
+        blocked: bool,
         actions: &mut Vec<ViewAction>,
     ) {
-        self.handle_keys(ui, tree);
+        if self.keyboard(ui.ctx(), blocked) {
+            self.handle_keys(ui, tree);
+        }
+        let area = ui.available_rect_before_wrap();
         self.row_rects.clear();
         self.header_rects.clear();
         let widths = column_widths(ui.available_width(), !self.online.is_empty());
         self.header(ui, &widths);
 
-        let mut area = egui::ScrollArea::vertical()
+        let mut scroll = egui::ScrollArea::vertical()
             .id_salt("tree-rows")
             .auto_shrink([false, false]);
         if let Some(index) = self.scroll_to.take() {
             let (offset, height) = self.viewport;
             let top = index as f32 * ROW_HEIGHT;
             if top < offset {
-                area = area.vertical_scroll_offset(top);
+                scroll = scroll.vertical_scroll_offset(top);
             } else if top + ROW_HEIGHT > offset + height {
-                area = area.vertical_scroll_offset(top + ROW_HEIGHT - height);
+                scroll = scroll.vertical_scroll_offset(top + ROW_HEIGHT - height);
             }
         }
         ui.spacing_mut().item_spacing.y = 0.0;
         let total = self.rows.len();
-        let output = area.show_rows(ui, ROW_HEIGHT, total, |ui, range| {
+        let output = scroll.show_rows(ui, ROW_HEIGHT, total, |ui, range| {
             for index in range {
                 if let Some(&row) = self.rows.get(index) {
                     self.row(ui, tree, row, &widths, opts, menu, actions);
@@ -395,6 +442,65 @@ impl TreeView {
             }
         });
         self.viewport = (output.state.clamped_offset().y, output.inner_rect.height());
+
+        // Un seul arrêt de Tab pour tout l'arbre : la ligne choisie, ou la liste si cette ligne
+        // n'est pas à l'écran.
+        let rows = output.inner_rect;
+        let chosen = self.selected.and_then(|id| {
+            let row = self.row_rects.iter().find(|(row, _)| *row == id)?;
+            Some((id, row.1.intersect(rows)))
+        });
+        let rect = chosen
+            .map(|(_, rect)| rect)
+            .filter(|rect| rect.is_positive())
+            .unwrap_or(area);
+        let focus = ui.interact(rect, tree_focus(), Sense::focusable_noninteractive());
+        if let Some((id, _)) = chosen {
+            item_menu(&focus, |ui| {
+                context_menu(ui, id, tree.get(id).is_dir(), true, tree, menu, actions);
+            });
+        }
+    }
+
+    /// L'arbre prend le clavier quand rien d'autre ne l'a, sauf derrière un dialogue ou un menu
+    /// (`blocked`). Vrai s'il l'a.
+    fn keyboard(&self, ctx: &egui::Context, blocked: bool) -> bool {
+        let id = tree_focus();
+        let (tab, arrow) = ctx.input(|input| {
+            let arrows = [
+                egui::Key::ArrowUp,
+                egui::Key::ArrowDown,
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+            ];
+            let arrow = arrows.into_iter().any(|key| input.key_pressed(key));
+            (input.key_pressed(egui::Key::Tab), arrow)
+        });
+        ctx.memory_mut(|memory| {
+            let focused = memory.focused();
+            if blocked {
+                memory.surrender_focus(id);
+                return false;
+            }
+            if focused.is_none() && !tab {
+                memory.request_focus(id);
+            }
+            if !memory.has_focus(id) {
+                return false;
+            }
+            let arrows = egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            };
+            memory.set_focus_lock_filter(id, arrows);
+            // Ce filtre ne vaut qu'à l'image suivante : une flèche arrivée avec le clavier
+            // changerait sinon d'élément.
+            if arrow {
+                memory.move_focus(egui::FocusDirection::None);
+            }
+            focused == Some(id) || focused.is_none()
+        })
     }
 
     fn header(&mut self, ui: &mut egui::Ui, widths: &[f32; 8]) {
@@ -479,7 +585,7 @@ impl TreeView {
         actions: &mut Vec<ViewAction>,
     ) {
         let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), Sense::click());
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), Sense::CLICK);
         self.row_rects.push((row.id, rect));
         let node = tree.get(row.id);
         let visuals = ui.visuals().clone();
@@ -488,8 +594,6 @@ impl TreeView {
         row_background(&painter, rect, selected, response.hovered(), &visuals);
         let color = if selected {
             visuals.selection.stroke.color
-        } else if node.flags.contains(NodeFlags::ERROR) {
-            visuals.error_fg_color
         } else if node.flags.contains(NodeFlags::SKIPPED)
             || node.flags.contains(NodeFlags::MOUNT_POINT)
             || node.flags.contains(NodeFlags::LINK)
@@ -537,15 +641,28 @@ impl TreeView {
             icon,
             icon_color,
         );
+        // Un nom trop long laisse leur place aux pastilles, tant qu'il lui en reste assez.
+        let badges = badges(node, row.id);
+        let badges_width: f32 = badges
+            .iter()
+            .map(|(label, _)| badge_width(&name_painter, label) + 6.0)
+            .sum();
+        let room = name_painter.clip_rect().right() - (text_x + 22.0) - 4.0;
+        let beside = room - badges_width - 4.0;
+        let room = if badges_width > 0.0 && beside >= NAME_BESIDE_BADGES {
+            beside
+        } else {
+            room
+        };
         let name_rect = name_painter.text(
             Pos2::new(text_x + 22.0, rect.center().y),
             Align2::LEFT_CENTER,
-            name,
+            elide(&name_painter, &name, &font, room),
             font.clone(),
             color,
         );
         let mut badge_x = name_rect.right() + 8.0;
-        for (label, tone) in badges(node, row.id) {
+        for (label, tone) in badges {
             // Une pastille coupée par la colonne suivante se lirait mal : elle est omise.
             if badge_x + badge_width(&name_painter, label) > name_painter.clip_rect().right() {
                 break;
@@ -572,6 +689,7 @@ impl TreeView {
             (String::new(), String::new())
         };
         let now = now_secs();
+        let unread = unread(tree, row.id);
         let mut x = name_cell.right();
         for (i, (column, _, _)) in COLUMNS.iter().enumerate().skip(1) {
             if widths[i] == 0.0 {
@@ -583,6 +701,7 @@ impl TreeView {
             );
             x += widths[i];
             let value = match column {
+                _ if unread => UNKNOWN.to_owned(),
                 Column::Size => format_size(node.logical, opts.units),
                 Column::Allocated => format_size(node.allocated, opts.units),
                 Column::Online => format_size(online_of(&self.online, row.id), opts.units),
@@ -612,7 +731,7 @@ impl TreeView {
                 Column::Size | Column::Percent => node.logical == 0,
                 Column::Allocated => node.allocated == 0,
                 Column::Online => online_of(&self.online, row.id) == 0,
-                _ => false,
+                _ => unread,
             };
             let cell_color = if empty && !selected {
                 visuals.weak_text_color()
@@ -650,7 +769,7 @@ impl TreeView {
     /// Navigation au clavier : ↑ ↓ pour la sélection, ← → pour replier / déplier,
     /// Entrée pour basculer.
     fn handle_keys(&mut self, ui: &egui::Ui, tree: &Tree) {
-        if ui.ctx().memory(|m| m.focused().is_some()) || self.rows.is_empty() {
+        if self.rows.is_empty() {
             return;
         }
         let index = self
@@ -830,9 +949,15 @@ pub(crate) fn column_widths(available: f32, online: bool) -> [f32; 8] {
             widths[i] = *w;
         }
     }
-    for hidden in [Column::Modified, Column::Online] {
+    // Place insuffisante : barre du pourcentage plus courte, puis colonnes masquées une à une.
+    for (column, width) in [
+        (Column::Percent, PERCENT_NARROW),
+        (Column::Modified, 0.0),
+        (Column::Online, 0.0),
+        (Column::Percent, 0.0),
+    ] {
         if available - widths.iter().sum::<f32>() < NAME_MIN_WIDTH {
-            widths[hidden as usize] = 0.0;
+            widths[column as usize] = width;
         }
     }
     for column in OPTIONAL {
@@ -910,13 +1035,32 @@ pub(crate) fn percent_bar(
     }
 }
 
-/// Teinte d'une pastille : neutre, information, alerte modérée ou forte.
+/// Teinte d'une pastille : neutre, information ou alerte modérée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tone {
     Neutral,
     Info,
     Warning,
-    Danger,
+}
+
+impl Tone {
+    fn color(self, visuals: &egui::Visuals) -> Color32 {
+        match self {
+            Tone::Neutral => visuals.weak_text_color(),
+            Tone::Info => style::ACCENT,
+            Tone::Warning => style::WARNING,
+        }
+    }
+
+    /// Texte un peu plus foncé (clair) ou plus clair (sombre) que la teinte, pour le contraste.
+    pub(crate) fn ink(self, visuals: &egui::Visuals) -> Color32 {
+        let color = self.color(visuals);
+        if visuals.dark_mode {
+            color.lerp_to_gamma(Color32::WHITE, 0.35)
+        } else {
+            color.lerp_to_gamma(Color32::BLACK, 0.3)
+        }
+    }
 }
 
 /// Infobulle d'une ligne : chemin, date de modification, et l'explication d'un élément
@@ -961,7 +1105,7 @@ pub(crate) fn badges(node: &scandisk_core::Node, id: NodeId) -> Vec<(&'static st
 fn flag_tones(flags: NodeFlags) -> Vec<Tone> {
     [
         (NodeFlags::LINK, Tone::Neutral),
-        (NodeFlags::ERROR, Tone::Danger),
+        (NodeFlags::ERROR, Tone::Warning),
         (NodeFlags::MOUNT_POINT, Tone::Neutral),
         (NodeFlags::HARDLINK_DUP, Tone::Neutral),
         (NodeFlags::CLOUD, Tone::Info),
@@ -982,22 +1126,22 @@ pub(crate) fn badge(
     tone: Tone,
     visuals: &egui::Visuals,
 ) -> f32 {
-    let color = match tone {
-        Tone::Neutral => visuals.weak_text_color(),
-        Tone::Info => style::ACCENT,
-        Tone::Warning => style::WARNING,
-        Tone::Danger => style::DANGER,
-    };
-    // Texte un peu plus foncé (clair) ou plus clair (sombre) que la pastille, pour le
-    // contraste ; première lettre en capitale.
-    let ink = if visuals.dark_mode {
-        color.lerp_to_gamma(Color32::WHITE, 0.35)
-    } else {
-        color.lerp_to_gamma(Color32::BLACK, 0.3)
-    };
-    let galley = badge_galley(painter, label, ink);
-    let size = Vec2::new(galley.size().x + BADGE_PADDING, 20.0);
+    let size = Vec2::new(badge_width(painter, label), 20.0);
     let rect = Rect::from_min_size(Pos2::new(left_center.x, left_center.y - size.y / 2.0), size);
+    wide_badge(painter, rect, label, tone, visuals);
+    size.x
+}
+
+/// Pastille dessinée dans `rect`, qui peut être plus large que son texte.
+pub(crate) fn wide_badge(
+    painter: &egui::Painter,
+    rect: Rect,
+    label: &str,
+    tone: Tone,
+    visuals: &egui::Visuals,
+) {
+    let (color, ink) = (tone.color(visuals), tone.ink(visuals));
+    let galley = badge_galley(painter, label, ink);
     painter.rect_filled(rect, 10.0, style::translucent(color, 36));
     painter.circle_filled(Pos2::new(rect.left() + 9.0, rect.center().y), 3.0, color);
     painter.galley(
@@ -1005,7 +1149,6 @@ pub(crate) fn badge(
         galley,
         ink,
     );
-    size.x
 }
 
 /// Largeur d'une pastille en plus de son texte (point coloré et marges).
@@ -1277,7 +1420,7 @@ mod tests {
         assert_eq!(
             badges(&node, current),
             [
-                (text::FLAG_ERROR.get(), Tone::Danger),
+                (text::FLAG_ERROR.get(), Tone::Warning),
                 (text::FLAG_CLOUD.get(), Tone::Info)
             ]
         );

@@ -143,6 +143,8 @@ pub struct ProgramsView {
     sizes: HashMap<EntryId, Option<u64>>,
     measure: Option<Measure>,
     query: String,
+    /// Le champ de recherche doit prendre le clavier (Ctrl + F).
+    pub focus_search: bool,
     sort: Column,
     descending: bool,
     selected: Option<EntryId>,
@@ -168,6 +170,7 @@ impl Default for ProgramsView {
             sizes: HashMap::new(),
             measure: None,
             query: String::new(),
+            focus_search: false,
             sort: Column::Size,
             descending: true,
             selected: None,
@@ -521,11 +524,14 @@ impl ProgramsView {
         ui.label(RichText::new(text::PROGRAMS_INTRO.get()).weak());
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.add(
+            let field = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .hint_text(text::PROGRAMS_SEARCH.get())
                     .desired_width(260.0),
             );
+            if std::mem::take(&mut self.focus_search) {
+                field.request_focus();
+            }
             let reading = self.reading.is_some();
             if icons::button_enabled(ui, !reading, Icon::Refresh, text::GUI_HOME_REFRESH.get())
                 .clicked()

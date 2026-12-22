@@ -36,6 +36,7 @@ mod treemap_view;
 mod types_view;
 mod updates;
 mod view;
+mod widgets;
 mod window;
 
 use std::path::{Path, PathBuf};

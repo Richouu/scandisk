@@ -14,20 +14,22 @@ use super::{ExportKind, ScanDiskApp, Tab};
 use crate::home;
 use crate::icons::{self, Icon};
 use crate::style;
+use crate::widgets::elide;
 
 /// Largeur de la barre latérale, et largeur réduite aux icônes quand la fenêtre est
 /// étroite (fenêtre par défaut sur un écran de 1024 × 768 ou de 1366 × 768) : le contenu
 /// garde alors la place des colonnes de ses tableaux.
 pub(super) const WIDTH: f32 = 220.0;
 pub(super) const COMPACT_WIDTH: f32 = 52.0;
-const COMPACT_BELOW: f32 = 1200.0;
+const COMPACT_BELOW: f32 = 1100.0;
 
-/// Largeur de la barre latérale pour une fenêtre de largeur `window`.
-pub(super) fn width(window: f32) -> f32 {
-    if window < COMPACT_BELOW {
-        COMPACT_WIDTH
-    } else {
+/// Largeur de la barre latérale pour une fenêtre de largeur `window` ; `names` : choix fait
+/// avec le bouton de la barre, qui passe avant la largeur.
+pub(super) fn width(window: f32, names: Option<bool>) -> f32 {
+    if names.unwrap_or(window >= COMPACT_BELOW) {
         WIDTH
+    } else {
+        COMPACT_WIDTH
     }
 }
 
@@ -122,11 +124,12 @@ fn item(
             ink,
         );
         if !compact {
+            let font = FontId::proportional(style::BODY_SIZE);
             painter.text(
                 pos2(rect.left() + TEXT_LEFT, rect.center().y),
                 Align2::LEFT_CENTER,
-                label,
-                FontId::proportional(style::BODY_SIZE),
+                elide(&painter, label, &font, rect.width() - TEXT_LEFT - 8.0),
+                font,
                 ink,
             );
         }
@@ -183,16 +186,17 @@ fn drive(
             icon,
             ink,
         );
-        let mut name = volume.mount_point.to_string_lossy().into_owned();
+        let mut name = home::volume_name(volume);
         // Sous Linux, le « nom » est le périphérique (/dev/…) : rien d'utile à montrer.
         if !volume.label.is_empty() && !volume.label.starts_with("/dev/") {
             name = format!("{name} · {}", volume.label);
         }
+        let font = FontId::proportional(style::BODY_SIZE);
         painter.text(
             pos2(rect.left() + TEXT_LEFT, top),
             Align2::LEFT_CENTER,
-            name,
-            FontId::proportional(style::BODY_SIZE),
+            elide(&painter, &name, &font, rect.width() - TEXT_LEFT - 8.0),
+            font,
             ink,
         );
         if let Some(space) = volume.space.filter(|s| s.total > 0) {
@@ -334,16 +338,12 @@ impl ScanDiskApp {
     /// Dessine la barre latérale et exécute l'action choisie.
     pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) {
         let busy = self.busy();
-        ui.add_space(10.0);
-        if compact(ui) {
-            let (rect, _) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
-            ui.painter().rect_filled(
-                Rect::from_center_size(rect.center(), Vec2::splat(18.0)),
-                4.0,
-                style::ACCENT,
-            );
-            ui.add_space(10.0);
+        ui.add_space(8.0);
+        let compact = compact(ui);
+        let mut toggled = false;
+        if compact {
+            toggled = item(ui, false, true, Icon::Sidebar, text::GUI_SIDE_EXPAND.get()).clicked();
+            ui.add_space(6.0);
             if item(
                 ui,
                 false,
@@ -364,13 +364,23 @@ impl ScanDiskApp {
                         .strong()
                         .size(15.0),
                 );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                    toggled = icons::icon_button(ui, Icon::Sidebar, text::GUI_SIDE_COLLAPSE.get())
+                        .clicked();
+                });
             });
-            ui.add_space(10.0);
+            ui.add_space(6.0);
             if icons::button_enabled(ui, !busy, Icon::FolderOpen, text::GUI_PICK_FOLDER.get())
                 .clicked()
             {
                 self.pick_folder();
             }
+        }
+        if toggled {
+            self.prefs.sidebar_names = Some(compact);
+            self.prefs_dirty_since
+                .get_or_insert_with(std::time::Instant::now);
         }
         ui.add_space(6.0);
         egui::ScrollArea::vertical()
@@ -444,29 +454,42 @@ impl ScanDiskApp {
                 });
             });
         }
-        let Some(volumes) = self.volumes.as_deref() else {
+        let analysed = self
+            .session
+            .as_ref()
+            .map(|s| s.lock().root_path().to_path_buf());
+        let mut chosen: Option<PathBuf> = None;
+        if let Some(folder) = &self.personal
+            && item(
+                ui,
+                analysed.as_ref() == Some(folder),
+                !busy,
+                Icon::Home,
+                text::GUI_HOME_PERSONAL.get(),
+            )
+            .on_hover_text(folder.to_string_lossy())
+            .clicked()
+        {
+            chosen = Some(folder.clone());
+        }
+        if let Some(volumes) = self.volumes.as_deref() {
+            for g in home::group(volumes) {
+                let volume = g.primary;
+                let selected = analysed.as_deref() == Some(volume.mount_point.as_path());
+                let health = self.health.get(&volume.mount_point);
+                let response = drive(ui, volume, self.display.units, selected, !busy, health)
+                    .on_hover_text(drive_tooltip(volume, health));
+                if response.clicked() {
+                    chosen = Some(volume.mount_point.clone());
+                }
+            }
+        } else {
             ui.horizontal(|ui| {
                 ui.spinner();
                 if !compact(ui) {
                     ui.label(egui::RichText::new(text::GUI_HOME_LOADING.get()).weak());
                 }
             });
-            return;
-        };
-        let analysed = self
-            .session
-            .as_ref()
-            .map(|s| s.lock().root_path().to_path_buf());
-        let mut chosen: Option<PathBuf> = None;
-        for g in home::group(volumes) {
-            let volume = g.primary;
-            let selected = analysed.as_deref() == Some(volume.mount_point.as_path());
-            let health = self.health.get(&volume.mount_point);
-            let response = drive(ui, volume, self.display.units, selected, !busy, health)
-                .on_hover_text(drive_tooltip(volume, health));
-            if response.clicked() {
-                chosen = Some(volume.mount_point.clone());
-            }
         }
         if let Some(path) = chosen {
             self.start_scan(&path);

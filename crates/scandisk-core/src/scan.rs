@@ -491,10 +491,11 @@ impl Ctx<'_> {
         } else if self.is_mount_point(&path, dev, parent_dev) {
             flags.insert(NodeFlags::MOUNT_POINT);
             let network = self.mounts.network.contains(&path);
-            if network {
+            let descend = (self.options.cross_mounts || here) && !network;
+            if !descend {
                 flags.insert(NodeFlags::SKIPPED);
             }
-            (self.options.cross_mounts || here) && !network
+            descend
         } else {
             true
         };

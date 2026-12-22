@@ -25,6 +25,7 @@ use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
 use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, empty_state};
+use crate::widgets::{elide, elided_label, whole_on_hover};
 
 /// Colonne du nombre d'éléments.
 const COLUMNS: [f32; 1] = [90.0];
@@ -464,7 +465,8 @@ impl MigrationView {
                 .map_or(text::GUI_CHECK_NO_COPY.get().to_string(), |p| {
                     p.display().to_string()
                 });
-            ui.add(egui::Label::new(shown).truncate());
+            let color = ui.visuals().text_color();
+            elided_label(ui, &shown, color, ui.available_width());
         });
         ui.add_enabled(
             !running,
@@ -668,10 +670,12 @@ pub(crate) fn kind_row(
         icon,
         color,
     );
+    let shown = elide(&painter, label, &font, label_width - 34.0);
+    whole_on_hover(&response, &shown, label);
     painter.text(
         Pos2::new(rect.left() + 30.0, rect.center().y),
         Align2::LEFT_CENTER,
-        label,
+        shown,
         font.clone(),
         color,
     );

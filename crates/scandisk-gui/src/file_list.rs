@@ -10,12 +10,15 @@ use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
 use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, context_menu};
+use crate::widgets::{elide, item_menu};
 
 /// Largeurs des colonnes : taille (ou taille allouée, selon le réglage) et date ; le nom
 /// prend le reste.
 const FILE_COLUMNS: [f32; 2] = [92.0, 112.0];
 /// Largeur minimale du nom.
 const NAME_MIN: f32 = 160.0;
+/// Place en dessous de laquelle le dossier n'est plus écrit après le nom (il est au survol).
+const FOLDER_MIN: f32 = 90.0;
 
 /// État d'une liste de fichiers.
 #[derive(Default)]
@@ -113,7 +116,12 @@ impl FileList {
         let name = name_painter.text(
             Pos2::new(name_cell.left() + 30.0, rect.center().y),
             Align2::LEFT_CENTER,
-            node.name().to_string_lossy(),
+            elide(
+                &name_painter,
+                &node.name().to_string_lossy(),
+                &font,
+                name_painter.clip_rect().right() - name_cell.left() - 30.0,
+            ),
             font.clone(),
             color,
         );
@@ -123,12 +131,14 @@ impl FileList {
             .map(|p| p.strip_prefix(tree.root_path()).unwrap_or(p))
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if !folder.is_empty() {
+        let room = name_painter.clip_rect().right() - name.right() - 8.0;
+        if !folder.is_empty() && room >= FOLDER_MIN {
+            let small = FontId::proportional(style::SMALL_SIZE);
             name_painter.text(
                 Pos2::new(name.right() + 8.0, rect.center().y),
                 Align2::LEFT_CENTER,
-                folder,
-                FontId::proportional(style::SMALL_SIZE),
+                elide(&name_painter, &folder, &small, room),
+                small,
                 visuals.weak_text_color(),
             );
         }
@@ -164,7 +174,7 @@ impl FileList {
         if response.double_clicked() {
             actions.push(ViewAction::ShowInTree(id));
         }
-        response.context_menu(|ui| {
+        item_menu(&response, |ui| {
             self.selected = Some(id);
             context_menu(ui, id, false, false, tree, menu, actions);
         });

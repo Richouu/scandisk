@@ -17,12 +17,15 @@ use crate::style;
 use crate::view::{
     DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, empty_state, percent_bar, triangle,
 };
+use crate::widgets::{elide, elided_label, whole_on_hover};
 
 /// Nombre de fichiers listés pour le type sélectionné.
 const FILES_SHOWN: usize = 200;
 /// Largeurs des colonnes numériques du tableau des types : taille (ou taille allouée,
 /// selon le réglage), part, fichiers.
 const TYPE_COLUMNS: [f32; 3] = [86.0, 130.0, 84.0];
+/// Les mêmes, resserrées, quand la liste des fichiers manque de place.
+const NARROW_COLUMNS: [f32; 3] = [72.0, 98.0, 58.0];
 /// Côté de la pastille de couleur qui porte l'icône d'une catégorie.
 pub(crate) const CHIP: f32 = 20.0;
 /// Largeur du champ de recherche d'un type.
@@ -33,7 +36,7 @@ const SEARCH_WIDTH: f32 = 260.0;
 const TYPE_NAME_MIN: f32 = 300.0;
 const TYPE_NAME_SHORT: f32 = 180.0;
 /// Largeur minimale laissée à la liste des fichiers.
-const FILES_MIN_WIDTH: f32 = 360.0;
+const FILES_MIN_WIDTH: f32 = 380.0;
 
 /// Pastille arrondie, teintée de la couleur de la catégorie, avec son icône dessus.
 pub(crate) fn category_chip(painter: &egui::Painter, center: Pos2, category: Category) {
@@ -256,12 +259,16 @@ impl TypesView {
             // est rappelé ici.
             if self.scope != NodeId::ROOT {
                 ui.label(text::GUI_TYPES_SCOPE.get());
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(tree.path(self.scope).to_string_lossy()).strong(),
-                    )
-                    .truncate(),
+                let path = tree.path(self.scope);
+                let color = ui.visuals().strong_text_color();
+                let button = egui::WidgetText::from(text::GUI_TYPES_WHOLE.get()).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Button,
                 );
+                let room = ui.available_width() - button.size().x - 32.0;
+                elided_label(ui, &path.to_string_lossy(), color, room);
                 if ui.button(text::GUI_TYPES_WHOLE.get()).clicked() {
                     self.set_scope(NodeId::ROOT);
                 }
@@ -276,10 +283,16 @@ impl TypesView {
         ui.add_space(8.0);
 
         let total_width = ui.available_width();
-        let columns: f32 = TYPE_COLUMNS.iter().sum();
+        let roomy = TYPE_NAME_MIN + TYPE_COLUMNS.iter().sum::<f32>() + FILES_MIN_WIDTH;
+        let columns = if total_width >= roomy {
+            TYPE_COLUMNS
+        } else {
+            NARROW_COLUMNS
+        };
+        let numbers: f32 = columns.iter().sum();
         let left_width = (total_width * 0.55)
-            .max(TYPE_NAME_MIN + columns)
-            .min((total_width - FILES_MIN_WIDTH).max(TYPE_NAME_SHORT + columns));
+            .max(TYPE_NAME_MIN + numbers)
+            .min((total_width - FILES_MIN_WIDTH).max(TYPE_NAME_SHORT + numbers));
         let height = ui.available_height();
         ui.horizontal_top(|ui| {
             // Disposition verticale explicite : sinon la zone hérite de la disposition
@@ -289,7 +302,7 @@ impl TypesView {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(left_width);
-                    self.types_table(ui, opts);
+                    self.types_table(ui, &columns, opts);
                 },
             );
             ui.separator();
@@ -348,11 +361,11 @@ impl TypesView {
         }
     }
 
-    fn types_table(&mut self, ui: &mut egui::Ui, opts: DisplayOptions) {
+    fn types_table(&mut self, ui: &mut egui::Ui, columns: &[f32; 3], opts: DisplayOptions) {
         let rows = self.rows();
         let whole = self.stats.as_ref().map_or(0, |s| s.total.size(opts.basis));
-        let name_width =
-            (ui.available_width() - TYPE_COLUMNS.iter().sum::<f32>()).max(TYPE_NAME_SHORT);
+        let numbers: f32 = columns.iter().sum();
+        let name_width = (ui.available_width() - numbers).max(TYPE_NAME_SHORT);
         let size_label = match opts.basis {
             SizeKind::Logical => text::GUI_COL_SIZE.get(),
             SizeKind::Allocated => text::GUI_COL_ALLOCATED.get(),
@@ -365,7 +378,7 @@ impl TypesView {
                 text::GUI_COL_SHARE.get(),
                 text::GUI_COL_FILES.get(),
             ],
-            &TYPE_COLUMNS,
+            columns,
             text::GUI_COL_TYPE.get(),
         );
         egui::ScrollArea::vertical()
@@ -374,7 +387,7 @@ impl TypesView {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for row in &rows {
-                    self.type_row(ui, row, name_width, whole, opts);
+                    self.type_row(ui, row, name_width, columns, whole, opts);
                 }
             });
     }
@@ -384,6 +397,7 @@ impl TypesView {
         ui: &mut egui::Ui,
         row: &TypeRow,
         name_width: f32,
+        columns: &[f32; 3],
         whole: u64,
         opts: DisplayOptions,
     ) {
@@ -421,10 +435,13 @@ impl TypesView {
             );
             text_x += CHIP + 8.0;
         }
+        let room = name_cell.right() - text_x - 4.0;
+        let shown = elide(&painter, &row.label, &font, room);
+        whole_on_hover(&response, &shown, &row.label);
         name_painter.text(
             Pos2::new(text_x, rect.center().y),
             Align2::LEFT_CENTER,
-            &row.label,
+            shown,
             font.clone(),
             color,
         );
@@ -438,9 +455,9 @@ impl TypesView {
         for (i, value) in values.iter().enumerate() {
             let cell = Rect::from_min_size(
                 Pos2::new(x, rect.top()),
-                Vec2::new(TYPE_COLUMNS[i], rect.height()),
+                Vec2::new(columns[i], rect.height()),
             );
-            x += TYPE_COLUMNS[i];
+            x += columns[i];
             let (pos, align) = if i == 1 {
                 let alpha = if row.category_row { 255 } else { 140 };
                 percent_bar(

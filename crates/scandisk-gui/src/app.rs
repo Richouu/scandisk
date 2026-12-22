@@ -20,7 +20,7 @@ use scandisk_core::programs;
 use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::{
-    CancelToken, Machine, NodeId, ProgressSnapshot, ScanEvent, ScanHandle, ScanOptions,
+    CancelToken, Machine, NodeId, ProgressSnapshot, ScanError, ScanEvent, ScanHandle, ScanOptions,
     ScanSummary, Tree, UnitSystem, format_size, spawn_scan,
     text::{self, COLON},
 };
@@ -51,6 +51,7 @@ use crate::treemap_view::{TreemapEvent, TreemapView};
 use crate::types_view::TypesView;
 use crate::updates::{Choice, Updates};
 use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction};
+use crate::widgets::{elide, elided_label, focus_ring};
 use crate::window;
 use scandisk_core::chart::DiskShare;
 use scandisk_core::cleanup::Shortcut;
@@ -61,6 +62,9 @@ const PREFS_DELAY: Duration = Duration::from_secs(1);
 
 /// Durée d'analyse classique au-delà de laquelle on suggère l'analyse rapide (Windows).
 const SLOW_SCAN_HINT_AFTER: Duration = Duration::from_secs(5);
+
+/// Largeur de la barre d'état qui garde la durée de l'analyse à côté du chemin choisi.
+const STATE_BESIDE_PATH: f32 = 760.0;
 
 /// Fréquence des messages de progression et des rafraîchissements pendant un scan.
 const TICK: Duration = Duration::from_millis(120);
@@ -117,8 +121,12 @@ struct Session {
     job: Option<Job>,
     /// Bilan du dernier scan complet.
     summary: Option<ScanSummary>,
-    /// Chemins des éléments inaccessibles (calculés à la demande, `None` = à recalculer).
-    error_paths: Option<Vec<PathBuf>>,
+    /// Éléments inaccessibles (relevés à la demande, `None` = à recalculer), et celui choisi
+    /// dans leur liste.
+    unread: Option<Vec<NodeId>>,
+    unread_chosen: Option<NodeId>,
+    /// Pastille des éléments inaccessibles au dernier affichage (tests).
+    errors_rect: egui::Rect,
     /// Comparaison avec une analyse enregistrée (onglet « Évolution »).
     changes: ChangesView,
     /// Date de l'analyse (secondes Unix) : fin du scan, ou date enregistrée.
@@ -142,7 +150,9 @@ impl Session {
         Session {
             tree,
             tab: Tab::Tree,
-            error_paths: None,
+            unread: None,
+            unread_chosen: None,
+            errors_rect: egui::Rect::NOTHING,
             view: TreeView::default(),
             types: TypesView::default(),
             ages: AgeView::default(),
@@ -186,6 +196,21 @@ impl Session {
         }
     }
 
+    /// Élément choisi dans l'écran affiché, hors racine de l'analyse.
+    fn chosen(&self) -> Option<NodeId> {
+        let chosen = match self.tab {
+            Tab::Tree => self.view.selected,
+            Tab::Types => self.types.list.selected,
+            Tab::Ages => self.ages.list.selected,
+            Tab::Search => self.search.list.selected,
+            Tab::Duplicates => self.duplicates.selected,
+            Tab::Migration => self.migration.list.selected,
+            Tab::Cleanup => self.cleanup.list.selected,
+            Tab::Changes | Tab::Reports => None,
+        };
+        chosen.filter(|&id| id != NodeId::ROOT && self.lock().is_attached(id))
+    }
+
     /// L'arbre a changé : vues et listes dérivées à recalculer.
     fn tree_changed(&mut self) {
         self.view.invalidate();
@@ -196,18 +221,97 @@ impl Session {
         self.search.invalidate();
         self.treemap.invalidate();
         self.chart.invalidate();
-        self.error_paths = None;
+        self.unread = None;
         self.report_preview = None;
     }
 }
-
-/// Nombre maximal de chemins inaccessibles listés dans la bulle d'aide.
-const ERRORS_LISTED: usize = 25;
 
 /// Bandeau d'information ou d'erreur.
 struct Message {
     text: String,
     error: bool,
+    /// Analyse qui n'a pas pu commencer : dossier demandé, et message du système.
+    failure: Option<(PathBuf, String)>,
+}
+
+/// Pourquoi une analyse n'a pas pu commencer, en une phrase.
+fn scan_problem(error: &ScanError) -> &'static text::Tr {
+    use std::io::ErrorKind;
+    let (path, source) = match error {
+        ScanError::NotADirectory { .. } => return &text::GUI_FAIL_NOT_A_FOLDER,
+        ScanError::Thread { .. } => return &text::GUI_FAIL_OTHER,
+        ScanError::Root { path, source } => (path, source),
+    };
+    // Lecteur absent, sans disque ou débranché ; partage réseau qui ne répond plus.
+    let gone: &[i32] = if cfg!(windows) {
+        &[15, 21, 53, 55, 67, 1167, 1231]
+    } else {
+        &[5, 6, 19, 107, 112, 113, 123]
+    };
+    let missing_drive = cfg!(windows)
+        && source.kind() == ErrorKind::NotFound
+        && path.has_root()
+        && path.ancestors().last().is_some_and(|root| !root.exists());
+    if missing_drive
+        || source
+            .raw_os_error()
+            .is_some_and(|code| gone.contains(&code))
+    {
+        return &text::GUI_FAIL_DRIVE;
+    }
+    match source.kind() {
+        ErrorKind::NotFound => &text::GUI_FAIL_NOT_FOUND,
+        ErrorKind::PermissionDenied => &text::GUI_FAIL_DENIED,
+        _ => &text::GUI_FAIL_OTHER,
+    }
+}
+
+enum FailureChoice {
+    Copy,
+    PickFolder,
+    Close,
+}
+
+/// Analyse impossible : la phrase, le dossier, et ce qu'on peut faire.
+fn failure_card(ui: &mut egui::Ui, text: &str, path: &Path) -> Option<FailureChoice> {
+    let mut choice = None;
+    let red = ui.visuals().error_fg_color;
+    ui.add_space(6.0);
+    egui::Frame::new()
+        .fill(style::translucent(style::DANGER, 36))
+        .stroke(egui::Stroke::new(
+            1.0,
+            style::translucent(style::DANGER, 110),
+        ))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            let size = egui::Vec2::new(ui.available_width(), 38.0);
+            let layout = egui::Layout::right_to_left(egui::Align::Center);
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                if icons::icon_button(ui, Icon::Close, text::GUI_DISMISS.get()).clicked() {
+                    choice = Some(FailureChoice::Close);
+                }
+                if icons::primary(ui, None, text::GUI_FAIL_PICK.get()).clicked() {
+                    choice = Some(FailureChoice::PickFolder);
+                }
+                if icons::button(ui, Icon::Copy, text::GUI_FAIL_COPY.get()).clicked() {
+                    choice = Some(FailureChoice::Copy);
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let (icon, _) =
+                        ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::hover());
+                    icons::paint(ui.painter(), icon, Icon::Alert, red);
+                    ui.vertical(|ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(text).strong()).wrap());
+                        let width = ui.available_width();
+                        elided_label(ui, &path.to_string_lossy(), red, width);
+                    });
+                });
+            });
+        });
+    ui.add_space(6.0);
+    choice
 }
 
 /// Fin de « Libérer de l'espace » : le dossier, puis le bilan.
@@ -283,6 +387,10 @@ pub struct ScanDiskApp {
     /// Dernière taille du contenu et position de la fenêtre, en pixels logiques.
     window_size: Option<[f32; 2]>,
     window_position: Option<[f32; 2]>,
+    /// Dossier personnel, proposé en premier à l'accueil (Linux).
+    personal: Option<PathBuf>,
+    /// L'accueil s'ouvre : le bouton du dossier personnel doit prendre le clavier.
+    home_focus: bool,
     /// Dialogue des nouveautés ouvert (annonce après une mise à jour, ou Réglages ›
     /// Nouveautés).
     news: Option<help::News>,
@@ -371,6 +479,8 @@ impl ScanDiskApp {
             window_checked: false,
             window_size: None,
             window_position: None,
+            personal: home::partage(),
+            home_focus: true,
             news: None,
             updates: Updates::new(persist.then(crate::prefs::updates_file).flatten()),
             update_choice: false,
@@ -461,11 +571,28 @@ impl ScanDiskApp {
     }
 
     fn info(&mut self, text: String) {
-        self.message = Some(Message { text, error: false });
+        self.message = Some(Message {
+            text,
+            error: false,
+            failure: None,
+        });
     }
 
     fn error(&mut self, text: String) {
-        self.message = Some(Message { text, error: true });
+        self.message = Some(Message {
+            text,
+            error: true,
+            failure: None,
+        });
+    }
+
+    /// Un dossier n'a pas pu être analysé : une phrase simple, et le détail à copier.
+    fn scan_failed(&mut self, path: &Path, error: &ScanError) {
+        self.message = Some(Message {
+            text: scan_problem(error).get().to_owned(),
+            error: true,
+            failure: Some((path.to_path_buf(), error.to_string())),
+        });
     }
 
     fn start_scan(&mut self, path: &Path) {
@@ -487,7 +614,7 @@ impl ScanDiskApp {
                 self.free_up_request = None;
                 self.message = None;
             }
-            Err(err) => self.error(format!("{}{COLON}{err}", text::GUI_SCAN_FAILED.get())),
+            Err(err) => self.scan_failed(path, &err),
         }
     }
 
@@ -547,11 +674,17 @@ impl ScanDiskApp {
                 });
             }
             Err(err) => {
-                let failure = format!("{}{COLON}{err}", text::GUI_SCAN_FAILED.get());
                 if after_trash {
-                    self.add_to_message(&failure);
+                    self.add_to_message(&format!(
+                        "{}{COLON}{}",
+                        text::GUI_SCAN_FAILED.get(),
+                        scan_problem(&err).get()
+                    ));
+                    if let Some(message) = self.message.as_mut() {
+                        message.failure = Some((path, err.to_string()));
+                    }
                 } else {
-                    self.error(failure);
+                    self.scan_failed(&path, &err);
                 }
             }
         }
@@ -1070,7 +1203,8 @@ impl ScanDiskApp {
 
     fn handle_programs(&mut self, event: ProgramsEvent) {
         match event {
-            ProgramsEvent::Message { text, error } => self.message = Some(Message { text, error }),
+            ProgramsEvent::Message { text, error: true } => self.error(text),
+            ProgramsEvent::Message { text, error: false } => self.info(text),
             ProgramsEvent::Launched => self.message = None,
             ProgramsEvent::Removed(folder) => self.update_removed(&folder),
         }
@@ -1105,6 +1239,16 @@ impl ScanDiskApp {
                 let path = session.lock().path(id).to_string_lossy().into_owned();
                 ctx.copy_text(path.clone());
                 self.info(format!("{} {path}", text::GUI_COPIED.get()));
+            }
+            ViewAction::CopyUnread => {
+                let tree = session.lock();
+                let unread = session.unread.as_deref().unwrap_or_default().iter();
+                let paths: Vec<String> = unread
+                    .map(|&id| tree.path(id).to_string_lossy().into_owned())
+                    .collect();
+                drop(tree);
+                ctx.copy_text(paths.join("\n"));
+                self.info(text::GUI_ERRORS_COPIED.get().to_owned());
             }
             ViewAction::Rescan(id) => self.start_rescan(id),
             ViewAction::Trash(id) => {
@@ -1382,6 +1526,15 @@ impl ScanDiskApp {
 
     fn message_bar(&mut self, ui: &mut egui::Ui) {
         let Some(message) = &self.message else { return };
+        if let Some((path, detail)) = &message.failure {
+            match failure_card(ui, &message.text, path) {
+                Some(FailureChoice::Copy) => ui.ctx().copy_text(detail.clone()),
+                Some(FailureChoice::PickFolder) => self.pick_folder(),
+                Some(FailureChoice::Close) => self.message = None,
+                None => {}
+            }
+            return;
+        }
         let color = if message.error {
             ui.visuals().error_fg_color
         } else {
@@ -1399,9 +1552,37 @@ impl ScanDiskApp {
         }
     }
 
-    fn status_bar(&self, ui: &mut egui::Ui) {
+    /// Barre d'état : l'élément choisi et son chemin entier, à copier ; à droite, l'analyse. Sans
+    /// élément choisi, ou pendant une analyse, l'analyse seule.
+    fn status_bar(&self, ui: &mut egui::Ui, actions: &mut Vec<ViewAction>) {
         let Some(session) = &self.session else { return };
-        ui.horizontal(|ui| {
+        let chosen = session.chosen().filter(|_| session.job.is_none());
+        let Some(id) = chosen.filter(|_| !self.programs.open) else {
+            ui.horizontal(|ui| self.scan_state(ui, session));
+            return;
+        };
+        let path = session.lock().path(id).to_string_lossy().into_owned();
+        let size = egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(size, layout, |ui| {
+            if ui.available_width() >= STATE_BESIDE_PATH {
+                self.scan_state(ui, session);
+                ui.add_space(8.0);
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(text::GUI_STATUS_CHOSEN.get()).weak());
+                let room = ui.available_width() - 40.0;
+                elided_label(ui, &path, ui.visuals().text_color(), room);
+                if icons::icon_button(ui, Icon::Copy, text::GUI_MENU_COPY.get()).clicked() {
+                    actions.push(ViewAction::CopyPath(id));
+                }
+            });
+        });
+    }
+
+    /// Avancement de l'analyse, ou sa durée et son origine une fois terminée.
+    fn scan_state(&self, ui: &mut egui::Ui, session: &Session) {
+        {
             if let Some(job) = &session.job {
                 ui.spinner();
                 let p = &job.progress;
@@ -1464,7 +1645,7 @@ impl ScanDiskApp {
                     .weak(),
                 );
             }
-        });
+        }
     }
 
     fn trash_dialog(&mut self, ctx: &egui::Context) {
@@ -1760,6 +1941,24 @@ impl ScanDiskApp {
         }
     }
 
+    /// Ctrl + F : le champ de recherche de « Programmes » s'il est affiché, sinon l'écran
+    /// « Recherche » de l'analyse.
+    fn open_search(&mut self) {
+        if self.programs.open {
+            self.programs.focus_search = true;
+        } else if let Some(session) = self.session.as_mut() {
+            session.tab = Tab::Search;
+            session.search.focus_name = true;
+        }
+    }
+
+    /// Un dialogue ou un menu est ouvert : le clavier ne va pas à ce qui est derrière.
+    fn dialog_open(&self, ctx: &egui::Context) -> bool {
+        self.news.is_some()
+            || ctx.memory(|memory| memory.top_modal_layer().is_some())
+            || egui::Popup::is_any_open(ctx)
+    }
+
     /// Une image complète de l'interface (séparée d'eframe pour les tests sans fenêtre).
     fn frame_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -1780,6 +1979,10 @@ impl ScanDiskApp {
         if let Some(page) = self.updates.unopened() {
             self.info(text::GUI_UPDATE_PAGE.fill(page));
         }
+        let find = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::F);
+        if !self.dialog_open(&ctx) && ctx.input_mut(|input| input.consume_shortcut(&find)) {
+            self.open_search();
+        }
         self.auto_start_duplicates(&ctx);
         self.auto_start_compare();
         self.auto_start_verify(&ctx);
@@ -1797,7 +2000,10 @@ impl ScanDiskApp {
 
         egui::Panel::left("sidebar")
             .resizable(false)
-            .exact_size(sidebar::width(ui.available_width()))
+            .exact_size(sidebar::width(
+                ui.available_width(),
+                self.prefs.sidebar_names,
+            ))
             .show(ui, |ui| self.sidebar(ui));
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.add_space(4.0);
@@ -1808,15 +2014,16 @@ impl ScanDiskApp {
         if self.message.is_some() {
             egui::Panel::top("message").show(ui, |ui| self.message_bar(ui));
         }
+        let blocked = self.dialog_open(&ctx);
+        let mut view_actions = Vec::new();
         if self.session.is_some() {
             egui::Panel::bottom("status").show(ui, |ui| {
                 ui.add_space(2.0);
-                self.status_bar(ui);
+                self.status_bar(ui, &mut view_actions);
                 ui.add_space(2.0);
             });
         }
 
-        let mut view_actions = Vec::new();
         let mut home_action = None;
         if let Some(session) = self.session.as_mut() {
             if session.tab == Tab::Changes && session.changes.comparison.is_none() {
@@ -1844,7 +2051,7 @@ impl ScanDiskApp {
                         (menu, _) => menu,
                     };
                     let busy = menu.busy();
-                    summary_bar(ui, session, self.display);
+                    summary_bar(ui, session, self.display, &mut view_actions);
                     ui.add_space(8.0);
                     let tree = Arc::clone(&session.tree);
                     let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1890,6 +2097,7 @@ impl ScanDiskApp {
                                                 &tree,
                                                 self.display,
                                                 menu,
+                                                blocked,
                                                 &mut view_actions,
                                             );
                                         },
@@ -2009,7 +2217,15 @@ impl ScanDiskApp {
                     }
                 }
                 None => {
-                    home_action = home::show(ui, self.volumes.as_deref(), self.display.units);
+                    let focus = self.home_focus && !blocked;
+                    home_action = home::show(
+                        ui,
+                        self.volumes.as_deref(),
+                        self.display.units,
+                        self.personal.as_deref(),
+                        focus,
+                    );
+                    self.home_focus &= !focus;
                 }
             }
         });
@@ -2019,6 +2235,8 @@ impl ScanDiskApp {
         }
         match home_action {
             Some(HomeAction::Scan(path)) => self.start_scan(&path),
+            Some(HomeAction::PickFolder) => self.pick_folder(),
+            Some(HomeAction::OpenScan) => self.open_snapshot(),
             Some(HomeAction::Refresh) => self.refresh_volumes(),
             None => {}
         }
@@ -2026,6 +2244,7 @@ impl ScanDiskApp {
         self.free_up_dialog(&ctx);
         self.programs.dialogs(&ctx, self.display.units);
         self.news_dialog(&ctx);
+        focus_ring(&ctx);
     }
 }
 
@@ -2194,13 +2413,15 @@ const CHART_GAP: f32 = 16.0;
 const CHART_MIN_WIDTH: f32 = 280.0;
 
 /// Largeur du diagramme : un peu moins de la moitié de la fenêtre, réduite jusqu'à
-/// `CHART_MIN_WIDTH` pour laisser au tableau ses colonnes obligatoires et un nom lisible.
+/// `CHART_MIN_WIDTH` pour laisser au tableau ses colonnes obligatoires et un nom lisible, et
+/// un peu plus dans une très petite fenêtre, pour que le nom et la taille restent entiers.
 fn chart_width(width: f32) -> f32 {
     (width * 0.42)
         .clamp(320.0, 760.0)
         .min(width * 0.5)
         .min(width - CHART_GAP - crate::view::comfortable_width())
         .max(CHART_MIN_WIDTH)
+        .min((width - CHART_GAP - crate::view::TABLE_MIN).max(0.0))
 }
 
 /// Dossier détaillé par le diagramme : la sélection si c'est un dossier, sinon le dossier
@@ -2278,6 +2499,12 @@ fn zoom_controls(ui: &mut egui::Ui) {
 const BAR_ITEMS: usize = 8;
 /// Hauteur de la barre d'occupation.
 const BAR_HEIGHT: f32 = 10.0;
+/// Plus petite largeur du dossier analysé dans cette barre.
+const MIN_FOLDER_WIDTH: f32 = 4.0;
+/// Liste des éléments inaccessibles : largeur, hauteur d'une ligne, et hauteur maximale.
+const ERRORS_WIDTH: f32 = 400.0;
+const ERROR_ROW: f32 = 42.0;
+const ERRORS_HEIGHT: f32 = 252.0;
 
 /// Part de la barre d'occupation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2317,29 +2544,61 @@ fn bar_segments(sizes: &[u64], analysed: u64, disk: Option<&DiskInfo>) -> Vec<(S
     segments
 }
 
-/// Couleur d'une part : les mêmes nuances de l'accent et les mêmes gris que l'anneau.
+/// Couleur d'une part : nuances de l'accent pour le dossier analysé, les mêmes gris que
+/// l'anneau pour le reste du disque.
 fn segment_color(segment: Segment, items: usize, dark: bool) -> egui::Color32 {
     let lightest = if dark {
         egui::Color32::from_gray(0x5a)
     } else {
         egui::Color32::WHITE
     };
+    let shade = |t: f32| style::ACCENT.lerp_to_gamma(lightest, t);
     match segment {
-        Segment::Item(i) => {
-            let t = 0.75 * i as f32 / items.saturating_sub(1).max(1) as f32;
-            style::ACCENT.lerp_to_gamma(lightest, t)
-        }
-        Segment::Rest => egui::Color32::from_gray(0x9a),
+        Segment::Item(i) => shade(0.6 * i as f32 / items.max(1) as f32),
+        Segment::Rest => shade(0.6),
         Segment::Unscanned => egui::Color32::from_rgb(0x6b, 0x70, 0x7a),
         Segment::Free if dark => egui::Color32::from_gray(0x3a),
         Segment::Free => egui::Color32::from_gray(0xe4),
     }
 }
 
-/// Ligne de résumé d'une analyse : taille clé, nombres de fichiers et de dossiers,
-/// éléments inaccessibles (listés au survol) ; dossier analysé et disque ; barre
-/// d'occupation du disque et sa légende.
-fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions) {
+/// Largeurs des parts dans une barre de `width` points : proportionnelles, mais le dossier
+/// analysé en garde au moins `MIN_FOLDER_WIDTH` s'il n'est pas vide.
+fn segment_widths(segments: &[(Segment, u64)], width: f32) -> Vec<f32> {
+    let total: u64 = segments.iter().map(|&(_, size)| size).sum();
+    let inside = |segment| matches!(segment, Segment::Item(_) | Segment::Rest);
+    let folder: u64 = segments
+        .iter()
+        .filter(|(segment, _)| inside(*segment))
+        .map(|&(_, size)| size)
+        .sum();
+    let others = total - folder;
+    let share = width * folder as f32 / total.max(1) as f32;
+    let folder_width = if folder > 0 && others > 0 {
+        share.clamp(MIN_FOLDER_WIDTH, width)
+    } else {
+        share
+    };
+    segments
+        .iter()
+        .map(|&(segment, size)| {
+            if inside(segment) {
+                folder_width * size as f32 / folder.max(1) as f32
+            } else {
+                (width - folder_width) * size as f32 / others.max(1) as f32
+            }
+        })
+        .collect()
+}
+
+/// Résumé d'une analyse : dossier analysé (taille, chemin, contenu, éléments inaccessibles),
+/// puis le disque entier avec sa barre d'occupation et sa légende.
+fn summary_bar(
+    ui: &mut egui::Ui,
+    session: &mut Session,
+    display: DisplayOptions,
+    actions: &mut Vec<ViewAction>,
+) {
     let busy = session.job.is_some();
     let (root_path, logical, allocated, files, dirs, items) = {
         let tree = session.lock();
@@ -2362,149 +2621,213 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
             items,
         )
     };
-    let errors = match (&session.job, &session.summary) {
-        (Some(job), _) => job.progress.errors,
-        (None, Some(summary)) => summary.progress.errors,
-        (None, None) => 0,
-    };
-    if !busy && errors > 0 && session.error_paths.is_none() {
-        let tree = session.lock();
-        let paths = error_nodes(&tree)
-            .into_iter()
-            .map(|id| tree.path(id))
-            .collect();
-        drop(tree);
-        session.error_paths = Some(paths);
+    if !busy && session.unread.is_none() {
+        let unread = error_nodes(&session.lock());
+        session.unread = Some(unread);
     }
+    let errors = match (&session.job, &session.unread) {
+        (Some(job), _) => job.progress.errors,
+        (None, unread) => unread.as_ref().map_or(0, |unread| unread.len() as u64),
+    };
     let units = display.units;
+    // Un dossier analysé qui n'a pas pu être lu n'a pas de taille connue.
+    let known = busy || !crate::view::unread(&session.lock(), NodeId::ROOT);
+    let folder_size = |size| {
+        if known {
+            format_size(size, units)
+        } else {
+            crate::view::UNKNOWN.to_owned()
+        }
+    };
     let key = match display.basis {
         SizeKind::Logical => logical,
         SizeKind::Allocated => allocated,
     };
+    let disk = session.disk.clone();
+    let whole = disk.as_ref().is_some_and(|disk| disk.whole);
+    let warning = crate::view::Tone::Warning.ink(ui.visuals());
 
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(format_size(key, units))
-                .size(style::KEY_SIZE)
-                .strong(),
-        )
-        .on_hover_text(format!(
-            "{} {}",
-            text::GUI_SUM_ALLOCATED_HINT.get(),
-            format_size(allocated, units)
-        ));
-        if busy {
-            ui.spinner();
-            ui.label(egui::RichText::new(text::GUI_SUM_SCANNING.get()).weak());
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    let title = if whole {
+        text::GUI_SUM_DRIVE_TITLE.get()
+    } else {
+        text::GUI_SUM_FOLDER_TITLE.get()
+    };
+    ui.label(egui::RichText::new(title).small().weak());
+    ui.allocate_ui_with_layout(
+        egui::Vec2::new(ui.available_width(), 24.0),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
             if errors > 0 {
-                let label = format!(
-                    "{} {}",
-                    format::count(errors),
-                    if errors == 1 {
-                        text::GUI_SUM_ERROR_ONE.get()
-                    } else {
-                        text::GUI_SUM_ERROR_MANY.get()
-                    }
-                );
-                let width = crate::view::badge_width(ui.painter(), &label);
-                let (rect, response) =
-                    ui.allocate_exact_size(egui::Vec2::new(width, 20.0), egui::Sense::hover());
-                crate::view::badge(
-                    ui.painter(),
-                    rect.left_center(),
-                    &label,
-                    crate::view::Tone::Warning,
-                    ui.visuals(),
-                );
-                if let Some(paths) = session.error_paths.as_ref().filter(|p| !p.is_empty()) {
-                    response.on_hover_ui(|ui| {
-                        ui.label(egui::RichText::new(text::GUI_ERRORS_TOOLTIP.get()).strong());
-                        for path in paths.iter().take(ERRORS_LISTED) {
-                            ui.label(path.to_string_lossy());
-                        }
-                        if paths.len() > ERRORS_LISTED {
-                            ui.label(format!(
-                                "… {} {}",
-                                paths.len() - ERRORS_LISTED,
-                                text::plural(
-                                    (paths.len() - ERRORS_LISTED) as u64,
-                                    &text::GUI_ERRORS_MORE_ONE,
-                                    &text::GUI_ERRORS_MORE
-                                )
-                            ));
-                        }
-                    });
-                }
-                ui.add_space(4.0);
+                errors_button(ui, session, errors, actions);
             }
             ui.label(format!(
-                "{} {}",
+                "{} {} · {} {}",
+                format::count(files),
+                text::plural(files, &text::FILE_ONE, &text::GUI_SUM_FILES_LOWER),
                 format::count(dirs),
                 text::plural(dirs, &text::DIR_ONE, &text::GUI_SUM_DIRS_LOWER)
             ));
-            ui.label(format!(
-                "{} {}",
-                format::count(files),
-                text::plural(files, &text::FILE_ONE, &text::GUI_SUM_FILES_LOWER)
-            ));
-        });
-    });
-
-    let disk = session.disk.as_ref();
-    // Chemin de l'analyse seul sur sa ligne ; l'état du disque est dans la légende.
-    ui.add(egui::Label::new(egui::RichText::new(&root_path).weak()).truncate())
-        .on_hover_text(&root_path);
-    ui.add_space(6.0);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let size = egui::RichText::new(folder_size(key)).size(style::KEY_SIZE);
+                ui.label(size.strong()).on_hover_text(format!(
+                    "{} {}",
+                    text::GUI_SUM_ALLOCATED_HINT.get(),
+                    folder_size(allocated)
+                ));
+                let partial = (errors > 0 && !busy).then(|| {
+                    egui::WidgetText::from(
+                        egui::RichText::new(text::GUI_SUM_PARTIAL.get()).color(warning),
+                    )
+                    .into_galley(
+                        ui,
+                        Some(egui::TextWrapMode::Extend),
+                        f32::INFINITY,
+                        egui::TextStyle::Small,
+                    )
+                });
+                let reserved = partial.as_ref().map_or(0.0, |galley| galley.size().x + 8.0);
+                let weak = ui.visuals().weak_text_color();
+                let room = ui.available_width() - reserved - if busy { 140.0 } else { 0.0 };
+                elided_label(ui, &root_path, weak, room);
+                if let Some(partial) = partial {
+                    ui.label(partial)
+                        .on_hover_text(text::GUI_SUM_PARTIAL_HINT.get());
+                }
+                if busy {
+                    ui.spinner();
+                    ui.label(egui::RichText::new(text::GUI_SUM_SCANNING.get()).weak());
+                }
+            });
+        },
+    );
+    ui.add_space(4.0);
 
     // Barre d'occupation : taille allouée, comme la place réelle sur le disque.
     let sizes: Vec<u64> = items.iter().map(|&(size, _)| size).collect();
-    let segments = bar_segments(&sizes, allocated, disk);
-    let total: u64 = segments.iter().map(|&(_, size)| size).sum();
+    let segments = bar_segments(&sizes, allocated, disk.as_ref());
     let dark = ui.visuals().dark_mode;
+    let rest = if whole {
+        text::GUI_SUM_UNSCANNED.get()
+    } else {
+        text::GUI_SUM_REST_OF_DISK.get()
+    };
+    if let Some(disk) = &disk {
+        let state = if disk.network {
+            format!(
+                "{} {} · {} {}",
+                text::GUI_SUM_SHARE.get(),
+                disk.mount.display(),
+                format_size(disk.space.free, units),
+                text::GUI_SUM_FREE_ON_SERVER.get(),
+            )
+        } else {
+            format!(
+                "{} · {} {} {}",
+                text::GUI_SUM_DISK.get(),
+                format_size(disk.used(), units),
+                text::GUI_SUM_USED_OF.get(),
+                format_size(disk.space.total, units),
+            )
+        };
+        let mut legend = vec![(
+            Segment::Item(0),
+            allocated,
+            if whole {
+                text::GUI_SUM_THIS_SCAN.get()
+            } else {
+                text::GUI_SUM_THIS_FOLDER.get()
+            },
+        )];
+        legend.extend(
+            segments
+                .iter()
+                .filter_map(|&(segment, size)| match segment {
+                    Segment::Unscanned => Some((segment, size, rest)),
+                    Segment::Free => Some((segment, size, text::GUI_SUM_FREE_LEGEND.get())),
+                    _ => None,
+                }),
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            let state = ui.label(egui::RichText::new(state).small().weak());
+            state.on_hover_text(disk.mount.to_string_lossy());
+            // À droite de l'état du disque si elle y tient, sinon sur la ligne suivante.
+            let font = egui::TextStyle::Small.resolve(ui.style());
+            let weak = ui.visuals().weak_text_color();
+            let legend: Vec<_> = legend
+                .into_iter()
+                .map(|(segment, size, label)| {
+                    let size = if segment == Segment::Item(0) {
+                        folder_size(size)
+                    } else {
+                        format_size(size, units)
+                    };
+                    let label = format!("{label} {size}");
+                    let galley = ui.painter().layout_no_wrap(label, font.clone(), weak);
+                    (segment_color(segment, items.len(), dark), galley)
+                })
+                .collect();
+            let gaps = 14.0 * legend.len().saturating_sub(1) as f32;
+            let labels: f32 = legend.iter().map(|(_, label)| 14.0 + label.size().x).sum();
+            let room = ui.available_size_before_wrap().x - gaps - labels - 1.0;
+            if room >= 8.0 {
+                ui.add_space(room);
+            } else {
+                ui.end_row();
+            }
+            for (i, (color, label)) in legend.into_iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(9.0);
+                }
+                let size = egui::Vec2::new(14.0 + label.size().x, label.size().y);
+                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                let square = egui::Rect::from_center_size(
+                    egui::pos2(rect.left() + 4.5, rect.center().y),
+                    egui::Vec2::splat(9.0),
+                );
+                ui.painter().rect_filled(square, 2.0, color);
+                let at = rect.min + egui::vec2(14.0, 0.0);
+                ui.painter().galley(at, label, weak);
+            }
+        });
+        ui.add_space(2.0);
+    }
     let (rect, response) = ui.allocate_exact_size(
         egui::Vec2::new(ui.available_width(), BAR_HEIGHT),
         egui::Sense::hover(),
     );
     let painter = ui.painter();
     painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    let widths = segment_widths(&segments, rect.width());
     let mut hovered = None;
-    if total > 0 {
-        let mut x = rect.left();
-        let last = segments.len() - 1;
-        for (i, &(segment, size)) in segments.iter().enumerate() {
-            let width = rect.width() * size as f32 / total as f32;
-            let part = egui::Rect::from_min_max(
-                egui::pos2(x, rect.top()),
-                egui::pos2(x + width, rect.bottom()),
-            );
-            let corner = egui::CornerRadius {
-                nw: if i == 0 { 4 } else { 0 },
-                sw: if i == 0 { 4 } else { 0 },
-                ne: if i == last { 4 } else { 0 },
-                se: if i == last { 4 } else { 0 },
-            };
-            painter.rect_filled(part, corner, segment_color(segment, items.len(), dark));
-            if response
-                .hover_pos()
-                .is_some_and(|p| part.x_range().contains(p.x))
-            {
-                hovered = Some((segment, size));
-            }
-            x += width;
+    let mut x = rect.left();
+    for (i, (&(segment, size), width)) in segments.iter().zip(widths).enumerate() {
+        let part = egui::Rect::from_min_max(
+            egui::pos2(x, rect.top()),
+            egui::pos2(x + width, rect.bottom()),
+        );
+        let (first, last) = (i == 0, i + 1 == segments.len());
+        let corner = egui::CornerRadius {
+            nw: if first { 4 } else { 0 },
+            sw: if first { 4 } else { 0 },
+            ne: if last { 4 } else { 0 },
+            se: if last { 4 } else { 0 },
+        };
+        painter.rect_filled(part, corner, segment_color(segment, items.len(), dark));
+        if response
+            .hover_pos()
+            .is_some_and(|p| part.x_range().contains(p.x))
+        {
+            hovered = Some((segment, size));
         }
+        x += width;
     }
-    let unscanned_label = if disk.is_some_and(|d| d.whole) {
-        text::GUI_SUM_UNSCANNED.get()
-    } else {
-        text::GUI_SUM_REST_OF_DISK.get()
-    };
     if let Some((segment, size)) = hovered {
+        let total: u64 = segments.iter().map(|&(_, size)| size).sum();
         let name = match segment {
             Segment::Item(i) => items[i].1.as_str(),
             Segment::Rest => text::GUI_CHART_OTHERS.get(),
-            Segment::Unscanned => unscanned_label,
+            Segment::Unscanned => rest,
             Segment::Free => text::GUI_SUM_FREE_LEGEND.get(),
         };
         response.on_hover_text(format!(
@@ -2513,57 +2836,134 @@ fn summary_bar(ui: &mut egui::Ui, session: &mut Session, display: DisplayOptions
             scandisk_core::units::format_percent(size, total)
         ));
     }
+}
 
-    // Légende de ce qui n'est pas dans l'analyse.
-    let legend: Vec<(Segment, u64, &str)> = segments
-        .iter()
-        .filter_map(|&(segment, size)| match segment {
-            Segment::Unscanned => Some((segment, size, unscanned_label)),
-            Segment::Free => Some((segment, size, text::GUI_SUM_FREE_LEGEND.get())),
-            _ => None,
-        })
-        .collect();
-    if let Some(disk) = disk {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            for (segment, size, label) in legend {
-                let (square, _) =
-                    ui.allocate_exact_size(egui::Vec2::splat(10.0), egui::Sense::hover());
-                ui.painter().rect_filled(
-                    square.shrink(1.0),
-                    2.0,
-                    segment_color(segment, items.len(), dark),
-                );
-                ui.label(
-                    egui::RichText::new(format!("{label} {}", format_size(size, units)))
-                        .small()
-                        .weak(),
-                );
-                ui.add_space(8.0);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let state = if disk.network {
-                    format!(
-                        "{} {}{COLON}{} {}",
-                        text::GUI_SUM_SHARE.get(),
-                        disk.mount.display(),
-                        format_size(disk.space.free, units),
-                        text::GUI_SUM_FREE_ON_SERVER.get(),
-                    )
-                } else {
-                    format!(
-                        "{} {}{COLON}{} {} {}",
-                        text::GUI_SUM_DISK.get(),
-                        disk.mount.display(),
-                        format_size(disk.used(), units),
-                        text::GUI_SUM_USED_OF.get(),
-                        format_size(disk.space.total, units),
-                    )
-                };
-                ui.label(egui::RichText::new(state).small().weak());
-            });
-        });
+/// Pastille « 3 éléments inaccessibles », et leur liste quand on la choisit.
+fn errors_button(
+    ui: &mut egui::Ui,
+    session: &mut Session,
+    errors: u64,
+    actions: &mut Vec<ViewAction>,
+) {
+    let label = format!(
+        "{} {}",
+        format::count(errors),
+        text::plural(errors, &text::GUI_SUM_ERROR_ONE, &text::GUI_SUM_ERROR_MANY)
+    );
+    let listed = session.unread.is_some() && session.job.is_none();
+    let arrow = if listed { 14.0 } else { 0.0 };
+    let width = crate::view::badge_width(ui.painter(), &label) + arrow;
+    let sense = if listed {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::new(width, 20.0), sense);
+    let tone = crate::view::Tone::Warning;
+    crate::view::wide_badge(ui.painter(), rect, &label, tone, ui.visuals());
+    session.errors_rect = rect;
+    if !listed {
+        return;
     }
+    let center = egui::pos2(rect.right() - 12.0, rect.center().y);
+    let color = tone.ink(ui.visuals());
+    ui.painter().add(crate::view::triangle(center, true, color));
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let tree = Arc::clone(&session.tree);
+    let unread = session.unread.as_deref().unwrap_or_default();
+    egui::Popup::from_toggle_button_response(&response)
+        .align(egui::RectAlign::BOTTOM_END)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(ERRORS_WIDTH)
+        .show(|ui| {
+            ui.set_width(ERRORS_WIDTH);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(&label).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::icon_button(ui, Icon::Close, text::GUI_DISMISS.get()).clicked() {
+                        ui.close();
+                    }
+                });
+            });
+            let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
+            let chosen = session
+                .unread_chosen
+                .filter(|id| unread.contains(id))
+                .or(unread.first().copied());
+            let mut show = false;
+            egui::ScrollArea::vertical()
+                .max_height(ERRORS_HEIGHT)
+                .show_rows(ui, ERROR_ROW, unread.len(), |ui, range| {
+                    for &id in &unread[range] {
+                        let response = error_row(ui, &tree, id, chosen == Some(id));
+                        if response.clicked() {
+                            session.unread_chosen = Some(id);
+                        }
+                        show |= response.double_clicked();
+                    }
+                });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                show |= icons::button(ui, Icon::Tree, text::GUI_ERRORS_SHOW.get()).clicked();
+                if icons::button(ui, Icon::Copy, text::GUI_ERRORS_COPY.get()).clicked() {
+                    actions.push(ViewAction::CopyUnread);
+                    ui.close();
+                }
+            });
+            if let Some(id) = chosen.filter(|_| show) {
+                actions.push(ViewAction::ShowInTree(id));
+                ui.close();
+            }
+        });
+}
+
+/// Un élément inaccessible : son chemin, et ce qui manque au total.
+fn error_row(ui: &mut egui::Ui, tree: &Tree, id: NodeId, chosen: bool) -> egui::Response {
+    let size = egui::Vec2::new(ui.available_width(), ERROR_ROW);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let visuals = ui.visuals();
+    let painter = ui.painter_at(rect);
+    crate::file_list::row_background(&painter, rect, chosen, response.hovered(), visuals);
+    let node = tree.get(id);
+    let (icon, explanation) = if !node.is_dir() {
+        (Icon::File, &text::GUI_ERRORS_ITEM)
+    } else if tree.children(id).next().is_none() {
+        (Icon::Folder, &text::GUI_ERRORS_FOLDER)
+    } else {
+        (Icon::Folder, &text::GUI_ERRORS_PARTIAL)
+    };
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 18.0, rect.center().y),
+        egui::Vec2::splat(icons::SIZE),
+    );
+    let ink = if chosen {
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    };
+    icons::paint(&painter, icon_rect, icon, ink);
+    let left = rect.left() + 34.0;
+    let width = rect.right() - 8.0 - left;
+    let path = tree.path(id).to_string_lossy().into_owned();
+    let font = egui::FontId::proportional(style::BODY_SIZE);
+    let shown = elide(&painter, &path, &font, width);
+    let left_center = egui::Align2::LEFT_CENTER;
+    painter.text(
+        egui::pos2(left, rect.top() + 14.0),
+        left_center,
+        shown,
+        font,
+        ink,
+    );
+    let small = egui::FontId::proportional(style::SMALL_SIZE);
+    painter.text(
+        egui::pos2(left, rect.top() + 30.0),
+        left_center,
+        elide(&painter, explanation.get(), &small, width),
+        small,
+        visuals.weak_text_color(),
+    );
+    response.on_hover_text(path)
 }
 
 /// Élément mis à la corbeille ou supprimé : retiré de l'arbre et de toutes les listes.
@@ -2812,6 +3212,44 @@ mod tests {
                 collect(&clipped.shape, &mut texts);
             }
             texts
+        }
+
+        /// Textes coupés à droite ou à gauche par le bord de leur zone.
+        fn cut_texts(&mut self) -> Vec<String> {
+            fn collect(shape: &egui::Shape, clip: Rect, out: &mut Vec<String>) {
+                match shape {
+                    egui::Shape::Text(text) => {
+                        let rect = text.galley.rect.translate(text.pos.to_vec2());
+                        let visible = rect.y_range().intersects(clip.y_range());
+                        let inside = clip.expand(1.0).x_range().contains(rect.left())
+                            && clip.expand(1.0).x_range().contains(rect.right());
+                        if visible && !inside {
+                            out.push(format!("{} {rect:?} {clip:?}", text.galley.text()));
+                        }
+                    }
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, clip, out)),
+                    _ => {}
+                }
+            }
+            self.time += 0.05;
+            let screen = Rect::from_min_size(Pos2::ZERO, self.size);
+            let raw = RawInput {
+                screen_rect: Some(screen),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let mut output = self.ctx.run_ui(raw, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            let mut cut = Vec::new();
+            for clipped in &output.shapes {
+                collect(
+                    &clipped.shape,
+                    clipped.clip_rect.intersect(screen),
+                    &mut cut,
+                );
+            }
+            cut
         }
 
         /// Centre du texte affiché `label` (dernier trouvé), s'il est à l'écran.
@@ -4619,6 +5057,284 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
+    /// Le choix fait au bouton passe avant la largeur de la fenêtre, et il est enregistré.
+    #[test]
+    fn sidebar_names_follow_the_choice_made_with_its_button() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        assert_eq!(sidebar::width(1100.0, None), sidebar::WIDTH);
+        assert_eq!(sidebar::width(1099.0, None), sidebar::COMPACT_WIDTH);
+        let dir = sample_dir("barre-choix");
+        let mut h = Harness::new(&dir);
+        h.size = Vec2::new(1100.0, 700.0);
+        h.frame(vec![]);
+        assert!(h.text_center("Âge des fichiers").is_some());
+        h.click(Pos2::new(202.0, 20.0), PointerButton::Primary);
+        assert_eq!(h.app.prefs.sidebar_names, Some(false));
+        assert!(h.text_center("Âge des fichiers").is_none());
+        h.click(Pos2::new(26.0, 24.0), PointerButton::Primary);
+        assert_eq!(h.app.prefs.sidebar_names, Some(true));
+        h.size = Vec2::new(900.0, 570.0);
+        h.frame(vec![]);
+        assert!(h.text_center("Âge des fichiers").is_some());
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Accueil sous Linux : le dossier personnel d'abord, son bouton a le clavier, et « / »
+    /// s'appelle « Tout le système ».
+    #[test]
+    fn home_offers_the_partage_first() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("accueil");
+        let mut h = Harness::new(&dir);
+        h.app.session = None;
+        h.app.volumes_rx = None;
+        h.app.volumes = Some(vec![Volume {
+            mount_point: PathBuf::from("/"),
+            label: "/dev/nvme0n1p2".into(),
+            fs_type: "btrfs".into(),
+            kind: VolumeKind::Fixed,
+            space: Some(platform::Space {
+                total: 1000,
+                free: 400,
+            }),
+        }]);
+        h.app.personal = Some(dir.clone());
+        h.size = Vec2::new(900.0, 570.0);
+        h.frame(vec![]);
+        let texts = h.shown_texts();
+        for expected in [
+            "Dossier personnel",
+            "Analyser",
+            "Choisir un dossier…",
+            "Ouvrir une analyse…",
+            "Tout le système",
+            "/ · Disque · /dev/nvme0n1p2 · btrfs",
+            "Actualiser",
+        ] {
+            assert!(
+                texts.iter().any(|t| t == expected),
+                "{expected} : {texts:?}"
+            );
+        }
+        h.key(Key::Enter);
+        h.wait_idle();
+        assert_eq!(h.session().lock().root_path(), dir);
+        // Sans dossier personnel, « Choisir un dossier… » reste.
+        h.app.session = None;
+        h.app.personal = None;
+        let texts = h.shown_texts();
+        assert!(!texts.iter().any(|t| t == "Dossier personnel"));
+        assert!(texts.iter().any(|t| t == "Choisir un dossier…"));
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Un dossier illisible n'a pas l'air vide : « — », « total partiel », et une liste qui y mène.
+    #[test]
+    fn unreadable_folders_are_told_apart_from_empty_ones() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("illisible");
+        fs::create_dir_all(dir.join("Beta/inner/prive")).expect("création");
+        fs::create_dir_all(dir.join("vide")).expect("création");
+        let mut h = Harness::new(&dir);
+        h.size = Vec2::new(1100.0, 700.0);
+        let texts = h.shown_texts();
+        assert!(!texts.iter().any(|t| t == "total partiel" || t == "—"));
+        assert!(texts.iter().any(|t| t == "0 o"), "dossier vide");
+        let private = h.id_of("prive");
+        let session = h.app.session.as_mut().expect("session");
+        session.lock().mark_unreadable(private);
+        session.tree_changed();
+        h.frame(vec![]);
+        assert!(h.text_center("total partiel").is_some());
+        let pill = h.session().errors_rect;
+        h.click(pill.center(), PointerButton::Primary);
+        let path = dir.join("Beta/inner/prive").to_string_lossy().into_owned();
+        assert_eq!(h.session().unread.as_deref(), Some(&[private][..]));
+        let show = h.text_center("Montrer dans la liste").expect("liste");
+        // Échap ferme la liste.
+        h.key(Key::Escape);
+        assert!(h.text_center("Montrer dans la liste").is_none());
+        h.click(pill.center(), PointerButton::Primary);
+        h.click(show, PointerButton::Primary);
+        assert_eq!(h.session().view.selected, Some(private));
+        let texts = h.shown_texts();
+        assert!(texts.iter().any(|t| t == "—"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Sélection"));
+        // Le chemin copié est entier, même coupé à l'écran.
+        let ctx = egui::Context::default();
+        h.app.handle_action(&ctx, ViewAction::CopyPath(private));
+        let copied = h.app.message.as_ref().map(|m| m.text.clone());
+        assert!(copied.is_some_and(|text| text.ends_with(&path)));
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Flèches pour l'arbre seulement quand il a le clavier : ni derrière une fenêtre, ni
+    /// pendant la saisie. Ctrl + F ouvre la recherche, Maj + F10 le menu.
+    #[test]
+    fn the_keyboard_goes_to_one_place_at_a_time() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("clavier");
+        let mut h = Harness::new(&dir);
+        h.key(Key::ArrowDown);
+        let beta = Some(h.id_of("Beta"));
+        assert_eq!(h.session().view.selected, beta);
+        // Nouveautés ouvertes : rien ne bouge derrière.
+        h.app.news = Some(help::all());
+        h.frame(vec![]);
+        for key in [Key::ArrowDown, Key::ArrowDown, Key::ArrowRight, Key::Enter] {
+            h.key(key);
+        }
+        assert_eq!(h.session().view.selected, beta);
+        assert_eq!(h.visible_names(), ["Beta", "Gamma.txt", "alpha"]);
+        h.app.news = None;
+        h.frame(vec![]);
+        let press = |key, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        h.frame(vec![press(Key::F10, Modifiers::SHIFT)]);
+        h.frame(vec![]);
+        assert!(h.text_center("Copier le chemin").is_some(), "Maj + F10");
+        h.key(Key::ArrowDown);
+        assert_eq!(h.session().view.selected, beta, "menu ouvert");
+        h.key(Key::Escape);
+        assert!(h.text_center("Copier le chemin").is_none());
+        h.key(Key::ArrowDown);
+        assert_eq!(h.session().view.selected, Some(h.id_of("Gamma.txt")));
+        h.key(Key::Menu);
+        assert!(h.text_center("Copier le chemin").is_some(), "touche Menu");
+        h.key(Key::Escape);
+        // Tab quitte l'arbre : les flèches ne changent plus sa sélection.
+        let chosen = h.session().view.selected;
+        h.key(Key::Tab);
+        h.key(Key::ArrowUp);
+        assert_eq!(h.session().view.selected, chosen);
+        h.frame(vec![press(Key::F, Modifiers::COMMAND)]);
+        h.frame(vec![]);
+        assert_eq!(h.session().tab, Tab::Search);
+        h.frame(vec![Event::Text("big".into())]);
+        h.key(Key::ArrowDown);
+        assert_eq!(h.session().search.pattern, "big");
+        assert_eq!(h.session().view.selected, chosen);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// 900 × 570, dans les deux langues : aucun texte coupé, et les noms longs gardent leur fin.
+    #[test]
+    fn nothing_is_cut_in_a_small_window() {
+        let dir = sample_dir("petite-fenetre");
+        let album = dir.join("Album de famille");
+        fs::create_dir_all(&album).expect("création");
+        let name = "Album de famille version définitive des vacances d'été 42.jpg";
+        fs::write(album.join(name), vec![1u8; 9000]).expect("écriture");
+        fs::write(dir.join(name), vec![1u8; 9000]).expect("écriture");
+        for language in scandisk_core::lang::Lang::ALL {
+            let _lang = scandisk_core::lang::scoped(language);
+            let mut h = Harness::new(&dir);
+            style::apply(&h.ctx);
+            h.size = Vec2::new(900.0, 570.0);
+            h.app.session.as_mut().expect("session").show_treemap = true;
+            let long = {
+                let tree = h.session().lock();
+                let ids = tree.descendants(NodeId::ROOT);
+                ids.into_iter()
+                    .find(|&id| tree.get(id).name() == name)
+                    .expect("photo")
+            };
+            h.app.session.as_mut().expect("session").view.selected = Some(long);
+            for tab in [
+                Tab::Tree,
+                Tab::Types,
+                Tab::Ages,
+                Tab::Search,
+                Tab::Duplicates,
+                Tab::Migration,
+                Tab::Cleanup,
+            ] {
+                h.app.session.as_mut().expect("session").tab = tab;
+                for _ in 0..4 {
+                    h.frame(vec![]);
+                }
+                assert_eq!(h.cut_texts(), Vec::<String>::new(), "{language:?} {tab:?}");
+            }
+            h.app.session.as_mut().expect("session").tab = Tab::Tree;
+            // Barre latérale dépliée, jusqu'à la plus petite fenêtre.
+            h.app.prefs.sidebar_names = Some(true);
+            for width in [900.0, 760.0] {
+                h.size = Vec2::new(width, 570.0);
+                for _ in 0..4 {
+                    h.frame(vec![]);
+                }
+                assert_eq!(h.cut_texts(), Vec::<String>::new(), "{language:?} {width}");
+            }
+            let texts = h.shown_texts();
+            assert!(
+                texts
+                    .iter()
+                    .any(|t| t.contains('…') && t.ends_with("42.jpg")),
+                "{texts:?}"
+            );
+        }
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    #[test]
+    fn a_missing_folder_is_said_in_one_sentence() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("absent");
+        let mut h = Harness::new(&dir);
+        h.app.session = None;
+        let missing = dir.join("absent");
+        h.app.start_scan(&missing);
+        let texts = h.shown_texts();
+        assert!(
+            texts.iter().any(|t| t == "Dossier introuvable."),
+            "{texts:?}"
+        );
+        assert!(!texts.iter().any(|t| t.contains("os error")), "{texts:?}");
+        let failure = h.app.message.as_ref().and_then(|m| m.failure.clone());
+        let (path, detail) = failure.expect("détail");
+        assert_eq!(path, missing);
+        assert!(detail.contains("os error 2"), "{detail}");
+        h.app.start_scan(&dir.join("Gamma.txt"));
+        assert!(h.text_center("Ce n'est pas un dossier.").is_some());
+        let root = |code| ScanError::Root {
+            path: dir.clone(),
+            source: std::io::Error::from_raw_os_error(code),
+        };
+        let unplugged = if cfg!(windows) { 21 } else { 5 };
+        assert_eq!(
+            scan_problem(&root(unplugged)).get(),
+            text::GUI_FAIL_DRIVE.get()
+        );
+        let denied = if cfg!(windows) { 5 } else { 13 };
+        assert_eq!(
+            scan_problem(&root(denied)).get(),
+            text::GUI_FAIL_DENIED.get()
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Un petit dossier reste visible dans la barre du disque ; un dossier vide n'y est pas.
+    #[test]
+    fn a_small_folder_keeps_a_visible_part_of_the_bar() {
+        let small = [
+            (Segment::Item(0), 3),
+            (Segment::Rest, 1),
+            (Segment::Unscanned, 600_000),
+            (Segment::Free, 399_996),
+        ];
+        let widths = segment_widths(&small, 800.0);
+        assert!((widths[0] + widths[1] - MIN_FOLDER_WIDTH).abs() < 0.01);
+        assert!((widths.iter().sum::<f32>() - 800.0).abs() < 0.1);
+        let empty = [(Segment::Unscanned, 6), (Segment::Free, 4)];
+        assert_eq!(segment_widths(&empty, 100.0), [60.0, 40.0]);
+        assert_eq!(segment_widths(&[(Segment::Item(0), 5)], 100.0), [100.0]);
+    }
+
     #[test]
     fn reports_screen_previews_the_report_and_lists_the_ones_written() {
         let dir = sample_dir("rapports");
@@ -5878,6 +6594,7 @@ mod tests {
             h.app.message = Some(Message {
                 text: cancelled.clone(),
                 error: false,
+                failure: None,
             });
             let run = h.text_center(text::UNINSTALL_RUN.get()).expect("bouton");
             h.click(run, PointerButton::Primary);

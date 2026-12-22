@@ -1,6 +1,6 @@
 //! Écran d'accueil : liste des lecteurs / volumes avec leur occupation.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
 use scandisk_core::platform::{Volume, VolumeKind};
@@ -9,12 +9,15 @@ use scandisk_core::{UnitSystem, format_size, text};
 
 use crate::icons::{self, Icon};
 use crate::style;
+use crate::widgets::elide;
 
-const CARD_HEIGHT: f32 = 74.0;
+const CARD_HEIGHT: f32 = 84.0;
 /// Hauteur ajoutée à une carte qui liste d'autres points de montage du même disque.
-const CHIPS_HEIGHT: f32 = 34.0;
+const CHIPS_HEIGHT: f32 = 28.0;
 /// Largeur à partir de laquelle les lecteurs s'affichent sur deux colonnes.
-const TWO_COLUMNS_FROM: f32 = 1000.0;
+const TWO_COLUMNS_FROM: f32 = 640.0;
+/// Largeur d'une carte en dessous de laquelle la capacité du lecteur n'est plus rappelée.
+const NARROW_CARD: f32 = 400.0;
 
 pub(crate) fn kind_label(kind: VolumeKind) -> (Icon, &'static str) {
     match kind {
@@ -29,7 +32,25 @@ pub(crate) fn kind_label(kind: VolumeKind) -> (Icon, &'static str) {
 /// Résultat de l'interaction avec l'écran d'accueil.
 pub enum HomeAction {
     Scan(PathBuf),
+    PickFolder,
+    OpenScan,
     Refresh,
+}
+
+/// Dossier personnel, proposé en premier sous Linux.
+pub(crate) fn partage() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").filter(|_| cfg!(unix))?;
+    let home = PathBuf::from(home);
+    (home.is_absolute() && home.parent().is_some() && home.is_dir()).then_some(home)
+}
+
+/// Nom d'un lecteur : son point de montage, sauf « / », qui contient tout le système.
+pub(crate) fn volume_name(volume: &Volume) -> String {
+    if volume.mount_point == Path::new("/") {
+        text::GUI_WHOLE_SYSTEM.get().to_owned()
+    } else {
+        volume.mount_point.to_string_lossy().into_owned()
+    }
 }
 
 /// Points de montage d'un même périphérique (sous-volumes btrfs, montages liés…) :
@@ -57,80 +78,185 @@ pub(crate) fn group(volumes: &[Volume]) -> Vec<Group<'_>> {
     groups
 }
 
-/// Dessine l'écran d'accueil. `volumes` vaut `None` pendant la recherche.
+/// Dessine l'écran d'accueil. `volumes` vaut `None` pendant la recherche ; `personal` : dossier
+/// personnel, proposé en premier ; `focus` : son bouton prend le clavier.
 pub fn show(
     ui: &mut egui::Ui,
     volumes: Option<&[Volume]>,
     units: UnitSystem,
+    personal: Option<&Path>,
+    focus: bool,
 ) -> Option<HomeAction> {
     let mut action = None;
-    ui.add_space(14.0);
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(
-                egui::RichText::new(text::GUI_APP_TITLE.get())
-                    .size(26.0)
-                    .strong(),
-            );
-            ui.label(egui::RichText::new(text::GUI_HOME_SUBTITLE.get()).weak());
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(16, 14))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    page(ui, volumes, units, personal, focus, &mut action);
+                });
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icons::button(ui, Icon::Refresh, text::GUI_HOME_REFRESH.get()).clicked() {
-                action = Some(HomeAction::Refresh);
+    action
+}
+
+fn page(
+    ui: &mut egui::Ui,
+    volumes: Option<&[Volume]>,
+    units: UnitSystem,
+    personal: Option<&Path>,
+    focus: bool,
+    action: &mut Option<HomeAction>,
+) {
+    ui.label(egui::RichText::new(text::GUI_HOME_TITLE.get()).size(style::KEY_SIZE));
+    ui.label(egui::RichText::new(text::GUI_HOME_HINT.get()).weak());
+    ui.add_space(12.0);
+    if let Some(folder) = personal {
+        if personal_card(ui, folder, focus) {
+            *action = Some(HomeAction::Scan(folder.to_path_buf()));
+        }
+        ui.add_space(8.0);
+    }
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = Vec2::new(14.0, 8.0);
+        ui.horizontal_wrapped(|ui| {
+            let choose = text::GUI_HOME_CHOOSE.get();
+            let choose = if personal.is_some() {
+                icons::button(ui, Icon::FolderOpen, choose)
+            } else {
+                icons::primary(ui, Some(Icon::FolderOpen), choose)
+            };
+            if choose.clicked() {
+                *action = Some(HomeAction::PickFolder);
+            }
+            if icons::button(ui, Icon::History, text::GUI_OPEN_SCAN.get()).clicked() {
+                *action = Some(HomeAction::OpenScan);
             }
         });
     });
     ui.add_space(14.0);
-    ui.label(egui::RichText::new(text::GUI_HOME_TITLE.get()).size(16.0));
-    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(text::GUI_SIDE_DRIVES.get()).weak());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if icons::button(ui, Icon::Refresh, text::GUI_HOME_REFRESH.get()).clicked() {
+                *action = Some(HomeAction::Refresh);
+            }
+        });
+    });
+    ui.add_space(4.0);
     let Some(volumes) = volumes else {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(text::GUI_HOME_LOADING.get());
         });
-        return action;
+        return;
     };
     if volumes.is_empty() {
         crate::view::empty_state(ui, Icon::Drive, text::GUI_HOME_NONE.get(), None);
-        return action;
+        return;
     }
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let columns = if ui.available_width() >= TWO_COLUMNS_FROM {
-                2
-            } else {
-                1
-            };
-            let gap = 10.0;
-            let width = (ui.available_width() - gap * (columns as f32 - 1.0)) / columns as f32;
-            let groups = group(volumes);
-            for chunk in groups.chunks(columns) {
-                let height = if chunk.iter().any(|g| !g.others.is_empty()) {
-                    CARD_HEIGHT + CHIPS_HEIGHT
-                } else {
-                    CARD_HEIGHT
-                };
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for g in chunk {
-                        if let Some(path) = card(ui, g, units, Vec2::new(width, height)) {
-                            action = Some(HomeAction::Scan(path));
-                        }
-                    }
-                });
-                ui.add_space(gap);
+    let groups = group(volumes);
+    let gap = 12.0;
+    let columns = if ui.available_width() >= TWO_COLUMNS_FROM {
+        groups.len().min(2)
+    } else {
+        1
+    };
+    let width = (ui.available_width() - gap * (columns as f32 - 1.0)) / columns as f32;
+    for chunk in groups.chunks(columns) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for g in chunk {
+                if let Some(path) = card(ui, g, units, width) {
+                    *action = Some(HomeAction::Scan(path));
+                }
             }
         });
-    action
+        ui.add_space(gap - ui.spacing().item_spacing.y);
+    }
 }
 
-/// Une carte cliquable : icône, point de montage, nom/type, barre et chiffres
-/// d'occupation, puis les autres points de montage du disque en pastilles. Renvoie le
-/// chemin à analyser si l'utilisateur a cliqué.
-fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, size: Vec2) -> Option<PathBuf> {
+/// Carte du dossier personnel : nom, chemin et bouton « Analyser ». Vrai si l'utilisateur l'a
+/// choisie.
+fn personal_card(ui: &mut egui::Ui, folder: &Path, focus: bool) -> bool {
+    let size = Vec2::new(ui.available_width(), 70.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
+    let visuals = ui.visuals().clone();
+    let painter = ui.painter_at(rect);
+    let fill = if response.hovered() {
+        visuals.widgets.hovered.weak_bg_fill
+    } else {
+        visuals.faint_bg_color
+    };
+    painter.rect(
+        rect,
+        10.0,
+        fill,
+        egui::Stroke::new(1.0, style::ACCENT),
+        egui::StrokeKind::Inside,
+    );
+    icons::paint(
+        &painter,
+        Rect::from_center_size(
+            Pos2::new(rect.left() + 30.0, rect.center().y),
+            Vec2::splat(24.0),
+        ),
+        Icon::Home,
+        visuals.hyperlink_color,
+    );
+    let button = ui
+        .scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(Vec2::new(16.0, 0.0)))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().button_padding = Vec2::new(12.0, 8.0);
+                icons::primary(ui, None, text::GUI_HOME_SCAN.get())
+            },
+        )
+        .inner;
+    if focus {
+        button.request_focus();
+    }
+    let left = rect.left() + 57.0;
+    let width = button.rect.left() - 12.0 - left;
+    painter.text(
+        Pos2::new(left, rect.top() + 26.0),
+        Align2::LEFT_CENTER,
+        text::GUI_HOME_PERSONAL.get(),
+        FontId::proportional(16.0),
+        visuals.strong_text_color(),
+    );
+    let font = FontId::proportional(style::SMALL_SIZE);
+    let detail = format!(
+        "{} · {}",
+        folder.display(),
+        text::GUI_HOME_PERSONAL_DETAIL.get()
+    );
+    painter.text(
+        Pos2::new(left, rect.top() + 46.0),
+        Align2::LEFT_CENTER,
+        elide(&painter, &detail, &font, width),
+        font,
+        visuals.weak_text_color(),
+    );
+    let clicked = response.clicked() || button.clicked();
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    clicked
+}
+
+/// Une carte cliquable : icône, nom, barre et chiffres d'occupation, chemin et type, puis les
+/// autres points de montage du disque en pastilles. Renvoie le chemin à analyser si
+/// l'utilisateur a cliqué.
+fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, width: f32) -> Option<PathBuf> {
     let volume = g.primary;
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let height = if g.others.is_empty() {
+        CARD_HEIGHT
+    } else {
+        CARD_HEIGHT + CHIPS_HEIGHT
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let mut chosen = response.clicked().then(|| volume.mount_point.clone());
     let visuals = ui.visuals().clone();
     let painter = ui.painter_at(rect);
@@ -153,96 +279,102 @@ fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, size: Vec2) -> Opti
     icons::paint(
         &painter,
         Rect::from_center_size(
-            Pos2::new(rect.left() + 32.0, rect.center().y),
-            Vec2::splat(28.0),
+            Pos2::new(rect.left() + 28.0, rect.top() + 34.0),
+            Vec2::splat(24.0),
         ),
         icon,
         visuals.text_color(),
     );
-    let text_left = rect.left() + 62.0;
-    let bar_width = (rect.width() * 0.38).clamp(140.0, 300.0);
-    let text_clip = Rect::from_min_max(
-        rect.min,
-        Pos2::new(rect.right() - bar_width - 24.0, rect.bottom()),
+    let left = rect.left() + 54.0;
+    let right = rect.right() - 16.0;
+    let small = FontId::proportional(style::SMALL_SIZE);
+    let (name_y, detail_y) = (rect.top() + 23.0, rect.top() + 63.0);
+
+    // Occupation : pourcentage, barre colorée selon le remplissage, espace libre.
+    let (used, free) = match volume.space.filter(|space| space.total > 0) {
+        Some(space) => {
+            let used = space.total.saturating_sub(space.free);
+            let fraction = used as f32 / space.total as f32;
+            let bar = Rect::from_min_max(
+                Pos2::new(left, rect.top() + 39.0),
+                Pos2::new(right, rect.top() + 46.0),
+            );
+            painter.rect_filled(bar, 3.5, visuals.extreme_bg_color);
+            painter.rect_filled(
+                Rect::from_min_size(bar.min, Vec2::new(bar.width() * fraction, bar.height())),
+                3.5,
+                style::usage_color(fraction),
+            );
+            let percent = format_percent(used, space.total);
+            let free = format_size(space.free, units);
+            (
+                format!("{percent} {}", text::GUI_VOLUME_USED.get()),
+                if width < NARROW_CARD {
+                    format!("{free} {}", text::GUI_VOLUME_FREE.get())
+                } else {
+                    format!(
+                        "{free} {} {}",
+                        text::GUI_VOLUME_FREE_OF.get(),
+                        format_size(space.total, units)
+                    )
+                },
+            )
+        }
+        None => (String::new(), text::GUI_VOLUME_UNKNOWN.get().to_owned()),
+    };
+    let used = painter.text(
+        Pos2::new(right, name_y),
+        Align2::RIGHT_CENTER,
+        used,
+        FontId::proportional(style::BODY_SIZE),
+        visuals.strong_text_color(),
     );
-    let text_painter = painter.with_clip_rect(text_clip);
-    text_painter.text(
-        Pos2::new(text_left, rect.top() + 24.0),
+    let free = painter.text(
+        Pos2::new(right, detail_y),
+        Align2::RIGHT_CENTER,
+        free,
+        small.clone(),
+        visuals.weak_text_color(),
+    );
+    let name = volume_name(volume);
+    let title = FontId::proportional(16.0);
+    painter.text(
+        Pos2::new(left, name_y),
         Align2::LEFT_CENTER,
-        volume.mount_point.to_string_lossy(),
-        FontId::proportional(17.0),
+        elide(&painter, &name, &title, used.left() - 12.0 - left),
+        title,
         visuals.strong_text_color(),
     );
     let mut detail = vec![kind.to_string()];
+    let mount = volume.mount_point.to_string_lossy();
+    if mount != name {
+        detail.insert(0, mount.into_owned());
+    }
     if !volume.label.is_empty() {
         detail.push(volume.label.clone());
     }
     if !volume.fs_type.is_empty() {
         detail.push(volume.fs_type.clone());
     }
-    text_painter.text(
-        Pos2::new(text_left, rect.top() + 50.0),
+    let detail = detail.join(" · ");
+    let shown = elide(&painter, &detail, &small, free.left() - 12.0 - left);
+    let cut = shown != detail;
+    painter.text(
+        Pos2::new(left, detail_y),
         Align2::LEFT_CENTER,
-        detail.join(" · "),
-        FontId::proportional(12.5),
+        shown,
+        small,
         visuals.weak_text_color(),
     );
-
-    // Occupation : pourcentage, barre colorée selon le remplissage, espace libre.
-    let bar = Rect::from_min_size(
-        Pos2::new(rect.right() - bar_width - 16.0, rect.top() + 32.0),
-        Vec2::new(bar_width, 10.0),
-    );
-    match volume.space {
-        Some(space) if space.total > 0 => {
-            let used = space.total.saturating_sub(space.free);
-            let fraction = used as f32 / space.total as f32;
-            painter.rect_filled(bar, 5.0, visuals.extreme_bg_color);
-            painter.rect_filled(
-                Rect::from_min_size(bar.min, Vec2::new(bar.width() * fraction, bar.height())),
-                5.0,
-                style::usage_color(fraction),
-            );
-            painter.text(
-                Pos2::new(bar.right(), rect.top() + 18.0),
-                Align2::RIGHT_CENTER,
-                format!(
-                    "{} {}",
-                    format_percent(used, space.total),
-                    text::GUI_VOLUME_USED.get()
-                ),
-                FontId::proportional(13.0),
-                visuals.strong_text_color(),
-            );
-            painter.text(
-                Pos2::new(bar.right(), rect.top() + 56.0),
-                Align2::RIGHT_CENTER,
-                format!(
-                    "{} {} {}",
-                    format_size(space.free, units),
-                    text::GUI_VOLUME_FREE_OF.get(),
-                    format_size(space.total, units)
-                ),
-                FontId::proportional(12.5),
-                visuals.weak_text_color(),
-            );
-        }
-        _ => {
-            painter.text(
-                Pos2::new(bar.right(), rect.center().y),
-                Align2::RIGHT_CENTER,
-                text::GUI_VOLUME_UNKNOWN.get(),
-                FontId::proportional(12.5),
-                visuals.weak_text_color(),
-            );
-        }
-    }
     if !g.others.is_empty() {
-        if let Some(path) = chips(ui, &painter, rect, text_left, &g.others) {
+        if let Some(path) = chips(ui, &painter, rect, left, &g.others) {
             chosen = Some(path);
         }
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if cut {
+        response.on_hover_text(format!("{name}\n{detail}"));
+    }
     chosen
 }
 
@@ -255,8 +387,8 @@ fn chips(
     others: &[&Volume],
 ) -> Option<PathBuf> {
     let visuals = ui.visuals().clone();
-    let font = FontId::proportional(12.5);
-    let y = card.bottom() - CHIPS_HEIGHT / 2.0 - 4.0;
+    let font = FontId::proportional(style::SMALL_SIZE);
+    let y = card.bottom() - CHIPS_HEIGHT / 2.0 - 6.0;
     let label = painter.text(
         Pos2::new(left, y),
         Align2::LEFT_CENTER,

@@ -8,6 +8,8 @@ use scandisk_core::categories::Category;
 
 /// Couleur d'accent de ScanDisk, proche du bleu de Windows 11.
 pub const ACCENT: Color32 = Color32::from_rgb(0x3b, 0x5b, 0xdb);
+/// Cadre de l'élément atteint au clavier, en thème sombre (l'accent en thème clair).
+pub const FOCUS_DARK: Color32 = Color32::from_rgb(0x8c, 0xa4, 0xf5);
 /// Alerte modérée (disque presque plein) et alerte forte (plein, accès refusé).
 pub const WARNING: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x1e);
 pub const DANGER: Color32 = Color32::from_rgb(0xd6, 0x3a, 0x3a);
@@ -55,6 +57,8 @@ pub fn apply(ctx: &egui::Context) {
         v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x31, 0x35, 0x3d);
         v.widgets.active.weak_bg_fill = Color32::from_rgb(0x27, 0x37, 0x66);
         v.window_stroke.color = Color32::from_rgb(0x34, 0x38, 0x40);
+        // Rouge clair : le rouge pur d'egui se lit mal sur fond sombre.
+        v.error_fg_color = Color32::from_rgb(0xff, 0x9a, 0x9a);
         v.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(0x30, 0x34, 0x3b);
         v.hyperlink_color = Color32::from_rgb(0x8c, 0xa4, 0xf5);
         // Texte quasi blanc : le gris par défaut d'egui manque de contraste sur fond sombre.
@@ -75,6 +79,7 @@ pub fn apply(ctx: &egui::Context) {
         v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0xe8, 0xeb, 0xf0);
         v.widgets.active.weak_bg_fill = Color32::from_rgb(0xe2, 0xe8, 0xfb);
         v.window_stroke.color = Color32::from_rgb(0xe1, 0xe4, 0xe8);
+        v.error_fg_color = Color32::from_rgb(0xb3, 0x26, 0x1e);
         v.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(0xe4, 0xe7, 0xeb);
         // Texte quasi noir, texte secondaire gris foncé (toujours lisible sur fond clair).
         v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(0x1c, 0x21, 0x27);

@@ -23,6 +23,7 @@ use crate::types_view::{CHIP, category_chip};
 use crate::view::{
     DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, context_menu, triangle,
 };
+use crate::widgets::{elide, item_menu, whole_on_hover};
 use scandisk_core::categories::category_of;
 
 /// Largeur de la date et de l'action (« À garder » ou « Corbeille ») d'un fichier.
@@ -465,10 +466,13 @@ impl DuplicatesView {
                         category,
                     );
                 }
+                let left = rect.left() + INDENT + 30.0;
+                let shown = elide(&name_painter, &name, &font, name_clip.right() - left);
+                whole_on_hover(&response, &shown, &name);
                 name_painter.text(
-                    Pos2::new(rect.left() + INDENT + 30.0, rect.center().y),
+                    Pos2::new(left, rect.center().y),
                     Align2::LEFT_CENTER,
-                    name,
+                    shown,
                     font.clone(),
                     color,
                 );
@@ -511,10 +515,11 @@ impl DuplicatesView {
                     rect.min,
                     Pos2::new(rect.right() - ACTION_WIDTH - DATE_WIDTH, rect.bottom()),
                 );
+                let shown = shown.to_string_lossy();
                 painter.with_clip_rect(path_clip).text(
                     Pos2::new(left, rect.center().y),
                     Align2::LEFT_CENTER,
-                    shown.to_string_lossy(),
+                    elide(&painter, &shown, &font, path_clip.right() - left - 8.0),
                     font.clone(),
                     color,
                 );
@@ -579,7 +584,7 @@ impl DuplicatesView {
                 if response.double_clicked() {
                     actions.push(ViewAction::ShowInTree(id));
                 }
-                response.context_menu(|ui| {
+                item_menu(&response, |ui| {
                     self.selected = Some(id);
                     context_menu(ui, id, false, false, tree, menu, actions);
                 });

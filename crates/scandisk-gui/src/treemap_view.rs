@@ -28,7 +28,10 @@ use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::icons::{self, Icon};
 use crate::style;
-use crate::view::{DisplayOptions, MenuState, ViewAction, context_menu, paint_empty};
+use crate::view::{
+    DisplayOptions, MenuState, ViewAction, context_menu, nothing_detail, paint_empty,
+};
+use crate::widgets::elide_or_nothing;
 
 /// Côté minimal d'un rectangle dessiné, en points.
 const MIN_TILE: f32 = 2.0;
@@ -232,13 +235,14 @@ impl TreemapView {
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 4.0, visuals.extreme_bg_color);
         if self.tiles.is_empty() {
+            let (title, detail) = nothing_detail(tree, self.root);
             paint_empty(
                 &painter,
                 area,
                 &visuals,
                 Icon::FolderOpen,
-                text::GUI_EMPTY_NOTHING.get(),
-                Some(text::GUI_EMPTY_NOTHING_DETAIL.get()),
+                title,
+                Some(detail),
             );
             return;
         }
@@ -421,8 +425,8 @@ impl TreemapView {
                     events.push(TreemapEvent::Zoom(id));
                 }
             }
-            // Légende des types les plus présents dans la carte, tant qu'elle tient à
-            // droite du fil d'Ariane (dessinée de droite à gauche).
+            // Légende des types présents dans la carte : à droite du fil d'Ariane si elle y
+            // tient (dessinée de droite à gauche), sinon dessous, sur autant de lignes qu'il faut.
             let font = egui::TextStyle::Small.resolve(ui.style());
             let width = |text: &str| {
                 ui.painter()
@@ -430,49 +434,68 @@ impl TreemapView {
                     .size()
                     .x
             };
-            let mut room = ui.available_width() - width(text::GUI_TREEMAP_LEGEND.get()) - 24.0;
-            let legend: Vec<Category> = self
-                .legend()
-                .into_iter()
-                .take_while(|category| {
-                    room -= width(category.label()) + 24.0;
-                    room > 0.0
-                })
-                .collect();
+            let legend = self.legend();
+            let labels: f32 = legend.iter().map(|c| width(c.label()) + 24.0).sum();
+            if labels + width(text::GUI_TREEMAP_LEGEND.get()) + 24.0 > ui.available_width() {
+                return Some(legend);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 for &category in legend.iter().rev() {
-                    let lit = self.highlight == Some(category);
-                    let response = ui
-                        .horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let (swatch, _) =
-                                ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                            ui.painter()
-                                .rect_filled(swatch, 2.0, style::category_color(category));
-                            let label = egui::RichText::new(category.label()).small();
-                            ui.add(
-                                egui::Label::new(if lit { label.strong() } else { label })
-                                    .selectable(false),
-                            );
-                        })
-                        .response
-                        .interact(Sense::click())
-                        .on_hover_text(text::GUI_TREEMAP_HIGHLIGHT_HINT.get());
-                    self.legend_rects.push((category, response.rect));
-                    if response.clicked() {
-                        self.highlight = (!lit).then_some(category);
-                    }
+                    self.legend_item(ui, category);
                 }
-                ui.label(
-                    egui::RichText::new(text::GUI_TREEMAP_LEGEND.get())
-                        .small()
-                        .weak(),
-                )
-                .on_hover_text(text::GUI_TREEMAP_HINT.get());
+                legend_title(ui);
+            });
+            None
+        })
+        .inner
+        .into_iter()
+        .for_each(|legend| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                legend_title(ui);
+                for category in legend {
+                    self.legend_item(ui, category);
+                }
             });
         });
     }
+
+    /// Un type de la légende : sa couleur et son nom ; un clic le met en évidence.
+    fn legend_item(&mut self, ui: &mut egui::Ui, category: Category) {
+        let lit = self.highlight == Some(category);
+        let color = if lit {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().text_color()
+        };
+        let font = egui::TextStyle::Small.resolve(ui.style());
+        let label = category.label().to_owned();
+        let label = ui.painter().layout_no_wrap(label, font, color);
+        let size = Vec2::new(14.0 + label.size().x, label.size().y.max(16.0));
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let swatch = Rect::from_center_size(
+            Pos2::new(rect.left() + 5.0, rect.center().y),
+            Vec2::splat(10.0),
+        );
+        ui.painter()
+            .rect_filled(swatch, 2.0, style::category_color(category));
+        let at = Pos2::new(rect.left() + 14.0, rect.center().y - label.size().y / 2.0);
+        ui.painter().galley(at, label, color);
+        self.legend_rects.push((category, rect));
+        if response
+            .on_hover_text(text::GUI_TREEMAP_HIGHLIGHT_HINT.get())
+            .clicked()
+        {
+            self.highlight = (!lit).then_some(category);
+        }
+    }
+}
+
+fn legend_title(ui: &mut egui::Ui) {
+    let title = egui::RichText::new(text::GUI_TREEMAP_LEGEND.get());
+    ui.label(title.small().weak())
+        .on_hover_text(text::GUI_TREEMAP_HINT.get());
 }
 
 /// Étire les rectangles placés dans `from` pour qu'ils remplissent `to`.
@@ -634,13 +657,15 @@ fn paint_label(
             if tile.header {
                 let strip =
                     Rect::from_min_size(tile.rect.min, Vec2::new(tile.rect.width(), HEADER));
+                let name = tree.get(tile.id).name().to_string_lossy();
+                let font = FontId::proportional(11.5);
                 painter
                     .with_clip_rect(strip.shrink2(Vec2::new(4.0, 0.0)))
                     .text(
                         Pos2::new(strip.left() + 5.0, strip.center().y),
                         Align2::LEFT_CENTER,
-                        tree.get(tile.id).name().to_string_lossy(),
-                        FontId::proportional(11.5),
+                        elide_or_nothing(painter, &name, &font, strip.width() - 9.0),
+                        font,
                         visuals.text_color(),
                     );
             }
@@ -651,11 +676,13 @@ fn paint_label(
             if tile.rect.width() > 60.0 && tile.rect.height() > 18.0 {
                 let text_painter = painter.with_clip_rect(tile.rect.shrink(3.0));
                 let ink = readable_on(color);
+                let name = tree.get(tile.id).name().to_string_lossy();
+                let font = FontId::proportional(style::SMALL_SIZE);
                 text_painter.text(
                     Pos2::new(tile.rect.left() + 5.0, tile.rect.top() + 4.0),
                     Align2::LEFT_TOP,
-                    tree.get(tile.id).name().to_string_lossy(),
-                    FontId::proportional(style::SMALL_SIZE),
+                    elide_or_nothing(painter, &name, &font, tile.rect.width() - 8.0),
+                    font,
                     ink,
                 );
                 if tile.rect.height() > 36.0 {

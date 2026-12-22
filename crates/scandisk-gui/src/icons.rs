@@ -9,6 +9,8 @@ use eframe::egui::{
 };
 use scandisk_core::categories::Category;
 
+use crate::style;
+
 /// Côté d'une icône dans le texte, en pixels logiques.
 pub const SIZE: f32 = 16.0;
 
@@ -56,6 +58,10 @@ pub enum Icon {
     Settings,
     Check,
     Globe,
+    Home,
+    History,
+    Sidebar,
+    Alert,
     Category(Category),
 }
 
@@ -67,6 +73,21 @@ pub fn category(category: Category) -> Icon {
 /// Bouton avec icône et libellé.
 pub fn button(ui: &mut egui::Ui, icon: Icon, text: impl Into<WidgetText>) -> Response {
     show(ui, egui::Button::new(atoms(text)), icon)
+}
+
+/// Bouton principal d'un écran : fond de la couleur d'accent, texte blanc.
+pub fn primary(ui: &mut egui::Ui, icon: Option<Icon>, text: &str) -> Response {
+    let text = egui::RichText::new(text).color(Color32::WHITE);
+    let Some(icon) = icon else {
+        return ui.add(egui::Button::new(text).fill(style::ACCENT));
+    };
+    let atom = egui::Button::new(atoms(text))
+        .fill(style::ACCENT)
+        .atom_ui(ui);
+    if let Some(rect) = atom.rect(IdSalt::new(ATOM)) {
+        paint(ui.painter(), rect, icon, Color32::WHITE);
+    }
+    atom.response
 }
 
 /// Bouton qui reste enfoncé quand il est choisi (onglet, mode).
@@ -379,6 +400,35 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             let other: Vec<_> = meridian.iter().map(|p| pos2(16.0 - p.x, p.y)).collect();
             pen.line(&other);
         }
+        Icon::Home => {
+            pen.line(&[pos2(1.5, 8.0), pos2(8.0, 2.0), pos2(14.5, 8.0)]);
+            pen.line(&[
+                pos2(3.5, 6.5),
+                pos2(3.5, 14.0),
+                pos2(12.5, 14.0),
+                pos2(12.5, 6.5),
+            ]);
+            pen.line(&[
+                pos2(6.5, 14.0),
+                pos2(6.5, 9.5),
+                pos2(9.5, 9.5),
+                pos2(9.5, 14.0),
+            ]);
+        }
+        Icon::History => {
+            pen.arc(pos2(8.5, 8.0), 5.8, -2.6, 2.6);
+            pen.line(&[pos2(1.5, 3.0), pos2(3.4, 5.6), pos2(6.4, 4.8)]);
+            pen.line(&[pos2(8.5, 5.0), pos2(8.5, 8.0), pos2(11.0, 9.5)]);
+        }
+        Icon::Sidebar => {
+            pen.round_rect(pos2(1.5, 2.5), pos2(14.5, 13.5), 1.5);
+            pen.line(&[pos2(6.0, 2.5), pos2(6.0, 13.5)]);
+        }
+        Icon::Alert => {
+            pen.circle(pos2(8.0, 8.0), 6.5);
+            pen.line(&[pos2(8.0, 4.5), pos2(8.0, 9.0)]);
+            pen.dot(pos2(8.0, 11.3), 0.9);
+        }
         Icon::Category(category) => pen.category(category),
     }
 }
@@ -660,6 +710,10 @@ mod tests {
             Icon::Settings,
             Icon::Check,
             Icon::Globe,
+            Icon::Home,
+            Icon::History,
+            Icon::Sidebar,
+            Icon::Alert,
         ];
         icons.extend(Category::ALL.iter().map(|&c| category(c)));
         for side in [12.0, 16.0, 32.0] {

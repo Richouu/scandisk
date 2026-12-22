@@ -90,6 +90,9 @@ pub struct Prefs {
     /// `show_treemap` jusqu'à la 0.1.0, quand elle était affichée par défaut : l'ancienne
     /// clé est ignorée, pour que la carte disparaisse aussi chez qui l'avait.
     pub show_size_map: bool,
+    /// Noms affichés dans la barre latérale ; absent tant que personne n'a choisi (selon la
+    /// largeur de la fenêtre).
+    pub sidebar_names: Option<bool>,
     /// Diagramme circulaire à droite de l'arborescence, et son mode (types de fichiers
     /// plutôt que dossiers).
     pub show_chart: bool,
@@ -137,6 +140,7 @@ impl Default for Prefs {
             cross_mounts: false,
             fast_ntfs: true,
             show_size_map: false,
+            sidebar_names: None,
             show_chart: true,
             chart_types: false,
             treemap_ratio: 0.5,

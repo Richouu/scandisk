@@ -69,6 +69,17 @@ pub fn duration(d: Duration) -> String {
     }
 }
 
+/// Nombre d'un champ de réglage, avec la virgule ou le point de la langue.
+pub fn field(value: f64, decimals: std::ops::RangeInclusive<usize>) -> String {
+    let number = eframe::egui::emath::format_with_decimals_in_range(value, decimals);
+    scandisk_core::units::decimal_point(number)
+}
+
+/// Nombre saisi dans un champ de réglage, avec une virgule ou un point.
+pub fn typed(text: &str) -> Option<f64> {
+    text.trim().replace(',', ".").parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +90,15 @@ mod tests {
         assert_eq!(count(999), "999");
         assert_eq!(count(1000), "1 000");
         assert_eq!(count(1_234_567), "1 234 567");
+    }
+
+    #[test]
+    fn setting_fields_use_the_decimal_mark_of_the_language() {
+        assert_eq!(field(10.0, 1..=1), "10,0");
+        assert_eq!(typed(" 2,5 "), Some(2.5));
+        assert_eq!(typed("2.5"), Some(2.5));
+        let _en = scandisk_core::lang::scoped(scandisk_core::lang::Lang::En);
+        assert_eq!(field(10.0, 1..=1), "10.0");
     }
 
     #[test]

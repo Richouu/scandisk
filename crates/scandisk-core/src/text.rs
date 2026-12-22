@@ -228,7 +228,7 @@ pub static GUI_SEARCH_RESULT_ONE: Tr = Tr::new("fichier correspond", "file match
 pub static GUI_CHECK_COMPARED_ONE: Tr = Tr::new("fichier comparé", "file compared");
 pub static CLI_ITEMS_PER_SEC: Tr = Tr::new("éléments/s", "items/s");
 pub static CLI_CANCELLED: Tr = Tr::new(
-    "Scan interrompu : résultats partiels.",
+    "Analyse interrompue : résultats partiels.",
     "Scan interrupted: partial results.",
 );
 pub static CLI_TOP_TITLE: Tr = Tr::new("Plus gros fichiers", "Largest files");
@@ -257,10 +257,6 @@ pub static GUI_OPT_FOLLOW: Tr = Tr::new(
     "Follow symbolic links and junctions",
 );
 pub static GUI_OPT_CROSS: Tr = Tr::new("Traverser les points de montage", "Cross mount points");
-pub static GUI_OPT_SCAN_NOTE: Tr = Tr::new(
-    "(appliqué à la prochaine analyse)",
-    "(applies to the next scan)",
-);
 pub static GUI_OPT_BINARY: Tr = Tr::new(
     "Unités binaires (Kio, Mio, Gio)",
     "Binary units (KiB, MiB, GiB)",
@@ -277,15 +273,28 @@ pub static GUI_OPT_BASIS_ALLOCATED: Tr = Tr::new(
 );
 
 pub static GUI_HOME_TITLE: Tr = Tr::new(
-    "Choisissez un lecteur ou un dossier à analyser :",
-    "Choose a drive or a folder to scan:",
+    "Analyser un lecteur ou un dossier",
+    "Scan a drive or a folder",
 );
+pub static GUI_HOME_HINT: Tr = Tr::new(
+    "Vous pouvez aussi ouvrir une analyse enregistrée.",
+    "You can also open a saved scan.",
+);
+pub static GUI_HOME_CHOOSE: Tr = Tr::new("Choisir un dossier…", "Choose a folder…");
+pub static GUI_HOME_PERSONAL: Tr = Tr::new("Dossier personnel", "Home folder");
+pub static GUI_HOME_PERSONAL_DETAIL: Tr = Tr::new(
+    "vos documents, images et téléchargements",
+    "your documents, pictures and downloads",
+);
+pub static GUI_HOME_SCAN: Tr = Tr::new("Analyser", "Scan");
+pub static GUI_WHOLE_SYSTEM: Tr = Tr::new("Tout le système", "Entire system");
 pub static GUI_HOME_REFRESH: Tr = Tr::new("Actualiser", "Refresh");
 pub static GUI_HOME_LOADING: Tr = Tr::new("Recherche des lecteurs…", "Looking for drives…");
 pub static GUI_HOME_NONE: Tr = Tr::new(
-    "Aucun lecteur trouvé : utilisez « Analyser un dossier ».",
-    "No drive found: use “Scan a folder”.",
+    "Aucun lecteur trouvé. Choisissez un dossier.",
+    "No drive found. Choose a folder.",
 );
+pub static GUI_VOLUME_FREE: Tr = Tr::new("libres", "free");
 pub static GUI_VOLUME_FREE_OF: Tr = Tr::new("libres sur", "free of");
 pub static GUI_VOLUME_UNKNOWN: Tr = Tr::new("espace inconnu", "unknown space");
 pub static GUI_KIND_FIXED: Tr = Tr::new("Disque", "Disk");
@@ -308,6 +317,7 @@ pub static GUI_STATUS_RESCANNING: Tr = Tr::new("Réanalyse de", "Rescanning");
 pub static GUI_STATUS_DONE: Tr = Tr::new("Analyse terminée en", "Scan finished in");
 pub static GUI_STATUS_CANCELLED: Tr =
     Tr::new("Analyse interrompue après", "Scan interrupted after");
+pub static GUI_STATUS_CHOSEN: Tr = Tr::new("Sélection", "Selection");
 pub static GUI_STATUS_ITEMS: Tr = Tr::new("éléments", "items");
 pub static GUI_STATUS_PER_SEC: Tr = Tr::new("él./s", "items/s");
 pub static GUI_STATUS_ERRORS: Tr = Tr::new("erreurs d'accès", "access errors");
@@ -318,7 +328,7 @@ pub static GUI_MENU_REVEAL: Tr = Tr::new(
     "Show in file manager",
 );
 pub static GUI_MENU_COPY: Tr = Tr::new("Copier le chemin", "Copy path");
-pub static GUI_MENU_RESCAN: Tr = Tr::new("Rescanner ce dossier", "Rescan this folder");
+pub static GUI_MENU_RESCAN: Tr = Tr::new("Réanalyser ce dossier", "Rescan this folder");
 pub static GUI_MENU_TRASH: Tr = Tr::new(
     "Envoyer à la corbeille…",
     if cfg!(windows) {
@@ -458,6 +468,22 @@ pub static GUI_REVEAL_FAILED: Tr = Tr::new(
 );
 pub static GUI_COPIED: Tr = Tr::new("Chemin copié :", "Path copied:");
 pub static GUI_SCAN_FAILED: Tr = Tr::new("Impossible d'analyser", "Cannot scan");
+pub static GUI_FAIL_NOT_FOUND: Tr = Tr::new("Dossier introuvable.", "Folder not found.");
+pub static GUI_FAIL_DENIED: Tr = Tr::new(
+    "Accès refusé à ce dossier.",
+    "Access to this folder is denied.",
+);
+pub static GUI_FAIL_DRIVE: Tr = Tr::new(
+    "Lecteur indisponible. Vérifiez qu'il est bien branché.",
+    "Drive not available. Check that it is connected.",
+);
+pub static GUI_FAIL_NOT_A_FOLDER: Tr = Tr::new("Ce n'est pas un dossier.", "This is not a folder.");
+pub static GUI_FAIL_OTHER: Tr = Tr::new(
+    "Impossible d'analyser ce dossier.",
+    "This folder can't be scanned.",
+);
+pub static GUI_FAIL_COPY: Tr = Tr::new("Copier le détail de l'erreur", "Copy error details");
+pub static GUI_FAIL_PICK: Tr = Tr::new("Choisir un autre dossier…", "Choose another folder…");
 pub static GUI_RESCAN_DONE: Tr = Tr::new("Dossier réanalysé :", "Folder rescanned:");
 pub static GUI_RESCAN_FAILED: Tr = Tr::new(
     "Réanalyse impossible (arbre trop grand)",
@@ -550,7 +576,6 @@ pub static GUI_COL_SHARE: Tr = Tr::new("% du total", "% of total");
 pub static GUI_OPT_THEME_SYSTEM: Tr = Tr::new("Thème du système", "System theme");
 pub static GUI_OPT_THEME_LIGHT: Tr = Tr::new("Thème clair", "Light theme");
 pub static GUI_OPT_THEME_DARK: Tr = Tr::new("Thème sombre", "Dark theme");
-pub static GUI_HOME_SUBTITLE: Tr = Tr::new("Analyse de l'occupation disque", "Disk usage analyzer");
 pub static GUI_VOLUME_USED: Tr = Tr::new("utilisés", "used");
 pub static GUI_SUM_SIZE: Tr = Tr::new("Taille", "Size");
 pub static GUI_SUM_ALLOCATED: Tr = Tr::new("Allouée sur le disque", "Allocated on disk");
@@ -558,12 +583,26 @@ pub static GUI_SUM_FILES: Tr = Tr::new("Fichiers", "Files");
 pub static GUI_SUM_DIRS: Tr = Tr::new("Dossiers", "Folders");
 pub static GUI_SUM_ERRORS: Tr = Tr::new("Erreurs d'accès", "Access errors");
 pub static GUI_SUM_SCANNING: Tr = Tr::new("analyse en cours…", "scanning…");
-pub static GUI_ERRORS_TOOLTIP: Tr = Tr::new(
-    "Éléments inaccessibles (droits insuffisants) :",
-    "Items that could not be accessed (insufficient permissions):",
+pub static GUI_ERRORS_FOLDER: Tr = Tr::new(
+    "Lecture impossible. Ce dossier n'est pas compté dans le total.",
+    "Could not be read. This folder is not included in the total.",
+);
+pub static GUI_ERRORS_ITEM: Tr = Tr::new(
+    "Lecture impossible. Cet élément n'est pas compté dans le total.",
+    "Could not be read. This item is not included in the total.",
+);
+pub static GUI_ERRORS_PARTIAL: Tr = Tr::new(
+    "Lecture incomplète. Une partie n'est pas comptée dans le total.",
+    "Only partly read. Some of it is not included in the total.",
 );
 pub static GUI_ERRORS_MORE: Tr = Tr::new("autres", "more");
 pub static GUI_ERRORS_MORE_ONE: Tr = Tr::new("autre", "more");
+pub static GUI_ERRORS_SHOW: Tr = Tr::new("Montrer dans la liste", "Show in the list");
+pub static GUI_ERRORS_COPY: Tr = Tr::new("Copier la liste", "Copy the list");
+pub static GUI_ERRORS_COPIED: Tr = Tr::new(
+    "Liste des éléments inaccessibles copiée.",
+    "List of inaccessible items copied.",
+);
 pub static GUI_TYPES_SHARE_TOOLTIP: Tr = Tr::new("du total", "of the total");
 pub static GUI_VOLUME_ALSO: Tr = Tr::new("Aussi :", "Also:");
 pub static GUI_ZOOM_IN: Tr = Tr::new(
@@ -638,6 +677,11 @@ pub static GUI_EMPTY_NOTHING: Tr = Tr::new("Rien à afficher", "Nothing to show"
 pub static GUI_EMPTY_NOTHING_DETAIL: Tr = Tr::new(
     "Ce dossier ne contient aucun fichier de taille non nulle.",
     "This folder contains no file with a non-zero size.",
+);
+pub static GUI_EMPTY_UNREAD: Tr = Tr::new("Dossier non lu", "Folder not read");
+pub static GUI_EMPTY_LEFT_OUT: Tr = Tr::new(
+    "Ce dossier est en dehors de l'analyse. Il n'est pas compté dans le total.",
+    "This folder is outside the scan. It is not included in the total.",
 );
 pub static GUI_EMPTY_SCANNING: Tr = Tr::new("Analyse en cours", "Scanning");
 pub static GUI_CHART_MODE_FOLDERS: Tr = Tr::new("Dossiers", "Folders");
@@ -742,10 +786,6 @@ pub static GUI_AGES_WAIT: Tr = Tr::new(
     "La répartition par âge sera calculée à la fin de l'analyse.",
     "The breakdown by age will be computed when the scan finishes.",
 );
-pub static GUI_AGES_PICK: Tr = Tr::new(
-    "Sélectionnez une tranche d'âge pour voir ses plus gros fichiers.",
-    "Select an age range to see its largest files.",
-);
 pub static GUI_SEARCH_WAIT: Tr = Tr::new(
     "La recherche sera disponible à la fin de l'analyse.",
     "Search will be available when the scan finishes.",
@@ -818,11 +858,11 @@ pub static CLI_DUP_READ_ONE: Tr = Tr::new(
 );
 pub static CLI_DUP_READ_FULL: Tr = Tr::new("en entier", "in full");
 pub static CLI_DUP_SKIPPED: Tr = Tr::new(
-    "ignorés (illisibles ou modifiés depuis le scan)",
+    "ignorés (illisibles ou modifiés depuis l'analyse)",
     "skipped (unreadable or modified since the scan)",
 );
 pub static CLI_DUP_SKIPPED_ONE: Tr = Tr::new(
-    "ignoré (illisible ou modifié depuis le scan)",
+    "ignoré (illisible ou modifié depuis l'analyse)",
     "skipped (unreadable or modified since the scan)",
 );
 pub static CLI_DUP_COPIES: Tr = Tr::new("exemplaires de", "copies of");
@@ -1113,10 +1153,7 @@ pub static GUI_RB_LANG_SYSTEM_HINT: Tr = Tr::new(
     "Langue de Windows ou de la session : français si elle est française, sinon anglais",
     "Language of Windows or of the session: French if it is French, English otherwise",
 );
-pub static GUI_GROUP_SCAN_OPTIONS: Tr = Tr::new(
-    "Analyse (appliqué au prochain scan)",
-    "Scan (applies to the next scan)",
-);
+pub static GUI_GROUP_SCAN_OPTIONS: Tr = Tr::new("Prochaine analyse", "Next scan");
 pub static GUI_RB_RESCAN: Tr = Tr::new("Réanalyser", "Rescan");
 pub static GUI_RB_STOP: Tr = Tr::new("Arrêter", "Stop");
 pub static GUI_RB_ELEVATE: Tr = Tr::new("Mode rapide (admin)", "Fast mode (admin)");
@@ -1606,6 +1643,8 @@ pub static COPY_UNREADABLE_HINT: Tr = Tr::new(
     "ScanDisk n'a pas pu les lire : une copie avec les mêmes droits échouera aussi. Relancer en administrateur, ou vérifier les autorisations.",
     "ScanDisk could not read them: a copy with the same permissions will fail too. Run again as administrator, or check the permissions.",
 );
+pub static GUI_SIDE_EXPAND: Tr = Tr::new("Afficher les noms", "Show names");
+pub static GUI_SIDE_COLLAPSE: Tr = Tr::new("Réduire aux icônes", "Show icons only");
 pub static GUI_SIDE_DRIVES: Tr = Tr::new("Lecteurs", "Drives");
 pub static GUI_SIDE_DRIVES_REFRESH: Tr = Tr::new(
     "Actualiser la liste des lecteurs",
@@ -1639,9 +1678,19 @@ pub static GUI_TB_SIZE_MAP_HINT: Tr = Tr::new(
     "Afficher ou masquer la carte des tailles, en bas",
     "Show or hide the treemap, at the bottom",
 );
+pub static GUI_TB_CHART: Tr = Tr::new("Graphique", "Chart");
 pub static GUI_TB_ZOOM: Tr = Tr::new("Zoom", "Zoom");
 pub static GUI_SUM_USED_OF: Tr = Tr::new("utilisés sur", "used of");
-pub static GUI_SUM_DISK: Tr = Tr::new("Disque", "Disk");
+pub static GUI_SUM_DISK: Tr = Tr::new("Disque entier", "Whole disk");
+pub static GUI_SUM_FOLDER_TITLE: Tr = Tr::new("Dossier analysé", "Scanned folder");
+pub static GUI_SUM_DRIVE_TITLE: Tr = Tr::new("Lecteur analysé", "Scanned drive");
+pub static GUI_SUM_THIS_FOLDER: Tr = Tr::new("Ce dossier", "This folder");
+pub static GUI_SUM_THIS_SCAN: Tr = Tr::new("Cette analyse", "This scan");
+pub static GUI_SUM_PARTIAL: Tr = Tr::new("total partiel", "partial total");
+pub static GUI_SUM_PARTIAL_HINT: Tr = Tr::new(
+    "Des éléments n'ont pas pu être lus : la taille réelle peut être plus grande.",
+    "Some items could not be read: the actual size may be larger.",
+);
 pub static GUI_SUM_SHARE: Tr = Tr::new("Partage réseau", "Network share");
 pub static GUI_SUM_FREE_ON_SERVER: Tr = Tr::new("libres sur le serveur", "free on the server");
 pub static GUI_SUM_ALLOCATED_HINT: Tr =
@@ -1655,7 +1704,7 @@ pub static GUI_SUM_UNSCANNED: Tr = Tr::new(
     "Non analysé (inaccessible ou hors de l'analyse)",
     "Not scanned (inaccessible or outside the scan)",
 );
-pub static GUI_SUM_REST_OF_DISK: Tr = Tr::new("Reste du disque", "Rest of the disk");
+pub static GUI_SUM_REST_OF_DISK: Tr = Tr::new("Autre espace utilisé", "Other used space");
 pub static GUI_SUM_FREE_LEGEND: Tr = Tr::new("Libre", "Free");
 pub static GUI_REPORT_CLIENT: Tr = Tr::new("Client", "Client");
 pub static GUI_REPORT_CLIENT_HINT: Tr =
@@ -1809,7 +1858,7 @@ pub static MFT_TREE_TOO_LARGE: Tr = Tr::new("arbre trop grand", "tree too large"
 // --- Divers : doublons, rapports, noms de fichiers proposés ------------------------------
 
 pub static DUP_ERR_SIZE_CHANGED: Tr = Tr::new(
-    "taille modifiée depuis le scan",
+    "taille modifiée depuis l'analyse",
     "size changed since the scan",
 );
 /// Date et heure dans les rapports (format de chrono).
