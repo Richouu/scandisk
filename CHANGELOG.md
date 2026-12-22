@@ -10,6 +10,7 @@ This file is shown as is in Settings › What's new: one "##" heading per versio
 - Right-clicking a recognized program folder offers "Uninstall…". If ScanDisk can launch the program's uninstaller, the Recycle Bin warning also names the program and recommends uninstalling it instead of moving its folder to the Recycle Bin.
 - Duplicates: after a folder is rescanned, files that are gone or have changed leave the results. The others stay, and a message suggests searching again.
 - Duplicates: before deleting a file from this screen, ScanDisk compares its full contents with the other copy. It warns you if they are no longer identical, if the other copy can't be found, or if they can't be compared.
+- With a zoom level above 100%, the window could reopen larger than the screen. It now keeps its size, and a window that is already too large fits on the screen again the first time you open this version.
 - Windows Server 2016: the ScanDisk 0.4.1 through 0.5.1 interface failed to start when `cldapi.dll` was missing. ScanDisk 0.6.0 fixes this and can also display the interface without a DirectX 12–compatible graphics card on Server 2016. Windows 10 versions before 1709 can have the same missing-DLL issue; the fix was not tested on those versions.
 
 ## 0.5.1 — December 21, 2026

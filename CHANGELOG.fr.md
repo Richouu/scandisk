@@ -10,6 +10,7 @@ puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 - Le clic droit sur le dossier reconnu d'un programme propose « Désinstaller… ». Si ScanDisk peut lancer son désinstalleur, l'avertissement avant la mise à la corbeille nomme aussi le programme et conseille de le désinstaller plutôt que de mettre son dossier à la corbeille.
 - Doublons : après la réanalyse d'un dossier, les fichiers disparus ou modifiés quittent les résultats. Les autres y restent, et un message conseille de relancer la recherche.
 - Doublons : avant de supprimer un fichier depuis cet écran, ScanDisk le compare en entier à l'autre exemplaire. Il avertit s'ils ne sont plus identiques, si l'autre exemplaire est introuvable ou si la comparaison est impossible.
+- Avec un zoom supérieur à 100 %, la fenêtre pouvait se rouvrir plus grande que l'écran. Elle garde maintenant sa taille, et une fenêtre déjà trop grande revient dans l'écran au premier lancement.
 - Windows Server 2016 : l'interface de ScanDisk 0.4.1 à 0.5.1 ne démarrait pas quand `cldapi.dll` était absente. ScanDisk 0.6.0 corrige ce problème et peut aussi afficher l'interface sans carte graphique compatible DirectX 12 sur Server 2016. Windows 10 avant la version 1709 peut rencontrer le même problème de DLL ; le correctif n'y a pas été testé.
 
 ## 0.5.1 — 21 décembre 2026

@@ -1632,6 +1632,12 @@ impl ScanDiskApp {
         let info = ctx.input(|i| i.viewport().clone());
         let inner = ctx.content_rect().size();
         if !self.window_checked {
+            // Un zoom enregistré prend effet pendant la première image : egui lui donne alors
+            // une taille fictive, et celle de l'écran est encore sans zoom.
+            if ctx.cumulative_frame_nr() == 0 {
+                ctx.request_repaint();
+                return;
+            }
             let Some(monitor) = info.monitor_size else {
                 return;
             };
@@ -1660,6 +1666,13 @@ impl ScanDiskApp {
                     true,
                 ),
             };
+            // Le gestionnaire de fenêtres peut avoir agrandi à l'ouverture une fenêtre trop
+            // grande : la taille enregistrée est corrigée quand même.
+            let zoom = ctx.zoom_factor();
+            let saved = self.prefs.window_size.map(|s| egui::Vec2::from(s) / zoom);
+            if let Some((size, _)) = saved.and_then(|s| window::fit(s, None, screen, true)) {
+                self.window_size = Some((size * zoom).into());
+            }
             if let Some((size, position)) = window::fit(inner, outer, screen, reachable) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
                 if let Some(position) = position {
@@ -3776,6 +3789,57 @@ mod tests {
         h.click(button, PointerButton::Primary);
         assert!(!new.exists(), "supprimé après confirmation");
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Un zoom enregistré n'agrandit pas la fenêtre au lancement, et une taille trop grande
+    /// enregistrée par une version précédente revient dans l'écran, dès le premier lancement.
+    #[test]
+    fn a_saved_zoom_keeps_the_window_inside_the_screen() {
+        let screen = Vec2::new(1920.0, 1080.0);
+        let shrunk = screen * 0.9;
+        let usual = Vec2::new(1100.0, 700.0);
+        for (zoom, saved, maximized, expected) in [
+            (1.0, [1100.0, 700.0], false, usual),
+            (1.1, [1100.0, 700.0], false, usual),
+            (1.5, [1100.0, 700.0], false, usual),
+            (1.1, [1901.0, 1069.0], false, shrunk),
+            (1.5, [2592.0, 1458.0], false, shrunk),
+            // Agrandie d'office à l'ouverture : elle le reste, la taille enregistrée est saine.
+            (1.5, [2592.0, 1458.0], true, shrunk),
+            (1.5, [1100.0, 700.0], true, usual),
+        ] {
+            let ctx = egui::Context::default();
+            let prefs = Prefs {
+                zoom,
+                window_size: Some(saved),
+                ..Prefs::default()
+            };
+            let mut app = ScanDiskApp::with_prefs(None, Tab::Tree, &ctx, prefs, false);
+            // Taille de la fenêtre en pixels, suivie comme le fait eframe.
+            let mut window = if maximized { screen } else { saved.into() };
+            for _ in 0..4 {
+                let points = ctx.zoom_factor();
+                let rect = Rect::from_min_size(Pos2::ZERO, window / points);
+                let mut raw = RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                };
+                let info = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+                info.monitor_size = Some(screen / points);
+                info.maximized = Some(maximized);
+                let mut output = ctx.run_ui(raw, |ui| app.track_window(ui.ctx()));
+                output.textures_delta.clear();
+                for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
+                    if let (egui::ViewportCommand::InnerSize(size), false) = (command, maximized) {
+                        window = *size * ctx.zoom_factor();
+                    }
+                }
+            }
+            let case = format!("zoom {zoom}, taille enregistrée {saved:?} : {window:?}");
+            assert!(maximized || (window - expected).length() < 1.0, "{case}");
+            let kept = Vec2::from(app.current_prefs(&ctx).window_size.expect("taille"));
+            assert!((kept - expected).length() < 1.0, "{case}, puis {kept:?}");
+        }
     }
 
     /// Un dossier qui n'est pas synchronisé (ici, celui de l'analyse) : refus expliqué
