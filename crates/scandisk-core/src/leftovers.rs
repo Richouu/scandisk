@@ -278,16 +278,20 @@ fn without_parentheses(name: &str) -> &str {
 /// Mots sans la version ni l'architecture à la fin, sauf s'il ne reste rien. « version » ne part
 /// qu'avec son numéro : Inno Setup nomme les programmes « Outil version 1.0 ».
 fn without_version(mut words: Vec<String>) -> Vec<String> {
+    let is_number = |word: &String| {
+        let digits = word.strip_prefix('v').unwrap_or(word);
+        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+    };
     let mut numbered = false;
     while words.len() > 1
         && words.last().is_some_and(|word| {
-            let digits = word.strip_prefix('v').unwrap_or(word);
-            let version = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
-            version || word == "bit" || word == "bits" || ARCHITECTURES.contains(&word.as_str())
+            is_number(word)
+                || word == "bit"
+                || word == "bits"
+                || ARCHITECTURES.contains(&word.as_str())
         })
     {
-        words.pop();
-        numbered = true;
+        numbered = words.pop().is_some_and(|word| is_number(&word));
     }
     if numbered && words.len() > 1 && words.last().is_some_and(|word| word == "version") {
         words.pop();
@@ -365,6 +369,7 @@ mod tests {
             ("Outil 2", "", "Outil 2"),
             ("Outil version 1.0", "", "Outil"),
             ("Outil version 1.0.3 (x64)", "", "Outil"),
+            ("Outil version 1.0 x64", "", "Outil"),
         ] {
             assert!(is_program(folder, &program(name, publisher)), "{name}");
         }
@@ -377,6 +382,7 @@ mod tests {
             ("Outil Pro", "", "Outil"),
             ("Outil 1", "", "Outil 2"),
             ("Outil version", "", "Outil"),
+            ("Outil version x64", "", "Outil"),
             ("Version 1.0", "", "Outil"),
             ("Notepad++", "", "Notepad"),
             ("VLC", "VideoLAN", "vlc"),

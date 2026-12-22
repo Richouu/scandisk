@@ -5199,8 +5199,10 @@ mod tests {
             let title = text::UNINSTALL_TITLE.fill("Beta");
 
             // Annuler a le focus : Entrée ne lance rien.
+            let maybe_open = text::UNINSTALL_MAY_BE_OPEN.fill("Beta");
             click_uninstall(&mut h, "Beta");
             wait_text(&mut h, &title);
+            assert!(h.text_center(&maybe_open).is_none());
             assert!(
                 h.text_center("\"C:\\Program Files\\Beta\\unins000.exe\"")
                     .is_some(),
@@ -5232,9 +5234,11 @@ mod tests {
                     .is_none()
             );
 
-            // La même peut être relancée : son désinstalleur a pu être annulé.
+            // La même peut être relancée : son désinstalleur a pu être annulé, mais il est
+            // peut-être encore ouvert, même quand son panneau est fermé.
             click_uninstall(&mut h, "Beta");
             wait_text(&mut h, &title);
+            assert!(h.text_center(&maybe_open).is_some());
             h.key(Key::Escape);
             assert_eq!(LAUNCHES.load(Ordering::SeqCst), 1);
 
@@ -5366,6 +5370,42 @@ mod tests {
             h.app.show_programs(true);
             assert!(!h.app.programs.open);
             assert!(h.text_center(text::GUI_NAV_PROGRAMS.get()).is_none());
+            fs::remove_dir_all(&dir).expect("nettoyage");
+        }
+
+        /// Le panneau fermé libère les autres programmes, pas l'avertissement.
+        #[test]
+        fn an_uninstaller_left_open_is_mentioned_before_the_next_one() {
+            static GONE: AtomicBool = AtomicBool::new(false);
+            static LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+            let dir = sample_dir("programmes-ouvert");
+            let system = Fake {
+                gone: &GONE,
+                launches: &LAUNCHES,
+                outcome: Outcome::Started,
+            };
+            let mut h = open(&dir, system, read_all);
+            h.app.programs.open = true;
+            click_uninstall(&mut h, "Beta");
+            let run = wait_text(&mut h, text::UNINSTALL_RUN.get());
+            h.click(run, PointerButton::Primary);
+            let started = text::UNINSTALL_STARTED.fill("Beta");
+            wait_text(&mut h, &started);
+            let check = wait_text(&mut h, text::UNINSTALL_CHECK.get());
+            // La croix est à droite de « Vérifier le résultat ».
+            for step in 0..40 {
+                if h.text_center(&started).is_some() {
+                    let close = check + egui::vec2(60.0 + 4.0 * step as f32, 0.0);
+                    h.click(close, PointerButton::Primary);
+                }
+            }
+            assert!(h.text_center(&started).is_none(), "panneau fermé");
+            click_uninstall(&mut h, "Alpha");
+            wait_text(&mut h, &text::UNINSTALL_TITLE.fill("Alpha"));
+            let maybe_open = text::UNINSTALL_MAY_BE_OPEN.fill("Beta");
+            assert!(h.text_center(&maybe_open).is_some());
+            h.key(Key::Enter);
+            assert_eq!(LAUNCHES.load(Ordering::SeqCst), 1);
             fs::remove_dir_all(&dir).expect("nettoyage");
         }
 

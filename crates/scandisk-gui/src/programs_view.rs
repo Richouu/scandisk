@@ -93,12 +93,15 @@ struct Measure {
     cancel: CancelToken,
 }
 
+/// Contrôle d'une commande, avec les désinstalleurs peut-être encore ouverts.
+type Preparation = (Result<Prepared, Refusal>, Vec<(EntryId, String)>);
+
 /// Où en est la désinstallation demandée.
 #[derive(Default)]
 enum Step {
     #[default]
     None,
-    Preparing(String, Receiver<Result<Prepared, Refusal>>),
+    Preparing(String, Receiver<Preparation>),
     Refused(String, Refusal),
     /// Confirmation ouverte ; le programme de la liste, puis la commande contrôlée.
     Confirm(Box<Program>, Box<Prepared>),
@@ -147,6 +150,9 @@ pub struct ProgramsView {
     /// La confirmation vient de s'ouvrir : « Annuler » prend le focus.
     fresh: bool,
     follow: Option<Follow>,
+    /// Désinstalleurs déjà lancés dont le programme était encore dans la liste : ScanDisk ne voit
+    /// pas s'ils sont fermés.
+    launched: Vec<(EntryId, String)>,
     /// Boutons « Désinstaller… » visibles au dernier affichage (tests).
     pub(crate) buttons: Vec<(String, Rect)>,
 }
@@ -168,6 +174,7 @@ impl Default for ProgramsView {
             step: Step::None,
             fresh: false,
             follow: None,
+            launched: Vec::new(),
             buttons: Vec::new(),
         }
     }
@@ -248,7 +255,8 @@ impl ProgramsView {
     }
 
     /// Une désinstallation à la fois. Celle d'un programme encore dans la liste peut être
-    /// relancée : son désinstalleur a pu être annulé, ce que ScanDisk ne voit pas.
+    /// relancée : son désinstalleur a pu être annulé, ce que ScanDisk ne voit pas. La
+    /// confirmation demande alors de vérifier qu'il est fermé.
     fn can_request(&self, id: &EntryId) -> bool {
         let still_there = || {
             let found = self.follow.as_ref().and_then(|f| f.found.as_ref());
@@ -268,7 +276,11 @@ impl ProgramsView {
         }
         self.selected = Some(program.id.clone());
         let (system, id) = (Arc::clone(&self.backend.system), program.id.clone());
-        let result = in_background(ctx, move || uninstall::prepare(&id, &*system));
+        let mut launched = self.launched.clone();
+        let result = in_background(ctx, move || {
+            launched.retain(|(id, _)| !matches!(system.entry(id), EntryState::Absent));
+            (uninstall::prepare(&id, &*system), launched)
+        });
         self.step = Step::Preparing(program.name, result);
     }
 
@@ -350,7 +362,8 @@ impl ProgramsView {
     fn poll_step(&mut self, events: &mut Vec<ProgramsEvent>) {
         self.step = match std::mem::take(&mut self.step) {
             Step::Preparing(name, rx) => match rx.try_recv() {
-                Ok(Ok(prepared)) => {
+                Ok((Ok(prepared), launched)) => {
+                    self.launched = launched;
                     // Le programme de la liste connaît son dossier final.
                     let listed = self
                         .list
@@ -362,7 +375,7 @@ impl ProgramsView {
                     self.fresh = true;
                     Step::Confirm(Box::new(listed), Box::new(prepared))
                 }
-                Ok(Err(refusal)) => Step::Refused(name, refusal),
+                Ok((Err(refusal), _)) => Step::Refused(name, refusal),
                 Err(crossbeam_channel::TryRecvError::Empty) => Step::Preparing(name, rx),
                 Err(crossbeam_channel::TryRecvError::Disconnected) => Step::None,
             },
@@ -404,6 +417,10 @@ impl ProgramsView {
             }
         };
         events.push(ProgramsEvent::Launched);
+        if self.launched.iter().all(|(id, _)| *id != program.id) {
+            self.launched
+                .push((program.id.clone(), program.name.clone()));
+        }
         self.follow = Some(Follow {
             program,
             started,
@@ -813,7 +830,15 @@ impl ProgramsView {
             }
             Step::Confirm(program, prepared) => {
                 let size = self.size(program);
-                let decision = confirmation(ctx, program, prepared, size, units, self.fresh);
+                let decision = confirmation(
+                    ctx,
+                    program,
+                    prepared,
+                    size,
+                    units,
+                    &self.launched,
+                    self.fresh,
+                );
                 self.fresh = false;
                 match decision {
                     Some(true) => self.launch(ctx),
@@ -849,6 +874,7 @@ fn confirmation(
     prepared: &Prepared,
     size: ProgramSize,
     units: UnitSystem,
+    launched: &[(EntryId, String)],
     fresh: bool,
 ) -> Option<bool> {
     let mut decision = None;
@@ -878,6 +904,12 @@ fn confirmation(
         ui.label(
             RichText::new(text::UNINSTALL_NO_QUESTION.get()).color(ui.visuals().warn_fg_color),
         );
+        for (_, name) in launched {
+            ui.label(
+                RichText::new(text::UNINSTALL_MAY_BE_OPEN.fill(name))
+                    .color(ui.visuals().warn_fg_color),
+            );
+        }
         ui.add_space(6.0);
         ui.label(text::UNINSTALL_COMMAND.get());
         ui.add(egui::Label::new(RichText::new(prepared.command()).monospace()).wrap());

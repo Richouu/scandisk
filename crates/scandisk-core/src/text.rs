@@ -1865,6 +1865,12 @@ pub static UNINSTALL_NO_QUESTION: Tr = Tr::new(
     "Une fois lancé, ce désinstalleur peut retirer le programme sans autre confirmation.",
     "Once started, this uninstaller may remove the program without asking again.",
 );
+pub static UNINSTALL_MAY_BE_OPEN: Tr = Tr::new(
+    "Le désinstalleur de {} est peut-être encore ouvert. Si c'est le cas, terminer la \
+     désinstallation ou fermer le désinstalleur avant de continuer.",
+    "The uninstaller for {} may still be open. If it is, finish the uninstall or close the \
+     uninstaller before continuing.",
+);
 pub static UNINSTALL_INSTALLER_NAME: Tr = Tr::new(
     "Nom enregistré par Windows Installer : {}",
     "Name recorded by Windows Installer: {}",
