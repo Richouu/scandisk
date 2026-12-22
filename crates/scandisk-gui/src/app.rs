@@ -1506,7 +1506,8 @@ impl ScanDiskApp {
         self.trash_warning = warning;
         let warning = installed.or(warning.map(str::to_owned));
         let no_bin = self.trash_no_bin;
-        let (armed, first_frame) = if no_bin.is_some() {
+        let again = self.trash_recheck.as_ref().is_some_and(|r| r.again);
+        let (armed, first_frame) = if no_bin.is_some() || again {
             let (now, held) = ctx.input(|i| {
                 (
                     i.time,
@@ -1532,10 +1533,18 @@ impl ScanDiskApp {
                 None => text::GUI_TRASH_TITLE.get(),
             });
             ui.add_space(6.0);
-            // Les boutons restent visibles, même avec des chemins longs dans une petite fenêtre.
+            // L'avertissement et les boutons restent visibles, même avec des chemins longs dans une
+            // petite fenêtre : seul le détail défile.
+            let mut other = None;
+            if let Some((outcome, path)) = compared {
+                if recheck_notice(ui, outcome) {
+                    other = Some(path);
+                }
+            }
+            let used = ui.min_rect().height();
             egui::ScrollArea::vertical()
                 .id_salt("trash-details")
-                .max_height((ctx.content_rect().height() - 110.0).max(40.0))
+                .max_height((ctx.content_rect().height() - used - 78.0).max(20.0))
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new(path.to_string_lossy()).strong());
                     ui.label(format_size(size, self.display.units));
@@ -1544,8 +1553,10 @@ impl ScanDiskApp {
                         ui.label(egui::RichText::new(warning).color(ui.visuals().warn_fg_color));
                         ui.add_space(6.0);
                     }
-                    if let Some((outcome, other)) = compared {
-                        recheck_notice(ui, outcome, &other);
+                    if let Some(other) = other {
+                        ui.label(text::DUP_OTHER_COPY.get());
+                        ui.label(egui::RichText::new(other).weak());
+                        ui.add_space(6.0);
                     }
                     match no_bin {
                         Some(reason) => ui.label(
@@ -1596,6 +1607,11 @@ impl ScanDiskApp {
             // Comparer de nouveau, et avertir s'il le faut, avant de supprimer.
             Some(true) if self.trash_recheck.as_ref().is_some_and(|r| r.outdated()) => {
                 self.start_recheck(ctx, id);
+                // Un double-clic ne doit pas confirmer avant que le résultat soit lu.
+                self.trash_armed = DeleteArming::default();
+                if let Some(recheck) = &mut self.trash_recheck {
+                    recheck.again = true;
+                }
             }
             Some(true) => {
                 self.trash_request = None;
@@ -2618,6 +2634,8 @@ struct TrashRecheck {
     result: Receiver<(Option<CopyState>, Option<Recheck>)>,
     seen: Option<CopyState>,
     outcome: Option<Recheck>,
+    /// Relancée au moment du clic : la suppression demande un nouvel appui, après un délai.
+    again: bool,
 }
 
 /// Identité, taille et date d'un exemplaire.
@@ -2641,6 +2659,7 @@ impl TrashRecheck {
             }),
             seen: None,
             outcome: None,
+            again: false,
         }
     }
 
@@ -2673,8 +2692,8 @@ impl Drop for TrashRecheck {
 }
 
 /// Dans la confirmation : comparaison en cours, ou ce qui empêche de tenir les deux fichiers
-/// pour identiques. Rien s'ils le sont.
-fn recheck_notice(ui: &mut egui::Ui, outcome: Option<Recheck>, other: &str) {
+/// pour identiques. Rien s'ils le sont. Rend vrai si l'autre exemplaire est à nommer.
+fn recheck_notice(ui: &mut egui::Ui, outcome: Option<Recheck>) -> bool {
     let warning = match outcome {
         None => {
             ui.horizontal(|ui| {
@@ -2682,17 +2701,17 @@ fn recheck_notice(ui: &mut egui::Ui, outcome: Option<Recheck>, other: &str) {
                 ui.label(text::DUP_RECHECK_RUNNING.get());
             });
             ui.add_space(6.0);
-            return;
+            return false;
         }
-        Some(Recheck::Identical) => return,
+        Some(Recheck::Identical) => return false,
         Some(Recheck::Different) => text::DUP_RECHECK_DIFFERENT.get(),
         Some(Recheck::OtherMissing) => text::DUP_RECHECK_MISSING.get(),
         Some(Recheck::Unreadable) => text::DUP_RECHECK_UNREADABLE.get(),
     };
     let color = ui.visuals().error_fg_color;
     ui.label(egui::RichText::new(warning).strong().color(color));
-    ui.label(egui::RichText::new(other).weak());
     ui.add_space(6.0);
+    true
 }
 
 /// Bouton « Supprimer définitivement » armé seulement après un délai et une fois tout
@@ -3904,7 +3923,10 @@ mod tests {
         h.key(Key::Escape);
 
         // Trouvé identique, puis disparu avant le clic : comparé de nouveau, rien n'est supprimé.
+        // Dans la plus petite fenêtre au plus fort zoom, l'avertissement se voit sans défiler.
         let label = text::GUI_DELETE_CONFIRM.get();
+        let size = std::mem::replace(&mut h.size, window::MIN_SIZE / style::ZOOM_MAX);
+        let screen = Rect::from_min_size(Pos2::ZERO, h.size);
         assert_eq!(ask(&mut h), None);
         let aside = dir.join("alpha/ailleurs.bin");
         fs::rename(&old, &aside).expect("déplacement");
@@ -3920,10 +3942,16 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(h.text_center(warnings[1]).is_some());
+        let warning = h.text_center(warnings[1]).expect("avertissement");
+        assert!(screen.shrink(8.0).contains(warning), "{warning:?}");
+        // Le second appui d'un double-clic ne supprime rien.
+        let button = h.text_center(label).expect("bouton affiché");
+        h.click(button, PointerButton::Primary);
+        assert_eq!(h.app.trash_request, Some(target), "toujours ouverte");
         assert!(new.exists());
         fs::rename(&aside, &old).expect("retour");
         h.key(Key::Escape);
+        h.size = size;
 
         // Même taille, même date, autre contenu.
         fs::write(&old, vec![8u8; 4000]).expect("écriture");
@@ -3944,6 +3972,7 @@ mod tests {
             result,
             seen: None,
             outcome: None,
+            again: false,
         });
         h.frame(vec![]);
         h.time += DELETE_ARM_SECS;
@@ -3970,6 +3999,7 @@ mod tests {
             result,
             seen: None,
             outcome: None,
+            again: false,
         });
         h.frame(vec![]);
         assert!(h.text_center(warnings[2]).is_some());
@@ -3981,8 +4011,8 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
-    /// Chemins longs, avertissement et petite fenêtre agrandie par le zoom : les deux boutons des
-    /// deux confirmations restent à l'écran.
+    /// Chemins longs et petite fenêtre agrandie par le zoom : l'avertissement de la comparaison et
+    /// les deux boutons des deux confirmations restent à l'écran, sans faire défiler.
     #[test]
     fn trash_buttons_stay_on_a_small_screen() {
         let dir = sample_dir("corbeille-petite");
@@ -3993,13 +4023,18 @@ mod tests {
         let mut h = Harness::new(&dir);
         let ctx = h.ctx.clone();
         let target = h.id_of("visé.bin");
+        let bin = (None, text::GUI_TRASH_CONFIRM.get());
+        let delete = (Some(NoRecycleBin::Network), text::GUI_DELETE_CONFIRM.get());
+        let warnings = [
+            (Recheck::Different, text::DUP_RECHECK_DIFFERENT.get()),
+            (Recheck::OtherMissing, text::DUP_RECHECK_MISSING.get()),
+            (Recheck::Unreadable, text::DUP_RECHECK_UNREADABLE.get()),
+        ];
+        let cases = warnings.map(|w| [(bin, w), (delete, w)]);
         for zoom in [1.0, 1.5, style::ZOOM_MAX] {
             h.size = window::MIN_SIZE / zoom;
             let screen = Rect::from_min_size(Pos2::ZERO, h.size);
-            for (no_bin, label) in [
-                (None, text::GUI_TRASH_CONFIRM.get()),
-                (Some(NoRecycleBin::Network), text::GUI_DELETE_CONFIRM.get()),
-            ] {
+            for ((no_bin, label), (outcome, warning)) in cases.into_iter().flatten() {
                 h.app.handle_action(&ctx, ViewAction::Trash(target));
                 h.app.trash_no_bin = no_bin;
                 h.app.trash_recheck = Some(TrashRecheck {
@@ -4007,12 +4042,13 @@ mod tests {
                     cancel: CancelToken::new(),
                     result: crossbeam_channel::never(),
                     seen: None,
-                    outcome: Some(Recheck::Different),
+                    outcome: Some(outcome),
+                    again: false,
                 });
                 for _ in 0..4 {
                     h.frame(vec![]);
                 }
-                for label in [label, text::GUI_TRASH_CANCEL.get()] {
+                for label in [warning, label, text::GUI_TRASH_CANCEL.get()] {
                     let center = h.text_center(label);
                     assert!(
                         center.is_some_and(|c| screen.shrink(8.0).contains(c)),

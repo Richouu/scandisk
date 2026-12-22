@@ -79,7 +79,7 @@ Required before continuing past the SmartScreen warning on Windows, optional oth
 
 Earlier versions marked portable mode with a `portable.txt` file and named the preferences `preferences.json`. If `scandisk-preferences.json` is missing and `portable.txt` is present, ScanDisk reads that `preferences.json` next to the program, without deleting it.
 
-The last check for new versions is kept in `avis.json` and `avis.lock`, next to `preferences.json`. In the portable version, these files are named `scandisk-avis.json` and `scandisk-avis.lock`, next to the program.
+ScanDisk stores update check information in `avis.json`, next to `preferences.json`. The `avis.lock` file prevents two instances from changing it at the same time. In the portable version, these files are named `scandisk-avis.json` and `scandisk-avis.lock` and are stored next to the executable.
 
 `sh scripts/test-install-user.sh` checks `install-user.sh` in a throwaway folder: marker added, old preferences copied, existing settings never overwritten.
 

@@ -868,6 +868,7 @@ pub static DUP_OUTDATED: Tr = Tr::new(
     "Some files have been rescanned since the last duplicate search. Run the search again to compare their contents.",
 );
 pub static DUP_UP_TO: Tr = Tr::new("jusqu'à", "up to");
+pub static DUP_OTHER_COPY: Tr = Tr::new("Autre exemplaire :", "Other copy:");
 pub static DUP_RECHECK_RUNNING: Tr = Tr::new(
     "Comparaison avec l'autre exemplaire…",
     "Comparing with the other copy…",
