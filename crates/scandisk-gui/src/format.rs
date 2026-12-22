@@ -20,7 +20,7 @@ pub fn date(secs: Option<i64>) -> String {
 /// « il y a 2 sem. », « il y a 5 mois », puis la date seule au-delà d'un an
 /// (« 18 avr. 2025 »). Une date dans le futur s'affiche en entier.
 pub fn relative_date(secs: Option<i64>, now: i64) -> String {
-    use chrono::{Datelike, TimeZone};
+    use chrono::TimeZone;
     let Some(when) = secs.and_then(|s| chrono::Local.timestamp_opt(s, 0).single()) else {
         return String::new();
     };
@@ -35,13 +35,19 @@ pub fn relative_date(secs: Option<i64>, now: i64) -> String {
         7..=34 => text::GUI_DATE_WEEKS_AGO.fill(days / 7),
         35..=364 => text::GUI_DATE_MONTHS_AGO.fill((days / 30).max(1)),
         _ if days < 0 => date(secs),
-        _ => format!(
-            "{} {} {}",
-            when.day(),
-            text::GUI_MONTHS_SHORT.get()[when.month0() as usize],
-            when.year()
-        ),
+        _ => day(when.date_naive()),
     }
+}
+
+/// Jour seul : « 18 avr. 2025 ».
+pub fn day(date: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    format!(
+        "{} {} {}",
+        date.day(),
+        text::GUI_MONTHS_SHORT.get()[date.month0() as usize],
+        date.year()
+    )
 }
 
 /// Entier avec séparateur de milliers : « 1 234 567 », « 1,234,567 ».

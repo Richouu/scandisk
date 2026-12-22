@@ -28,6 +28,7 @@ impl ScanDiskApp {
                     if let Some(session) = self.session.as_mut() {
                         session.tab = Tab::Reports;
                     }
+                    self.programs.open = false;
                 }
                 if busy {
                     if icons::button(ui, Icon::Stop, text::GUI_RB_STOP.get()).clicked() {
@@ -69,7 +70,9 @@ impl ScanDiskApp {
                         self.relaunch_elevated(ui.ctx());
                     }
                 }
-                if let Some(session) = self.session.as_mut().filter(|s| s.tab == Tab::Tree) {
+                let programs = self.programs.open;
+                let tree_shown = |s: &&mut super::Session| s.tab == Tab::Tree && !programs;
+                if let Some(session) = self.session.as_mut().filter(tree_shown) {
                     ui.add_space(8.0);
                     if icons::icon_toggle(
                         ui,
@@ -93,12 +96,14 @@ impl ScanDiskApp {
                     }
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let title = self
-                        .session
-                        .as_ref()
-                        .map_or(text::GUI_NAV_HOME.get(), |s| sidebar::screen_title(s.tab));
+                    let session = self.session.as_ref().filter(|_| !programs);
+                    let title = if programs {
+                        text::GUI_NAV_PROGRAMS.get()
+                    } else {
+                        session.map_or(text::GUI_NAV_HOME.get(), |s| sidebar::screen_title(s.tab))
+                    };
                     ui.label(egui::RichText::new(title).strong().size(15.0));
-                    if let Some(session) = &self.session {
+                    if let Some(session) = session {
                         ui.add(
                             egui::Label::new(egui::RichText::new(session.machine.summary()).weak())
                                 .truncate(),

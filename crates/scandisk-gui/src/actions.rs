@@ -65,6 +65,15 @@ pub fn open_uninstall() {
         .spawn();
 }
 
+/// Ouvre Paramètres › Applications, sinon le Panneau de configuration.
+pub fn open_apps_settings() {
+    std::thread::spawn(|| {
+        if opener::open("ms-settings:appsfeatures").is_err() {
+            open_uninstall();
+        }
+    });
+}
+
 /// Ouvre la Protection du système de Windows (points de restauration).
 pub fn open_system_protection() {
     let _ = std::process::Command::new("SystemPropertiesProtection.exe").spawn();

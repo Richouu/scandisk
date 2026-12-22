@@ -9,6 +9,7 @@ use scandisk_core::analysis::{self, SizeKind};
 use scandisk_core::cleanup::{self, Shortcut};
 use scandisk_core::export::flag_labels;
 use scandisk_core::filter::now_secs;
+use scandisk_core::programs::ProgramList;
 use scandisk_core::system_items;
 use scandisk_core::units::format_percent;
 use scandisk_core::{NodeFlags, NodeId, Tree, UnitSystem, format_size, text};
@@ -79,13 +80,15 @@ pub struct DisplayOptions {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum MenuState {
+pub(crate) enum MenuState<'a> {
     Scanning,
     Snapshot,
     Local,
+    /// Comme `Local`, avec les programmes installés sur ce poste.
+    LocalWithPrograms(&'a ProgramList),
 }
 
-impl MenuState {
+impl MenuState<'_> {
     pub(crate) fn busy(self) -> bool {
         matches!(self, Self::Scanning)
     }
@@ -94,7 +97,7 @@ impl MenuState {
     /// travers un lien suivi (il est ailleurs sur le disque), ni un élément système
     /// protégé (voir [`protected`]), ni un élément dont le chemin réel est inconnu.
     pub(crate) fn can_trash(self, tree: &Tree, id: NodeId) -> bool {
-        matches!(self, Self::Local)
+        self.live()
             && id != NodeId::ROOT
             && !tree.under_link(id)
             && tree.real_path(id).is_some()
@@ -103,7 +106,22 @@ impl MenuState {
 
     /// Analyse en direct (ni rouverte, ni en cours) : on peut agir sur le disque.
     pub(crate) fn live(self) -> bool {
-        matches!(self, Self::Local)
+        matches!(self, Self::Local | Self::LocalWithPrograms(_))
+    }
+
+    /// Programmes installés dans le dossier `id` ou au-dessus, le plus précis d'abord, avec leur
+    /// rang dans la liste.
+    fn programs_at(self, tree: &Tree, id: NodeId) -> Vec<(usize, String)> {
+        let (Self::LocalWithPrograms(list), Some(real)) = (self, tree.real_path(id)) else {
+            return Vec::new();
+        };
+        let found = list.at(&real).into_iter();
+        found
+            .filter_map(|program| {
+                let index = list.programs.iter().position(|p| p.id == program.id)?;
+                Some((index, program.name.clone()))
+            })
+            .collect()
     }
 
     /// Raccourcis vers les outils de Windows (D9) : seulement sous Windows, et pas sur
@@ -146,6 +164,8 @@ pub enum ViewAction {
     Export(NodeId, ReportFormat),
     /// Raccourci vers un outil de Windows pour cet élément.
     Shortcut(NodeId, Shortcut),
+    /// Désinstaller ce programme (rang dans la liste des programmes installés).
+    Uninstall(usize),
 }
 
 /// Ligne affichée.
@@ -719,7 +739,17 @@ pub(crate) fn context_menu(
             });
         });
     }
-    if let Some(shortcut) = cleanup::shortcut(path).filter(|_| menu.shortcuts()) {
+    let programs = if is_dir {
+        menu.programs_at(tree, id)
+    } else {
+        Vec::new()
+    };
+    uninstall_menu(ui, &programs, actions);
+    // Le programme est connu : le raccourci général n'apporterait rien.
+    let shortcut = cleanup::shortcut(path).filter(|&shortcut| {
+        menu.shortcuts() && (shortcut != Shortcut::Uninstall || programs.is_empty())
+    });
+    if let Some(shortcut) = shortcut {
         let icon = match shortcut {
             Shortcut::Uninstall => Icon::Settings,
             Shortcut::DiskCleanup => Icon::Drive,
@@ -740,6 +770,30 @@ pub(crate) fn context_menu(
         actions.push(ViewAction::Trash(id));
         ui.close();
     }
+}
+
+/// Désinstallation des programmes d'un dossier : directe s'il n'y en a qu'un.
+fn uninstall_menu(ui: &mut egui::Ui, programs: &[(usize, String)], actions: &mut Vec<ViewAction>) {
+    if programs.is_empty() {
+        return;
+    }
+    ui.separator();
+    if let [(index, name)] = programs {
+        let label = text::UNINSTALL_NAMED.fill(name);
+        if icons::button(ui, Icon::Blocks, label).clicked() {
+            actions.push(ViewAction::Uninstall(*index));
+            ui.close();
+        }
+        return;
+    }
+    ui.menu_button(text::UNINSTALL_FROM_FOLDER.get(), |ui| {
+        for (index, name) in programs {
+            if ui.button(name).clicked() {
+                actions.push(ViewAction::Uninstall(*index));
+                ui.close();
+            }
+        }
+    });
 }
 
 /// Élément système de Windows que le menu ne propose jamais de mettre à la corbeille :
@@ -814,7 +868,7 @@ pub(crate) fn triangle(center: Pos2, expanded: bool, color: Color32) -> Shape {
 }
 
 /// Petit triangle de tri : pointe vers le bas pour un ordre décroissant.
-fn sort_arrow(center: Pos2, descending: bool, color: Color32) -> Shape {
+pub(crate) fn sort_arrow(center: Pos2, descending: bool, color: Color32) -> Shape {
     let (w, h) = (4.0, 3.0);
     let points = if descending {
         vec![

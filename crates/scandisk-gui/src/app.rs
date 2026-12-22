@@ -16,6 +16,7 @@ use scandisk_core::filter::now_secs;
 use scandisk_core::health::{Health, Unavailable};
 use scandisk_core::pdf_report::write_pdf;
 use scandisk_core::platform::{self, FreeUpCount, FreeUpRefusal, NoRecycleBin, Volume, VolumeKind};
+use scandisk_core::programs;
 use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::{
@@ -43,6 +44,7 @@ use crate::home::{self, HomeAction};
 use crate::icons::{self, Icon};
 use crate::migration_view::MigrationView;
 use crate::prefs::{LanguageChoice, Prefs, ThemeChoice};
+use crate::programs_view::{ProgramsEvent, ProgramsView};
 use crate::search_view::SearchView;
 use crate::style;
 use crate::treemap_view::{TreemapEvent, TreemapView};
@@ -173,7 +175,7 @@ impl Session {
         self.tree.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn menu_state(&self) -> MenuState {
+    fn menu_state(&self) -> MenuState<'static> {
         if self.job.is_some() {
             MenuState::Scanning
         } else if self.loaded_from.is_some() {
@@ -217,6 +219,9 @@ pub struct ScanDiskApp {
     health: HashMap<PathBuf, Health>,
     health_rx: Option<Receiver<HashMap<PathBuf, Health>>>,
     session: Option<Session>,
+    programs: ProgramsView,
+    /// Écran « Programmes » proposé : sous Windows seulement (et dans les tests).
+    programs_available: bool,
     options: ScanOptions,
     display: DisplayOptions,
     trash_request: Option<NodeId>,
@@ -309,6 +314,8 @@ impl ScanDiskApp {
             health: HashMap::new(),
             health_rx: None,
             session: None,
+            programs: ProgramsView::default(),
+            programs_available: cfg!(windows),
             options: ScanOptions {
                 follow_links: prefs.follow_links,
                 cross_mounts: prefs.cross_mounts,
@@ -359,6 +366,9 @@ impl ScanDiskApp {
             news: None,
         };
         app.refresh_volumes();
+        if app.programs_available {
+            app.programs.refresh(ctx);
+        }
         let is_snapshot = initial
             .as_ref()
             .and_then(|p| p.extension())
@@ -378,6 +388,11 @@ impl ScanDiskApp {
             session.tab = start_tab;
         }
         app
+    }
+
+    /// Ouvre l'écran « Programmes » (`--programs`), s'il existe sur ce système.
+    pub fn show_programs(&mut self, open: bool) {
+        self.programs.open = open && self.programs_available;
     }
 
     /// Au lancement : après une mise à jour, ouvre les nouveautés depuis la version vue.
@@ -457,6 +472,7 @@ impl ScanDiskApp {
                     progress: ProgressSnapshot::default(),
                 };
                 self.session = Some(Session::new(tree, Some(job), &self.prefs));
+                self.programs.open = false;
                 self.trash_request = None;
                 self.free_up_request = None;
                 self.message = None;
@@ -891,6 +907,7 @@ impl ScanDiskApp {
                 // disque n'aurait pas de sens à côté.
                 session.disk = None;
                 self.session = Some(session);
+                self.programs.open = false;
                 self.trash_request = None;
                 self.free_up_request = None;
                 self.message = None;
@@ -968,6 +985,7 @@ impl ScanDiskApp {
             new_machine: session.machine.clone(),
         });
         session.tab = Tab::Changes;
+        self.programs.open = false;
     }
 
     /// `--compare` : compare dès que l'analyse est terminée.
@@ -1021,6 +1039,32 @@ impl ScanDiskApp {
         }
     }
 
+    fn handle_programs(&mut self, event: ProgramsEvent) {
+        match event {
+            ProgramsEvent::Message { text, error } => self.message = Some(Message { text, error }),
+            ProgramsEvent::Removed(folder) => self.update_removed(&folder),
+        }
+    }
+
+    /// Un programme vient d'être désinstallé : son dossier est réanalysé s'il est encore là, ou
+    /// retiré de l'arbre s'il a disparu. Le dossier parent n'est pas touché.
+    fn update_removed(&mut self, folder: &Path) {
+        let Some(session) = self.session.as_mut().filter(|s| s.menu_state().live()) else {
+            return;
+        };
+        let Some(id) = programs::node_at(&session.lock(), folder).filter(|&id| id != NodeId::ROOT)
+        else {
+            return;
+        };
+        match std::fs::symlink_metadata(folder) {
+            Ok(_) => self.start_rescan(id),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                forget_removed(session, id);
+            }
+            Err(_) => {}
+        }
+    }
+
     fn handle_action(&mut self, ctx: &egui::Context, action: ViewAction) {
         let Some(session) = self.session.as_ref() else {
             return;
@@ -1064,6 +1108,12 @@ impl ScanDiskApp {
                 }
             }
             ViewAction::Export(id, format) => self.export(format.into(), Some(id)),
+            ViewAction::Uninstall(index) => {
+                let list = self.programs.list();
+                if let Some(program) = list.as_ref().and_then(|list| list.programs.get(index)) {
+                    self.programs.request(program.clone(), ctx);
+                }
+            }
             ViewAction::TypesOf(id) => {
                 if let Some(session) = self.session.as_mut() {
                     session.types.set_scope(id);
@@ -1366,14 +1416,25 @@ impl ScanDiskApp {
             self.trash_request = None;
             return;
         };
-        let (path, size, is_dir, warning) = {
+        let (path, size, is_dir, warning, installed) = {
             let tree = session.lock();
             let node = tree.get(id);
             let warning = crate::view::in_program_folder(&tree, id)
                 .then(|| text::GUI_TRASH_PROGRAM_WARNING.get());
-            (tree.path(id), node.logical, node.is_dir(), warning)
+            let installed = tree
+                .real_path(id)
+                .and_then(|real| self.programs.uninstallable_at(&real))
+                .map(|name| text::GUI_TRASH_INSTALLED_WARNING.fill(name));
+            (
+                tree.path(id),
+                node.logical,
+                node.is_dir(),
+                warning,
+                installed,
+            )
         };
         self.trash_warning = warning;
+        let warning = installed.or(warning.map(str::to_owned));
         let no_bin = self.trash_no_bin;
         let (armed, first_frame) = if no_bin.is_some() {
             let (now, held) = ctx.input(|i| {
@@ -1591,6 +1652,9 @@ impl ScanDiskApp {
             style::set_zoom(&ctx, ctx.zoom_factor() * zoom_delta);
         }
         self.poll();
+        for event in self.programs.poll(&ctx) {
+            self.handle_programs(event);
+        }
         self.auto_start_duplicates(&ctx);
         self.auto_start_compare();
         self.auto_start_verify(&ctx);
@@ -1633,14 +1697,26 @@ impl ScanDiskApp {
                 session.tab = Tab::Tree;
             }
         }
+        let installed = self.programs.list();
         egui::CentralPanel::default().show(ui, |ui| {
+            if self.programs.open {
+                let busy = self.busy();
+                let session = self.session.as_ref().filter(|s| s.menu_state().live());
+                let tree = session.map(|session| session.lock());
+                self.programs
+                    .show(ui, tree.as_deref(), busy, self.display.units);
+                return;
+            }
             if self.session.as_ref().is_some_and(|s| s.tab == Tab::Reports) {
                 self.reports_screen(ui);
                 return;
             }
             match self.session.as_mut() {
                 Some(session) => {
-                    let menu = session.menu_state();
+                    let menu = match (session.menu_state(), installed.as_deref()) {
+                        (MenuState::Local, Some(list)) => MenuState::LocalWithPrograms(list),
+                        (menu, _) => menu,
+                    };
                     let busy = menu.busy();
                     summary_bar(ui, session, self.display);
                     ui.add_space(8.0);
@@ -1822,6 +1898,7 @@ impl ScanDiskApp {
         }
         self.trash_dialog(&ctx);
         self.free_up_dialog(&ctx);
+        self.programs.dialogs(&ctx, self.display.units);
         self.news_dialog(&ctx);
     }
 }
@@ -4870,6 +4947,429 @@ mod tests {
                 total / 60,
                 max
             );
+        }
+    }
+
+    mod programs_screen {
+        use super::*;
+        use crate::programs_view::Backend;
+        use scandisk_core::leftovers::{Leftover, Reason, StillInstalled};
+        use scandisk_core::platform::FileId;
+        use scandisk_core::programs::{
+            EntryId, EntryState, ProgramList, RawEntry, RawList, Source,
+        };
+        use scandisk_core::uninstall::{
+            Guarded, MsiContext, MsiState, Outcome, Refusal, Rights, System,
+        };
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        /// Windows factice : une entrée par programme, retirée par `gone`.
+        struct Fake {
+            gone: &'static AtomicBool,
+            launches: &'static AtomicUsize,
+            outcome: Outcome,
+        }
+
+        fn raw(name: &str, publisher: &str, folder: &str, kib: u32) -> (EntryId, RawEntry) {
+            let id = EntryId {
+                source: Source::Machine64,
+                key: name.to_string(),
+            };
+            let entry = RawEntry {
+                display_name: Some(name.to_string()),
+                display_version: Some("1.2".into()),
+                publisher: Some(publisher.to_string()),
+                install_date: Some("20250418".into()),
+                install_location: Some(folder.to_string()),
+                estimated_size: Some(kib),
+                uninstall_string: Some(format!(r#""{folder}\unins000.exe""#)),
+                ..RawEntry::default()
+            };
+            (id, entry)
+        }
+
+        fn entries() -> Vec<(EntryId, RawEntry)> {
+            let mut silent = raw("Muet", "Lambda", r"D:\Muet", 10);
+            silent.1.uninstall_string = Some(r#""D:\Muet\u.exe" /S"#.into());
+            vec![
+                raw("Beta", "Lambda", r"C:\Program Files\Beta", 1),
+                raw("Alpha", "Omega", r"D:\Alpha", 2048),
+                silent,
+            ]
+        }
+
+        fn list_of(entries: Vec<(EntryId, RawEntry)>) -> ProgramList {
+            let mut list = ProgramList::new(RawList {
+                entries,
+                ..RawList::default()
+            });
+            list.locate(|path| Some(path.to_path_buf()));
+            list
+        }
+
+        impl System for Fake {
+            fn rights(&self) -> Rights {
+                Rights::Normal
+            }
+
+            fn entry(&self, id: &EntryId) -> EntryState {
+                let found = entries().into_iter().find(|(known, _)| known == id);
+                match found.filter(|_| !self.gone.load(Ordering::SeqCst)) {
+                    Some((_, entry)) => EntryState::Present(Box::new(entry)),
+                    None => EntryState::Absent,
+                }
+            }
+
+            fn msi(&self, _product: &str, _context: MsiContext) -> MsiState {
+                MsiState::NotInstalled
+            }
+
+            fn msiexec(&self) -> Option<PathBuf> {
+                None
+            }
+
+            fn guard(&self, path: &Path) -> Result<Guarded, Refusal> {
+                Ok(Guarded {
+                    path: path.to_path_buf(),
+                    id: FileId {
+                        volume: 1,
+                        index: 1,
+                    },
+                    hold: Box::new(()),
+                })
+            }
+
+            fn run_msi(&self, _msiexec: &Path, _product: &str) -> Outcome {
+                Outcome::Unconfirmed
+            }
+
+            fn run_exe(&self, _file: &Guarded, _argument: Option<&str>) -> Outcome {
+                self.launches.fetch_add(1, Ordering::SeqCst);
+                self.outcome.clone()
+            }
+
+            fn run_relay(&self, _arguments: &str) -> Outcome {
+                Outcome::Unconfirmed
+            }
+        }
+
+        fn read_all() -> ProgramList {
+            list_of(entries())
+        }
+
+        /// Interface sur `dir`, analysé comme s'il était C:\Program Files.
+        fn open(dir: &Path, system: Fake, read: fn() -> ProgramList) -> Harness {
+            let mut h = Harness::new(dir);
+            h.session()
+                .lock()
+                .set_root_real(Some(PathBuf::from(r"C:\Program Files")));
+            h.app.programs_available = true;
+            h.app.programs.backend = Backend {
+                system: Arc::new(system),
+                read,
+                measure: |path, _| (path == Path::new(r"D:\Alpha")).then_some(3 << 30),
+                remaining: |_, _| Some((PathBuf::from(r"C:\Program Files\Beta"), 5 << 20)),
+                suggest: |_, _| {
+                    Some(vec![Leftover {
+                        path: PathBuf::from(r"C:\ProgramData\Lambda"),
+                        reason: Reason::Publisher,
+                        still_installed: StillInstalled::SamePublisher(vec!["Muet".into()]),
+                    }])
+                },
+            };
+            let ctx = h.ctx.clone();
+            h.app.programs.refresh(&ctx);
+            wait_until(&mut h, |h| h.app.programs.list().is_some());
+            h
+        }
+
+        fn wait_until(h: &mut Harness, done: impl Fn(&Harness) -> bool) {
+            for _ in 0..2000 {
+                h.frame(vec![]);
+                if done(h) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("attente trop longue");
+        }
+
+        /// Attend que `label` soit affiché.
+        fn wait_text(h: &mut Harness, label: &str) -> Pos2 {
+            for _ in 0..2000 {
+                if let Some(center) = h.text_center(label) {
+                    return center;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("jamais affiché : {label} ; {:?}", h.shown_texts());
+        }
+
+        fn click_uninstall(h: &mut Harness, name: &str) {
+            h.frame(vec![]);
+            let button = h
+                .app
+                .programs
+                .buttons
+                .iter()
+                .find(|(shown, _)| shown == name)
+                .map(|(_, rect)| rect.center())
+                .expect("ligne affichée");
+            h.click(button, PointerButton::Primary);
+        }
+
+        #[test]
+        fn programs_are_listed_with_their_measured_or_declared_size() {
+            static GONE: AtomicBool = AtomicBool::new(false);
+            static LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+            let dir = sample_dir("programmes-liste");
+            let system = Fake {
+                gone: &GONE,
+                launches: &LAUNCHES,
+                outcome: Outcome::Started,
+            };
+            let mut h = open(&dir, system, read_all);
+            let nav = h.text_center(text::GUI_NAV_PROGRAMS.get());
+            h.click(
+                nav.expect("entrée de la barre latérale"),
+                PointerButton::Primary,
+            );
+            assert!(h.app.programs.open);
+            wait_text(&mut h, "3,0 Gio");
+            let texts = h.shown_texts();
+            // Beta est dans l'analyse, Alpha est mesuré sur le disque, Muet est illisible.
+            let beta = h.id_of("Beta");
+            let beta = h.session().lock().get(beta).allocated;
+            for expected in [
+                format_size(beta, UnitSystem::Binary),
+                "10,0 Kio (estimation)".to_string(),
+                "Omega".to_string(),
+                "18 avr. 2025".to_string(),
+            ] {
+                assert!(texts.contains(&expected), "{expected} dans {texts:?}");
+            }
+            let order = |h: &Harness| -> Vec<String> {
+                let rows = h.app.programs.buttons.iter();
+                rows.map(|(name, _)| name.clone()).collect()
+            };
+            assert_eq!(order(&h)[0], "Alpha", "le plus gros d'abord");
+            let header = h.text_center(text::GUI_COL_NAME.get()).expect("en-tête");
+            h.click(header, PointerButton::Primary);
+            assert_eq!(order(&h), ["Alpha", "Beta", "Muet"]);
+            h.click(header, PointerButton::Primary);
+            assert_eq!(order(&h), ["Muet", "Beta", "Alpha"]);
+            // La recherche porte aussi sur l'éditeur.
+            let search = h.text_center(text::PROGRAMS_SEARCH.get()).expect("champ");
+            h.click(search, PointerButton::Primary);
+            h.frame(vec![Event::Text("lambda".into())]);
+            h.frame(vec![]);
+            assert_eq!(order(&h), ["Muet", "Beta"]);
+            h.frame(vec![Event::Text("zz".into())]);
+            assert!(h.text_center(text::PROGRAMS_NO_MATCH.get()).is_some());
+            // Un écran de l'analyse remplace « Programmes ».
+            let types = h.text_center(text::GUI_NAV_TYPES.get()).expect("Types");
+            h.click(types, PointerButton::Primary);
+            assert!(!h.app.programs.open);
+            assert_eq!(h.session().tab, Tab::Types);
+            fs::remove_dir_all(&dir).expect("nettoyage");
+        }
+
+        #[test]
+        fn a_program_is_uninstalled_after_a_confirmation_then_checked() {
+            static GONE: AtomicBool = AtomicBool::new(false);
+            static LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+            fn read() -> ProgramList {
+                let mut entries = entries();
+                if GONE.load(Ordering::SeqCst) {
+                    entries.remove(0);
+                }
+                list_of(entries)
+            }
+            let dir = sample_dir("programmes-lancement");
+            let system = Fake {
+                gone: &GONE,
+                launches: &LAUNCHES,
+                outcome: Outcome::Started,
+            };
+            let mut h = open(&dir, system, read);
+            h.app.programs.open = true;
+            let title = text::UNINSTALL_TITLE.fill("Beta");
+
+            // Annuler a le focus : Entrée ne lance rien.
+            click_uninstall(&mut h, "Beta");
+            wait_text(&mut h, &title);
+            assert!(
+                h.text_center("\"C:\\Program Files\\Beta\\unins000.exe\"")
+                    .is_some(),
+                "commande exacte affichée"
+            );
+            h.key(Key::Enter);
+            assert!(h.text_center(&title).is_none(), "fermée");
+            assert_eq!(LAUNCHES.load(Ordering::SeqCst), 0);
+
+            click_uninstall(&mut h, "Beta");
+            wait_text(&mut h, &title);
+            let run = h.text_center(text::UNINSTALL_RUN.get()).expect("bouton");
+            h.click(run, PointerButton::Primary);
+            wait_text(&mut h, &text::UNINSTALL_STARTED.fill("Beta"));
+            assert_eq!(LAUNCHES.load(Ordering::SeqCst), 1);
+            wait_text(&mut h, &text::UNINSTALL_STILL_THERE.fill("Beta"));
+
+            // Pas de seconde désinstallation tant que la première n'est pas réglée.
+            click_uninstall(&mut h, "Alpha");
+            assert!(
+                h.text_center(&text::UNINSTALL_TITLE.fill("Alpha"))
+                    .is_none()
+            );
+
+            GONE.store(true, Ordering::SeqCst);
+            wait_text(&mut h, &text::UNINSTALL_GONE.fill("Beta"));
+            let texts = h.shown_texts();
+            for expected in [
+                r"Il reste 5,0 Mio dans C:\Program Files\Beta.",
+                r"C:\ProgramData\Lambda",
+                text::LEFTOVERS_PUBLISHER.get(),
+                &text::LEFTOVERS_SAME_PUBLISHER.fill("Muet"),
+            ] {
+                assert!(
+                    texts.iter().any(|t| t == expected),
+                    "{expected} : {texts:?}"
+                );
+            }
+            assert!(
+                !h.app
+                    .programs
+                    .buttons
+                    .iter()
+                    .any(|(name, _)| name == "Beta")
+            );
+            // Le dossier n'existe plus sur le disque : il quitte l'analyse, pas son parent.
+            wait_until(&mut h, |h| {
+                let tree = h.session().lock();
+                !tree
+                    .descendants(NodeId::ROOT)
+                    .any(|id| tree.get(id).name() == "Beta")
+            });
+            assert!(h.has_path(&dir.join("alpha")));
+            assert!(dir.join("Beta").exists(), "ScanDisk n'a rien supprimé");
+            assert_eq!(LAUNCHES.load(Ordering::SeqCst), 1);
+            fs::remove_dir_all(&dir).expect("nettoyage");
+        }
+
+        #[test]
+        fn a_refused_uninstaller_leads_to_the_settings() {
+            static GONE: AtomicBool = AtomicBool::new(false);
+            static LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+            let dir = sample_dir("programmes-refus");
+            let system = Fake {
+                gone: &GONE,
+                launches: &LAUNCHES,
+                outcome: Outcome::Cancelled,
+            };
+            let mut h = open(&dir, system, read_all);
+            h.app.programs.open = true;
+            click_uninstall(&mut h, "Muet");
+            wait_text(&mut h, text::UNINSTALL_UNSUPPORTED.get());
+            assert!(h.text_center(text::UNINSTALL_OPEN_SETTINGS.get()).is_some());
+            assert!(h.text_center(text::UNINSTALL_RUN.get()).is_none());
+            h.key(Key::Escape);
+            assert_eq!(LAUNCHES.load(Ordering::SeqCst), 0);
+
+            // Invite de Windows refusée : message, sans suivi.
+            click_uninstall(&mut h, "Alpha");
+            let run = wait_text(&mut h, text::UNINSTALL_RUN.get());
+            h.click(run, PointerButton::Primary);
+            wait_text(&mut h, &text::UNINSTALL_CANCELLED.fill("Alpha"));
+            assert!(h.text_center(text::UNINSTALL_CHECK.get()).is_none());
+            fs::remove_dir_all(&dir).expect("nettoyage");
+        }
+
+        #[test]
+        fn a_folder_of_the_scan_offers_to_uninstall_its_program() {
+            static GONE: AtomicBool = AtomicBool::new(false);
+            static LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+            let dir = sample_dir("programmes-dossier");
+            let system = Fake {
+                gone: &GONE,
+                launches: &LAUNCHES,
+                outcome: Outcome::Started,
+            };
+            let mut h = open(&dir, system, read_all);
+            let label = text::UNINSTALL_NAMED.fill("Beta");
+            let alpha = h.row_rect("alpha").center();
+            h.click(alpha, PointerButton::Secondary);
+            assert!(h.text_center(&label).is_none(), "autre dossier");
+            h.key(Key::Escape);
+            let beta = h.row_rect("Beta").center();
+            h.click(beta, PointerButton::Secondary);
+            let entry = h.text_center(&label).expect("proposé au clic droit");
+            h.click(entry, PointerButton::Primary);
+            wait_text(&mut h, &text::UNINSTALL_TITLE.fill("Beta"));
+            h.key(Key::Escape);
+            assert_eq!(LAUNCHES.load(Ordering::SeqCst), 0);
+
+            // Avertissement avant la corbeille : le programme est nommé. Un programme que
+            // ScanDisk ne désinstallerait pas garde le conseil général.
+            h.app.programs.open = false;
+            h.app.trash_request = Some(h.id_of("Beta"));
+            let named = text::GUI_TRASH_INSTALLED_WARNING.fill("Beta");
+            wait_text(&mut h, &named);
+            h.key(Key::Escape);
+            h.app.trash_request = Some(h.id_of("alpha"));
+            wait_text(&mut h, text::GUI_TRASH_PROGRAM_WARNING.get());
+            h.key(Key::Escape);
+
+            // Analyse rouverte : rien à désinstaller.
+            h.app.session.as_mut().expect("session").loaded_from = Some(dir.join("x.scandisk"));
+            h.frame(vec![]);
+            let beta = h.row_rect("Beta").center();
+            h.click(beta, PointerButton::Secondary);
+            assert!(h.text_center(&label).is_none());
+            fs::remove_dir_all(&dir).expect("nettoyage");
+        }
+
+        #[test]
+        fn the_screen_opens_without_a_scan_and_leads_back_home() {
+            static GONE: AtomicBool = AtomicBool::new(false);
+            static LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+            let dir = sample_dir("programmes-accueil");
+            let system = Fake {
+                gone: &GONE,
+                launches: &LAUNCHES,
+                outcome: Outcome::Started,
+            };
+            let mut h = open(&dir, system, read_all);
+            h.app.session = None;
+            h.app.show_programs(true);
+            wait_text(&mut h, "Alpha");
+            let home = h.text_center(text::GUI_NAV_HOME.get()).expect("Accueil");
+            h.click(home, PointerButton::Primary);
+            assert!(!h.app.programs.open);
+            // Ailleurs que sous Windows, l'écran n'existe pas.
+            h.app.programs_available = false;
+            h.app.show_programs(true);
+            assert!(!h.app.programs.open);
+            assert!(h.text_center(text::GUI_NAV_PROGRAMS.get()).is_none());
+            fs::remove_dir_all(&dir).expect("nettoyage");
+        }
+
+        #[test]
+        fn a_list_without_the_users_own_programs_says_so() {
+            let dir = sample_dir("programmes-compte");
+            let mut h = Harness::new(&dir);
+            h.app.programs_available = true;
+            h.app.programs.backend.read = || {
+                let mut list = list_of(entries());
+                list.other_account = true;
+                list.incomplete = true;
+                list
+            };
+            let ctx = h.ctx.clone();
+            h.app.programs.refresh(&ctx);
+            h.app.show_programs(true);
+            wait_text(&mut h, text::PROGRAMS_OTHER_ACCOUNT.get());
+            assert!(h.text_center(text::PROGRAMS_INCOMPLETE.get()).is_some());
+            fs::remove_dir_all(&dir).expect("nettoyage");
         }
     }
 

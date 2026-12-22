@@ -1,7 +1,7 @@
 //! ScanDisk : analyse graphique de l'occupation disque (Linux et Windows).
 //!
 //! Usage : `scandisk [--types|--ages|--search|--duplicates|--migration|--cleanup|--reports]
-//! [--compare ANCIENNE.scandisk] [--verify-copy COPIE [--verify-content]]
+//! [--programs] [--compare ANCIENNE.scandisk] [--verify-copy COPIE [--verify-content]]
 //! [dossier | smb://serveur/partage | analyse.scandisk]` — sans argument, affiche la liste
 //! des lecteurs ; un fichier `.scandisk` est rouvert ; les options ouvrent directement
 //! l'onglet voulu.
@@ -26,6 +26,7 @@ mod icon;
 mod icons;
 mod migration_view;
 mod prefs;
+mod programs_view;
 mod search_view;
 mod style;
 mod treemap_view;
@@ -40,11 +41,17 @@ use std::sync::Arc;
 use eframe::egui;
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu;
-use scandisk_core::{platform, text};
+use scandisk_core::{platform, text, uninstall};
 
 const ICON_SIZE: u32 = 64;
 
 fn main() -> ExitCode {
+    if let Some((uninstall::RELAY_OPTION, arguments)) = args()
+        .split_first()
+        .map(|(option, arguments)| (option.as_str(), arguments))
+    {
+        return ExitCode::from(uninstall::relay(arguments, &platform::NativeSystem).code());
+    }
     let crash_log = prefs::crash_log();
     crash::install(crash_log.clone());
     if elevate_at_launch() {
@@ -107,6 +114,7 @@ fn start(rendering: Rendering) -> eframe::Result {
         compare_with,
         verify_copy,
         verify_content,
+        programs,
     } = Launch::parse(&args());
     let icon = egui::IconData {
         rgba: icon::rgba(ICON_SIZE),
@@ -141,6 +149,7 @@ fn start(rendering: Rendering) -> eframe::Result {
                 app::ScanDiskApp::with_prefs(initial, start_tab, &cc.egui_ctx, prefs, true);
             app.auto_compare = compare_with;
             app.auto_verify = verify_copy.map(|copy| (copy, verify_content));
+            app.show_programs(programs);
             app.announce_news(existing_user);
             Ok(Box::new(app))
         }),
@@ -163,6 +172,8 @@ struct Launch {
     compare_with: Option<PathBuf>,
     verify_copy: Option<PathBuf>,
     verify_content: bool,
+    /// Écran « Programmes » (Windows).
+    programs: bool,
 }
 
 impl Launch {
@@ -173,6 +184,7 @@ impl Launch {
             compare_with: None,
             verify_copy: None,
             verify_content: false,
+            programs: false,
         };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -180,6 +192,7 @@ impl Launch {
                 "--compare" => launch.compare_with = args.next().map(platform::path_arg),
                 "--verify-copy" => launch.verify_copy = args.next().map(platform::path_arg),
                 "--verify-content" => launch.verify_content = true,
+                "--programs" => launch.programs = true,
                 "--types" => launch.start_tab = app::Tab::Types,
                 "--ages" => launch.start_tab = app::Tab::Ages,
                 "--search" => launch.start_tab = app::Tab::Search,

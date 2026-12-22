@@ -15,6 +15,7 @@ Version actuelle : **0.5.1** (nouveautés : `CHANGELOG.fr.md`, ou Réglages › 
 - Rapports PDF (A4) et HTML autonome avec le nom du client, du PC et de la session, et exports CSV et JSON, d'une sélection ou d'une arborescence complète.
 - Analyses enregistrées (`.scandisk`) et comparaison de deux analyses pour voir ce qui a grossi.
 - Nettoyage : ce qui peut libérer de la place (fichiers temporaires, caches, corbeille, Windows.old, points de restauration…), avec un renvoi vers l'outil de Windows. Ce sont des pistes à vérifier : supprimer Windows.old ou les points de restauration retire la possibilité de revenir en arrière. Dans cet écran, ScanDisk ne supprime rien lui-même, sauf la corbeille après confirmation. Les rapports commencent par ces recommandations chiffrées.
+- Programmes (Windows) : programmes installés et place qu'ils occupent, puis lancement de leur propre désinstalleur, après confirmation. ScanDisk montre ensuite les dossiers restants et ceux qui portent un nom proche, sans rien supprimer. Les applications du Microsoft Store ne sont pas listées.
 - Migration : problèmes de copie (chemins trop longs, fichiers trop gros pour le FAT32, noms refusés par OneDrive), durée de copie estimée, puis vérification de la copie (`--verify-copy`).
 - Fichiers OneDrive « en ligne uniquement » comptés à part, santé du disque (SMART) dans la barre latérale, « Analyser avec ScanDisk » (« Scan with ScanDisk » si l'installation est en anglais) dans le clic droit de l'Explorateur (version installée), partages `smb://serveur/partage`.
 

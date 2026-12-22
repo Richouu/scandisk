@@ -384,8 +384,16 @@ impl ScanDiskApp {
     }
 
     /// Écrans de l'analyse affichée (grisés sans analyse ; « Évolution » après une
-    /// comparaison seulement).
+    /// comparaison seulement), puis « Programmes », qui n'en dépend pas.
     fn screens(&mut self, ui: &mut egui::Ui) {
+        let programs = self.programs.open;
+        // Sans analyse, l'accueil n'a pas d'autre entrée d'où y revenir.
+        if self.programs_available
+            && self.session.is_none()
+            && item(ui, !programs, true, Icon::Drive, text::GUI_NAV_HOME.get()).clicked()
+        {
+            self.programs.open = false;
+        }
         let current = self.session.as_ref().map(|s| s.tab);
         let has_changes = self
             .session
@@ -396,13 +404,27 @@ impl ScanDiskApp {
             if tab == Tab::Changes && !has_changes {
                 continue;
             }
-            let response = item(ui, current == Some(tab), current.is_some(), icon, label);
+            let selected = current == Some(tab) && !programs;
+            let response = item(ui, selected, current.is_some(), icon, label);
             self.screen_rects.push((tab, response.rect));
             if response.clicked() {
                 if let Some(session) = self.session.as_mut() {
                     session.tab = tab;
                 }
+                self.programs.open = false;
             }
+        }
+        if self.programs_available
+            && item(
+                ui,
+                programs,
+                true,
+                Icon::Blocks,
+                text::GUI_NAV_PROGRAMS.get(),
+            )
+            .clicked()
+        {
+            self.programs.open = true;
         }
     }
 

@@ -15,6 +15,7 @@ Current version: **0.5.1** (what's new: `CHANGELOG.md`, or Settings › What's n
 - PDF (A4) and self-contained HTML reports with the client, computer and session names, plus CSV and JSON exports, for a selection or a whole tree.
 - Saved scans (`.scandisk`) and comparison of two scans to see what grew.
 - Cleanup: what can free up space (temporary files, caches, Recycle Bin, Windows.old, restore points…). These are leads to check: deleting Windows.old or restore points removes the option to roll back. Follow the suggested action for each item. On this screen, ScanDisk only deletes files when you confirm that you want to empty the Recycle Bin. Reports start with these recommendations and their sizes.
+- Programs (Windows): installed programs and the space they use, then their own uninstaller, started after you confirm. ScanDisk then shows the folders left behind and those with a similar name, without deleting anything. Microsoft Store apps are not listed.
 - Migration: copy problems (paths too long, files too large for FAT32, names OneDrive refuses), estimated copy time, then checking the copy (`--verify-copy`).
 - OneDrive "online-only" files counted separately, disk health (SMART) in the sidebar, "Scan with ScanDisk" ("Analyser avec ScanDisk" when installed in French) in the Explorer right-click menu (installed version), `smb://server/share` network shares.
 
