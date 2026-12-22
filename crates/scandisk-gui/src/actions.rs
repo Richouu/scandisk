@@ -163,8 +163,8 @@ fn file_uri(path: &Path) -> String {
 pub struct TrashTarget {
     pub path: PathBuf,
     pub id: FileId,
-    /// Contenu réel du dossier, lu à part, quand il diffère de ce que l'arbre affiche : tout ou
-    /// partie est visible par un autre chemin, et compté là-bas.
+    /// Contenu réel du dossier, lu à part, quand tout ou partie est visible par un autre chemin et
+    /// compté là-bas.
     pub shared: Option<Content>,
 }
 
@@ -292,23 +292,16 @@ pub fn open_target(
             whole: tree.root_real().map(Path::to_path_buf),
             ..options.clone()
         };
-        let fresh = read(as_shown.clone())?.tree;
-        let shown = totals(node);
-        if totals(fresh.root()) != shown {
+        let fresh = read(as_shown.clone())?;
+        if totals(fresh.tree.root()) != totals(node) {
             return Err(text::GUI_TRASH_CHANGED.get());
         }
-        if fresh
-            .iter()
-            .any(|(_, n)| n.flags.contains(NodeFlags::SKIPPED))
-        {
-            let real = Content::of(&read(ScanOptions {
+        if fresh.elsewhere {
+            target.shared = Some(Content::of(&read(ScanOptions {
                 whole: None,
                 follow_links: false,
                 ..as_shown
-            })?);
-            let hidden = (real.logical, real.files, real.dirs) != shown;
-            let unread = real.unread > 0 && node.flags.contains(NodeFlags::SKIPPED);
-            target.shared = (hidden || unread).then_some(real);
+            })?));
         }
     }
     Ok(target)
@@ -555,6 +548,7 @@ mod tests {
 set -e
 for place in b1 b2; do mount --bind "$1/source" "$1/racine/$place"; done
 mount -t tmpfs none "$1/racine/b1/disque"
+mount --bind "$1/source/ferme" "$1/racine/parent/alias"
 no=-dac_override,-dac_read_search
 SCANDISK_TEST_SHARED="$1/racine" exec setpriv --inh-caps=$no --bounding-set=$no \
     "$2" --exact "$3" --nocapture
@@ -568,6 +562,7 @@ SCANDISK_TEST_SHARED="$1/racine" exec setpriv --inh-caps=$no --bounding-set=$no 
         let source = base.join("source");
         fs::create_dir_all(base.join("racine/b1")).expect("création");
         fs::create_dir_all(base.join("racine/b2")).expect("création");
+        fs::create_dir_all(base.join("racine/parent/alias")).expect("création");
         let mut create = Command::new("btrfs");
         create.args(["subvolume", "create"]).arg(&source);
         if !runs(&mut create) || !runs(Command::new("unshare").args(["-rm", "true"])) {
@@ -577,6 +572,7 @@ SCANDISK_TEST_SHARED="$1/racine" exec setpriv --inh-caps=$no --bounding-set=$no 
         }
         fs::create_dir_all(source.join("commun/sous")).expect("création");
         fs::create_dir_all(source.join("disque")).expect("création");
+        fs::create_dir_all(source.join("ferme")).expect("création");
         fs::write(source.join("commun/sous/a.bin"), [1u8; 3000]).expect("écriture");
         fs::write(source.join("disque/b.bin"), [1u8; 4000]).expect("écriture");
         let mut inside = Command::new("unshare");
@@ -657,6 +653,24 @@ SCANDISK_TEST_SHARED="$1/racine" exec setpriv --inh-caps=$no --bounding-set=$no 
         fs::set_permissions(&closed, mode(0o700)).expect("droits");
         assert_eq!(read, (3050 + link, 3, 2, 1));
 
+        // Seul un enfant compté ailleurs est illisible : les totaux ne changent pas, mais c'est
+        // dit, et un fichier remplacé avant le clic se voit.
+        let parent = root.join("parent");
+        fs::write(parent.join("p.bin"), [1u8; 20]).expect("écriture");
+        let alias = parent.join("alias");
+        fs::set_permissions(&alias, mode(0o000)).expect("droits");
+        let tree = scanned(root, &options);
+        let id = find_in(&tree, &parent);
+        assert!(!tree.get(id).flags.contains(super::NodeFlags::SKIPPED));
+        let seen = open_target(&tree, id, &options).expect("cible");
+        fs::rename(parent.join("p.bin"), parent.join("q.bin")).expect("remplacement");
+        let clicked = confirm_target(&tree, id, &seen, &options);
+        fs::set_permissions(&alias, mode(0o700)).expect("droits");
+        let real = seen.shared.expect("contenu");
+        let read = (real.logical, real.files, real.dirs, real.unread);
+        assert_eq!(read, (20, 1, 1, 1));
+        assert_eq!(clicked, Err(text::GUI_TRASH_CHANGED.get()));
+
         // Un point de montage est refusé, que l'analyse le traverse ou non.
         for cross_mounts in [false, true] {
             let options = ScanOptions {
@@ -688,6 +702,29 @@ SCANDISK_TEST_SHARED="$1/racine" exec setpriv --inh-caps=$no --bounding-set=$no 
     fn find_in(tree: &Tree, path: &Path) -> NodeId {
         let mut ids = tree.descendants(NodeId::ROOT);
         ids.find(|&id| tree.path(id) == path).expect("nœud")
+    }
+
+    /// Un lien vers son propre dossier n'est pas un second chemin vers le contenu : la
+    /// confirmation reste l'habituelle, que les liens soient suivis ou non.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_to_its_own_folder_is_not_a_second_path() {
+        let base = std::env::temp_dir().join(format!("scandisk-boucle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("dossier")).expect("création");
+        fs::write(base.join("dossier/a.bin"), [1u8; 100]).expect("écriture");
+        std::os::unix::fs::symlink(".", base.join("dossier/boucle")).expect("lien");
+        let opened = [false, true].map(|follow_links| {
+            let options = ScanOptions {
+                follow_links,
+                ..ScanOptions::default()
+            };
+            let tree = scanned(&base, &options);
+            let id = find_in(&tree, &base.join("dossier"));
+            open_target(&tree, id, &options).map(|target| target.shared)
+        });
+        fs::remove_dir_all(&base).expect("nettoyage");
+        assert_eq!(opened, [Ok(None), Ok(None)]);
     }
 
     /// Entre l'ouverture de la confirmation et le clic, le fichier est remplacé par un

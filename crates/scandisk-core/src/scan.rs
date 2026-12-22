@@ -12,6 +12,7 @@ use std::fs::{self, DirEntry, Metadata};
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -93,6 +94,10 @@ pub struct ScanOutcome {
     pub errors: u64,
     /// Vrai si le scan a été interrompu (l'arbre est alors partiel mais cohérent).
     pub cancelled: bool,
+    /// Vrai si un dossier est compté à un autre endroit (sous-volume btrfs visible par plusieurs
+    /// chemins). `SKIPPED` seul ne le dit pas : il marque aussi les liens déjà suivis, les
+    /// dossiers exclus et les autres disques.
+    pub elsewhere: bool,
     pub elapsed: Duration,
 }
 
@@ -146,30 +151,32 @@ pub fn scan(
 ) -> Result<ScanOutcome, ScanError> {
     let root = Root::prepare(root)?;
     let tree = Mutex::new(root.empty_tree());
-    run(&tree, root, options, cancel, progress);
+    let elsewhere = run(&tree, root, options, cancel, progress);
     Ok(ScanOutcome {
         tree: tree.into_inner().unwrap_or_else(PoisonError::into_inner),
         errors: progress.errors(),
         cancelled: cancel.is_cancelled(),
+        elsewhere,
         elapsed: progress.snapshot().elapsed,
     })
 }
 
-/// Lance le parcours dans un pool de threads dédié et remplit `tree`.
+/// Lance le parcours dans un pool de threads dédié et remplit `tree`. Rend
+/// [`ScanOutcome::elsewhere`].
 pub(crate) fn run(
     tree: &Mutex<Tree>,
     root: Root,
     options: &ScanOptions,
     cancel: &CancelToken,
     progress: &Progress,
-) {
+) -> bool {
     #[cfg(windows)]
     if options.fast_ntfs
         && !options.follow_links
         && !options.cross_mounts
         && try_mft(tree, &root, &options.excluded, cancel, progress)
     {
-        return;
+        return false;
     }
     let (places, place) = platform::shared_places(
         options.whole.as_deref().unwrap_or(&root.walk),
@@ -181,7 +188,7 @@ pub(crate) fn run(
         let mut tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
         tree.add_flags(NodeId::ROOT, NodeFlags::SKIPPED);
         if place == Place::Elsewhere {
-            return;
+            return true;
         }
     }
     let ctx = Ctx {
@@ -192,6 +199,7 @@ pub(crate) fn run(
         volume: VolumeCtx::for_root(&root.walk),
         mounts: platform::mount_table(),
         places,
+        elsewhere: AtomicBool::new(place != Place::Counted),
         seen_files: Mutex::new(HashSet::new()),
         seen_dirs: Mutex::new(HashSet::new()),
     };
@@ -215,6 +223,7 @@ pub(crate) fn run(
         // Impossible de créer un pool dédié : on se rabat sur le pool global.
         Err(_) => job(),
     }
+    ctx.elsewhere.into_inner()
 }
 
 /// Scan rapide par la MFT (Windows). Renvoie `false` s'il faut faire un parcours classique
@@ -260,6 +269,8 @@ struct Ctx<'a> {
     mounts: MountTable,
     /// Où compter ce qui est visible à plusieurs endroits du disque analysé.
     places: Places,
+    /// Un dossier est compté à un autre endroit.
+    elsewhere: AtomicBool,
     /// Fichiers déjà comptés (liens durs, ou tous les fichiers si on suit les liens).
     seen_files: Mutex<HashSet<FileId>>,
     /// Dossiers déjà parcourus (uniquement si [`ScanOptions::dedup_dirs`]).
@@ -544,6 +555,9 @@ impl Ctx<'_> {
             None if other_disk || parent.place == Place::Counted => Place::Counted,
             None => Place::Elsewhere,
         };
+        if place != Place::Counted {
+            self.elsewhere.store(true, Ordering::Relaxed);
+        }
         let network = self.mounts.network.contains(&path);
         let descend = place != Place::Elsewhere
             && !excluded

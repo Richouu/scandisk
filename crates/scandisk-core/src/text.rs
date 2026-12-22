@@ -475,8 +475,12 @@ pub static GUI_TRASH_SHARED: Tr = Tr::new(
     },
 );
 pub static GUI_TRASH_SHARED_UNREAD: Tr = Tr::new(
-    "Une partie du dossier n'a pas pu être lue. Elle partira aussi, mais n'est pas comptée ci-dessus.",
-    "Part of this folder could not be read. It will go too, but is not counted above.",
+    "ScanDisk n'a pas pu lire tout le dossier. Si vous confirmez, le dossier entier sera mis à la corbeille, y compris les éléments non comptés ci-dessus.",
+    if cfg!(windows) {
+        "ScanDisk couldn't read the entire folder. If you confirm, the whole folder will be moved to the Recycle Bin, including items not counted above."
+    } else {
+        "ScanDisk couldn't read the entire folder. If you confirm, the whole folder will be moved to the trash, including items not counted above."
+    },
 );
 pub static GUI_TRASH_SHARED_DONE: Tr = Tr::new(
     "L'analyse comptait ce contenu sous un autre chemin. Relancez-la pour mettre les totaux à jour.",
