@@ -9,6 +9,7 @@ puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 - Après avoir lancé le désinstalleur, « Vérifier le résultat » indique si le programme figure encore dans la liste et ce qui reste dans son dossier. ScanDisk suggère aussi des dossiers d'AppData et de ProgramData au nom proche. Ces suggestions sont à vérifier : ScanDisk ne supprime pas ces dossiers.
 - Le clic droit sur le dossier reconnu d'un programme propose « Désinstaller… ». Si ScanDisk peut lancer son désinstalleur, l'avertissement avant la mise à la corbeille nomme aussi le programme et conseille de le désinstaller plutôt que de mettre son dossier à la corbeille.
 - Doublons : après la réanalyse d'un dossier, ses fichiers quittent les résultats, car leur contenu a pu changer. Un message propose de relancer la recherche.
+- Windows Server 2016 et Windows 10 avant la version 1709 : l'interface des versions 0.4.1 à 0.5.1 ne démarrait pas, Windows signalait que cldapi.dll manquait. C'est corrigé. Sur ces versions, l'interface s'ouvre maintenant aussi sans carte graphique compatible DirectX 12.
 
 ## 0.5.1 — 21 décembre 2026
 

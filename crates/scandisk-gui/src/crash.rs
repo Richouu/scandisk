@@ -60,12 +60,26 @@ pub fn report_error(path: Option<&Path>, error: &dyn Display) {
     show(&stop(path, error));
 }
 
+/// Aucun affichage possible, même celui de secours : la boîte le dit et renvoie à la ligne de
+/// commande. L'erreur technique reste dans le journal.
+pub fn report_no_display(path: Option<&Path>, error: &dyn Display) {
+    show(&no_display(path, error));
+}
+
 /// Écrit l'erreur sur la sortie d'erreur et dans le journal ; renvoie le texte de la boîte.
 fn stop(path: Option<&Path>, error: &dyn Display) -> String {
+    let saved = log_stop(path, error);
+    message(&error.to_string(), saved)
+}
+
+fn no_display(path: Option<&Path>, error: &dyn Display) -> String {
+    let saved = log_stop(path, error);
+    message(text::CRASH_NO_DISPLAY.get(), saved)
+}
+
+fn log_stop<'a>(path: Option<&'a Path>, error: &dyn Display) -> Option<&'a Path> {
     eprintln!("{}", text::error_line(error));
-    let detail = error.to_string();
-    let saved = record(path, text::CRASH_STOP.get(), &detail);
-    message(&detail, saved)
+    record(path, text::CRASH_STOP.get(), &error.to_string())
 }
 
 fn message(detail: &str, log: Option<&Path>) -> String {
@@ -137,6 +151,19 @@ mod tests {
         let stop = log.find("arrêt sur erreur").expect("arrêt noté");
         assert!(fallback < stop, "{log}");
         assert!(log.contains("aucun moteur d'affichage"), "{log}");
+        assert!(text.ends_with(&path.display().to_string()), "{text}");
+    }
+
+    #[test]
+    fn without_any_display_the_message_points_to_the_command_line() {
+        let (dir, path) = temp_log("affichage");
+        let text = no_display(Some(&path), &"WGPU error: Adapter selection failed");
+        let log = fs::read_to_string(&path).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(log.contains("WGPU error"), "{log}");
+        assert!(!text.contains("WGPU"), "{text}");
+        assert!(text.contains("carte graphique"), "{text}");
+        assert!(text.contains("scandisk-cli.exe"), "{text}");
         assert!(text.ends_with(&path.display().to_string()), "{text}");
     }
 

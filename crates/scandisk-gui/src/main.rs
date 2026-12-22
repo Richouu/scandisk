@@ -4,7 +4,8 @@
 //! [--programs] [--compare ANCIENNE.scandisk] [--verify-copy COPIE [--verify-content]]
 //! [dossier | smb://serveur/partage | analyse.scandisk]` — sans argument, affiche la liste
 //! des lecteurs ; un fichier `.scandisk` est rouvert ; les options ouvrent directement
-//! l'onglet voulu.
+//! l'onglet voulu. `--basic-display` (Windows) ouvre la fenêtre avec l'affichage de secours, que
+//! ScanDisk choisit seul quand l'affichage normal est impossible.
 
 // Sous Windows, pas de console qui s'ouvre avec la fenêtre.
 #![windows_subsystem = "windows"]
@@ -12,6 +13,8 @@
 mod actions;
 mod age_view;
 mod app;
+#[cfg(windows)]
+mod basic_display;
 mod changes_view;
 mod chart_view;
 mod cleanup_view;
@@ -54,6 +57,17 @@ fn main() -> ExitCode {
     }
     let crash_log = prefs::crash_log();
     crash::install(crash_log.clone());
+    #[cfg(windows)]
+    if Launch::parse(&args()).basic_display {
+        let Startup { viewport, app } = startup();
+        return match basic_display::run(viewport, app) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                crash::report_no_display(crash_log.as_deref(), &error);
+                ExitCode::FAILURE
+            }
+        };
+    }
     if elevate_at_launch() {
         return ExitCode::SUCCESS;
     }
@@ -69,6 +83,22 @@ fn main() -> ExitCode {
             );
             match start(Rendering::Software) {
                 Ok(()) => return ExitCode::SUCCESS,
+                // Avant Windows 10 1709, ce rendu logiciel n'existe pas : affichage de secours, dans
+                // un nouveau processus, car winit n'accepte qu'une boucle d'événements par processus.
+                Err(error @ eframe::Error::Wgpu(_)) => {
+                    crash::record(
+                        crash_log.as_deref(),
+                        text::CRASH_BASIC_DISPLAY.get(),
+                        &error.to_string(),
+                    );
+                    match relaunch_with_basic_display() {
+                        Ok(()) => return ExitCode::SUCCESS,
+                        Err(error) => {
+                            crash::report_no_display(crash_log.as_deref(), &error);
+                            return ExitCode::FAILURE;
+                        }
+                    }
+                }
                 Err(error) => error,
             }
         }
@@ -76,6 +106,22 @@ fn main() -> ExitCode {
     };
     crash::report_error(crash_log.as_deref(), &error);
     ExitCode::FAILURE
+}
+
+/// Option qui ouvre la fenêtre avec l'affichage de secours (`basic_display.rs`).
+const BASIC_DISPLAY: &str = "--basic-display";
+
+/// Même programme, mêmes droits et mêmes arguments, avec l'affichage de secours.
+fn relaunch_with_basic_display() -> std::io::Result<()> {
+    std::process::Command::new(std::env::current_exe()?)
+        .arg(BASIC_DISPLAY)
+        .args(
+            platform::command_line(std::env::args_os())
+                .into_iter()
+                .skip(1),
+        )
+        .spawn()
+        .map(drop)
 }
 
 /// Moteur d'affichage demandé à wgpu.
@@ -108,6 +154,30 @@ impl Rendering {
 }
 
 fn start(rendering: Rendering) -> eframe::Result {
+    let Startup { viewport, app } = startup();
+    let options = eframe::NativeOptions {
+        centered: viewport.position.is_none(),
+        viewport,
+        wgpu_options: rendering.wgpu_options(),
+        ..Default::default()
+    };
+    eframe::run_native(
+        text::GUI_APP_TITLE.get(),
+        options,
+        Box::new(|cc| Ok(app(&cc.egui_ctx))),
+    )
+}
+
+/// Crée l'application, une fois le contexte d'egui prêt.
+type MakeApp = Box<dyn FnOnce(&egui::Context) -> Box<dyn eframe::App>>;
+
+/// Fenêtre et application demandées par les arguments et les préférences.
+struct Startup {
+    viewport: egui::ViewportBuilder,
+    app: MakeApp,
+}
+
+fn startup() -> Startup {
     let Launch {
         start_tab,
         initial,
@@ -115,6 +185,7 @@ fn start(rendering: Rendering) -> eframe::Result {
         verify_copy,
         verify_content,
         programs,
+        ..
     } = Launch::parse(&args());
     let icon = egui::IconData {
         rgba: icon::rgba(ICON_SIZE),
@@ -134,26 +205,19 @@ fn start(rendering: Rendering) -> eframe::Result {
     if let Some(position) = position {
         viewport = viewport.with_position(position);
     }
-    let options = eframe::NativeOptions {
-        viewport,
-        centered: position.is_none(),
-        wgpu_options: rendering.wgpu_options(),
-        ..Default::default()
+    let app = move |ctx: &egui::Context| {
+        style::apply(ctx);
+        let mut app = app::ScanDiskApp::with_prefs(initial, start_tab, ctx, prefs, true);
+        app.auto_compare = compare_with;
+        app.auto_verify = verify_copy.map(|copy| (copy, verify_content));
+        app.show_programs(programs);
+        app.announce_news(existing_user);
+        Box::new(app) as Box<dyn eframe::App>
     };
-    eframe::run_native(
-        text::GUI_APP_TITLE.get(),
-        options,
-        Box::new(move |cc| {
-            style::apply(&cc.egui_ctx);
-            let mut app =
-                app::ScanDiskApp::with_prefs(initial, start_tab, &cc.egui_ctx, prefs, true);
-            app.auto_compare = compare_with;
-            app.auto_verify = verify_copy.map(|copy| (copy, verify_content));
-            app.show_programs(programs);
-            app.announce_news(existing_user);
-            Ok(Box::new(app))
-        }),
-    )
+    Startup {
+        viewport,
+        app: Box::new(app),
+    }
 }
 
 fn args() -> Vec<String> {
@@ -174,6 +238,8 @@ struct Launch {
     verify_content: bool,
     /// Écran « Programmes » (Windows).
     programs: bool,
+    /// Affichage de secours (Windows).
+    basic_display: bool,
 }
 
 impl Launch {
@@ -185,6 +251,7 @@ impl Launch {
             verify_copy: None,
             verify_content: false,
             programs: false,
+            basic_display: false,
         };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -193,6 +260,7 @@ impl Launch {
                 "--verify-copy" => launch.verify_copy = args.next().map(platform::path_arg),
                 "--verify-content" => launch.verify_content = true,
                 "--programs" => launch.programs = true,
+                BASIC_DISPLAY => launch.basic_display = true,
                 "--types" => launch.start_tab = app::Tab::Types,
                 "--ages" => launch.start_tab = app::Tab::Ages,
                 "--search" => launch.start_tab = app::Tab::Search,
@@ -251,6 +319,16 @@ mod tests {
 
     fn strings(args: &[&str]) -> Vec<String> {
         args.iter().map(|a| a.to_string()).collect()
+    }
+
+    /// ScanDisk se relance lui-même ainsi : l'option s'ajoute à celles d'origine.
+    #[test]
+    fn the_basic_display_keeps_the_other_arguments() {
+        let launch = Launch::parse(&strings(&[BASIC_DISPLAY, "--types", "C:\\Windows"]));
+        assert!(launch.basic_display);
+        assert_eq!(launch.start_tab, app::Tab::Types);
+        assert_eq!(launch.initial, Some(PathBuf::from("C:\\Windows")));
+        assert!(!Launch::parse(&strings(&["--types"])).basic_display);
     }
 
     #[test]

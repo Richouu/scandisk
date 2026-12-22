@@ -3113,6 +3113,8 @@ dependencies = [
  "chrono",
  "crossbeam-channel",
  "eframe",
+ "egui-winit",
+ "egui_system_font_provider",
  "opener",
  "rfd",
  "scandisk-core",
@@ -3120,6 +3122,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "trash",
+ "windows",
 ]
 
 [[package]]

@@ -2012,6 +2012,20 @@ pub static CRASH_NO_SOFTWARE_ADAPTER: Tr = Tr::new(
     "aucun adaptateur logiciel DirectX 12",
     "no DirectX 12 software adapter",
 );
+pub static CRASH_NO_DISPLAY: Tr = Tr::new(
+    "Windows ne peut pas afficher l'interface de ScanDisk sur cet ordinateur, ni avec la carte \
+     graphique, ni sans elle.\n\n\
+     Mettre à jour Windows et le pilote de la carte graphique peut suffire. En attendant, la \
+     ligne de commande, scandisk-cli.exe, reste utilisable.",
+    "Windows can't display the ScanDisk interface on this computer, either with the graphics \
+     card or without it.\n\n\
+     Updating Windows and the graphics card driver may be enough. In the meantime, you can \
+     still use the command-line version, scandisk-cli.exe.",
+);
+pub static CRASH_BASIC_DISPLAY: Tr = Tr::new(
+    "affichage de secours DirectX 11",
+    "falling back to basic DirectX 11 display",
+);
 pub static CRASH_CANNOT_CONTINUE: Tr = Tr::new(
     "ScanDisk n'a pas pu continuer.",
     "ScanDisk could not continue.",

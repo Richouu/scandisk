@@ -9,6 +9,7 @@ This file is shown as is in Settings › What's new: one "##" heading per versio
 - After launching the uninstaller, "Check result" shows whether the program is still listed and what remains in its folder. ScanDisk also suggests folders in AppData and ProgramData with similar names. Check these suggestions before taking any action: ScanDisk doesn't delete these folders.
 - Right-clicking a recognized program folder offers "Uninstall…". If ScanDisk can launch the program's uninstaller, the Recycle Bin warning also names the program and recommends uninstalling it instead of moving its folder to the Recycle Bin.
 - Duplicates: after a folder is rescanned, its files leave the results, because their contents may have changed. A message suggests searching again.
+- Windows Server 2016 and Windows 10 before version 1709: the interface of versions 0.4.1 to 0.5.1 didn't start, and Windows reported that cldapi.dll was missing. This is fixed. On these versions, the interface now also opens without a DirectX 12 graphics card.
 
 ## 0.5.1 — December 21, 2026
 

@@ -47,6 +47,8 @@ Tested on Fedora 44. To uninstall: `sudo dnf remove scandisk`.
 
 ### Windows 10 and 11 (64-bit)
 
+ScanDisk also runs on Windows Server 2016, 2019, 2022 and 2025, with or without a graphics card. The interface needs the Desktop Experience version (not Server Core).
+
 If you're using ScanDisk 0.5.0 or earlier on Windows, update to version 0.5.1 or later before using 'Move to Recycle Bin' on a network share or USB drive.
 
 - **Installer** `scandisk-0.6.0-windows-x64-setup.exe` (Inno Setup): double-click the file, choose English or French, then follow the wizard. ScanDisk then appears in the Start menu, and "Scan with ScanDisk" ("Analyser avec ScanDisk" when installed in French) in the Explorer right-click menu. The installer adds a marker (`scandisk-installe.txt`) so the installed copy stores its preferences in `%APPDATA%\ScanDisk`; it also records the language chosen, which ScanDisk uses at startup as long as no language is saved in its preferences (Settings › Language).

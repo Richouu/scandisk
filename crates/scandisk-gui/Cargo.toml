@@ -25,5 +25,18 @@ serde_json.workspace = true
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 tempfile = "3.27"
 
+# Affichage de secours (basic_display.rs), aux versions d'eframe.
+[target.'cfg(windows)'.dependencies]
+egui-winit = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "links"] }
+egui_system_font_provider = "0.37"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_LibraryLoader",
+] }
+
 [dev-dependencies]
 trash = "5"

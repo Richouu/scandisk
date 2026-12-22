@@ -47,6 +47,8 @@ Testé sous Fedora 44. Pour désinstaller : `sudo dnf remove scandisk`.
 
 ### Windows 10 et 11 (64 bits)
 
+ScanDisk fonctionne aussi sur Windows Server 2016, 2019, 2022 et 2025, avec ou sans carte graphique. L'interface demande la version avec bureau (pas Server Core).
+
 Si vous utilisez ScanDisk 0.5.0 ou une version antérieure sous Windows, passez à la version 0.5.1 ou ultérieure avant d'utiliser « Envoyer à la corbeille » sur un partage réseau ou une clé USB.
 
 - **Installateur** `scandisk-0.6.0-windows-x64-setup.exe` (Inno Setup) : double-cliquer sur le fichier, choisir le français ou l'anglais, puis suivre l'assistant. ScanDisk apparaît alors dans le menu Démarrer, et « Analyser avec ScanDisk » (« Scan with ScanDisk » si l'installation est en anglais) dans le clic droit de l'Explorateur. Il dépose le marqueur `scandisk-installe.txt` qui fait passer les préférences dans `%APPDATA%\ScanDisk` ; ce marqueur note aussi la langue choisie, que ScanDisk reprend au démarrage tant qu'aucune langue n'est enregistrée dans ses préférences (Réglages › Langue).
