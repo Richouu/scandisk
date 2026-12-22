@@ -5222,6 +5222,12 @@ mod tests {
                     .is_none()
             );
 
+            // La même peut être relancée : son désinstalleur a pu être annulé.
+            click_uninstall(&mut h, "Beta");
+            wait_text(&mut h, &title);
+            h.key(Key::Escape);
+            assert_eq!(LAUNCHES.load(Ordering::SeqCst), 1);
+
             GONE.store(true, Ordering::SeqCst);
             wait_text(&mut h, &text::UNINSTALL_GONE.fill("Beta"));
             let texts = h.shown_texts();

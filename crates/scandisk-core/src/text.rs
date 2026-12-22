@@ -1895,6 +1895,10 @@ pub static UNINSTALL_CHANGED: Tr = Tr::new(
      n'a été lancé.",
     "The uninstall information changed after this dialog opened. Nothing was run.",
 );
+pub static UNINSTALL_ONE_AT_A_TIME: Tr = Tr::new(
+    "Fermer d'abord le panneau de désinstallation de {} au-dessus de la liste.",
+    "First close the uninstall panel for {} above the list.",
+);
 pub static UNINSTALL_CHECK: Tr = Tr::new("Vérifier le résultat", "Check result");
 pub static UNINSTALL_GONE: Tr = Tr::new(
     "{} n'est plus dans la liste des programmes installés.",

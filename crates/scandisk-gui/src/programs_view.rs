@@ -239,22 +239,31 @@ impl ProgramsView {
             .map(|program| program.name.clone())
     }
 
-    /// Une désinstallation est en cours : pas d'autre en même temps.
-    fn occupied(&self) -> bool {
-        let following = self
-            .follow
-            .as_ref()
-            .is_some_and(|f| f.next.is_some() || f.check.is_some());
-        following || !matches!(self.step, Step::None)
+    /// Programme dont le désinstalleur est encore suivi.
+    fn followed(&self) -> Option<&Program> {
+        let follow = self.follow.as_ref()?;
+        (follow.next.is_some() || follow.check.is_some()).then_some(&follow.program)
+    }
+
+    /// Une désinstallation à la fois. Celle d'un programme encore dans la liste peut être
+    /// relancée : son désinstalleur a pu être annulé, ce que ScanDisk ne voit pas.
+    fn can_request(&self, id: &EntryId) -> bool {
+        let still_there = || {
+            let found = self.follow.as_ref().and_then(|f| f.found.as_ref());
+            found == Some(&Found::Present)
+        };
+        matches!(self.step, Step::None)
+            && self
+                .followed()
+                .is_none_or(|program| program.id == *id && still_there())
     }
 
     /// Contrôle la commande de `program` avant d'en demander la confirmation.
     pub fn request(&mut self, program: Program, ctx: &egui::Context) {
-        if self.occupied() {
+        self.open = true;
+        if !self.can_request(&program.id) {
             return;
         }
-        self.open = true;
-        self.follow = None;
         self.selected = Some(program.id.clone());
         let (system, id) = (Arc::clone(&self.backend.system), program.id.clone());
         let result = in_background(ctx, move || uninstall::prepare(&id, &*system));
@@ -667,14 +676,22 @@ impl ProgramsView {
                 }
             };
         }
-        let enabled = !busy && !self.occupied();
+        let enabled = !busy && self.can_request(&program.id);
+        let blocked = self
+            .followed()
+            .filter(|followed| followed.id != program.id)
+            .map(|followed| text::UNINSTALL_ONE_AT_A_TIME.fill(&followed.name));
         let action = Rect::from_min_max(
             Pos2::new(rect.right() - ACTION_WIDTH + 8.0, rect.top() + 3.0),
             Pos2::new(rect.right() - 4.0, rect.bottom() - 3.0),
         );
         let mut requested = ui
             .add_enabled_ui(enabled, |ui| {
-                ui.put(action, egui::Button::new(text::UNINSTALL_BUTTON.get()))
+                let button = ui.put(action, egui::Button::new(text::UNINSTALL_BUTTON.get()));
+                match blocked {
+                    Some(reason) => button.on_disabled_hover_text(reason),
+                    None => button,
+                }
             })
             .inner
             .clicked();
