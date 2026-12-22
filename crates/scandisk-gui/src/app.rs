@@ -4492,7 +4492,10 @@ mod tests {
         h.frame(vec![]);
         let news = h.text_center(text::GUI_RB_NEWS.get()).expect("Nouveautés");
         h.click(news, PointerButton::Primary);
-        assert!(h.app.news.is_some(), "grande fenêtre : rien à faire défiler");
+        assert!(
+            h.app.news.is_some(),
+            "grande fenêtre : rien à faire défiler"
+        );
         for scale in [1.0, style::ZOOM_MAX] {
             let mut h = Harness::new(&dir);
             let settings = h.text_center(text::GUI_TB_SETTINGS.get()).expect("bouton");
