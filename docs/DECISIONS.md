@@ -35,6 +35,7 @@ Format : date — décision — raison — alternatives écartées.
 - **Raison** :
   1. Les **sous-volumes btrfs** (CachyOS par défaut, snapper, Docker…) ont un `st_dev` différent sans être des montages. `du -x` les exclut à tort, alors qu'ils font partie du même système de fichiers et que l'utilisateur veut les voir.
   2. Les **montages liés (bind mounts)** ont le même `st_dev` : `st_dev` ne les voit pas et ils seraient comptés deux fois.
+- **Sous-volumes btrfs montés à part** (0.6.0) : quand `/home` est un sous-volume du même disque que `/`, avec son propre montage, il fait partie de l'analyse de `/`. La 0.5.1 le sautait : « / » donnait 30,4 Gio pour environ 595 Gio occupés. `mountinfo` donne, pour chaque montage, le périphérique et le sous-volume : ceux du même système btrfs que la racine de l'analyse sont parcourus une seule fois, même montés deux fois ou déjà visibles dans le sous-volume de tête. Un `/home` sur une autre partition reste un lecteur à part, marqué « point de montage ».
 - Les montages réseau sont reconnus par leur type dans `mountinfo` (nfs, cifs, smb3, sshfs, rclone, davfs, 9p, ceph…). Ils sont toujours ignorés, même avec `--cross-mounts`. Même chose pour `/proc`, `/sys`, `/dev` et `/run`.
 - Avec `--cross-mounts`, chaque dossier n'est parcouru qu'une fois, comme avec `--follow-links` : un montage lié réexpose un dossier déjà compté, avec le même `(dev, ino)`. Bug trouvé et corrigé le 2026-11-10 grâce à `scripts/test-mounts.sh` (280 000 octets obtenus au lieu de 180 000).
 - Repli sur la comparaison `st_dev` si `mountinfo` est illisible (autres Unix), et en complément quand on suit les liens (les chemins ne sont alors plus canoniques).
@@ -582,6 +583,17 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 - **Affichage de secours en DirectX 11** : sans carte graphique, eframe a besoin du rendu logiciel DirectX 12 de Windows, absent avant Windows 10 1709 (sur Server 2016, `D3D12CreateDevice` renvoie `DXGI_ERROR_UNSUPPORTED` pour tous les adaptateurs). Le rendu logiciel DirectX 11 y est. Après l'échec des deux essais habituels, ScanDisk se relance avec `--basic-display` : `basic_display.rs` tient la fenêtre avec winit et egui-winit, déjà utilisés par eframe, et `painter.rs` dessine les triangles d'egui. La relance est nécessaire parce que winit n'accepte qu'une boucle d'événements par processus. L'affichage normal ne change pas.
 - **Écartés** : livrer la DLL WARP de Microsoft (licence difficile à concilier avec la GPL, et Server 2016 la cherche sous un autre nom), livrer un OpenGL logiciel (plusieurs dizaines de mégaoctets de DLL tierces).
 
+## 2026-12-22 — 0.6.0, interface
+
+- **Accueil** : « Choisir un dossier… » et « Ouvrir une analyse… » sont dans la page, et plus seulement dans la barre latérale. Sous Linux, le dossier personnel est proposé en premier, avec le clavier sur « Analyser » : il se lit sans droits particuliers, alors que « / » contient des dossiers réservés à root. « / » s'appelle « Tout le système ». La fenêtre n'est jamais lancée en root.
+- **Noms longs** coupés au milieu (`widgets::elide`) : l'extension et au moins les cinq derniers caractères du nom restent lisibles, car c'est souvent un numéro qui distingue deux fichiers. Le nom entier est au survol. En bas de la fenêtre, le chemin de l'élément choisi, avec un bouton qui le copie en entier.
+- **Éléments non lus** : « — » pour la taille, le pourcentage et la date, au lieu de « 0 o » qui se confondait avec un dossier vide. Le résumé affiche « total partiel », et la pastille ouvre la liste des éléments inaccessibles, qui mène à chacun dans l'arborescence. Un point de montage laissé de côté porte aussi l'indicateur `SKIPPED`, réservé jusque-là aux montages réseau.
+- **Barre latérale** : noms affichés à partir de 1100 points (1200 avant), largeur de la fenêtre par défaut. Un bouton replie ou déplie la barre ; ce choix est enregistré (`sidebar_names`) et passe avant la largeur.
+- **Clavier** : un cadre entoure l'élément atteint avec Tab, seulement après une touche (`widgets::focus_ring`). L'arbre est un seul arrêt de Tab, et les flèches ne lui parviennent que s'il a le clavier : ni pendant la saisie, ni derrière une fenêtre ouverte. Maj + F10 et la touche Menu ouvrent le menu du clic droit ; Ctrl + F ouvre la recherche. La touche Suppr n'est pas utilisée, pour éviter une suppression par erreur.
+- **Analyse impossible** : une phrase par cas courant (dossier introuvable, accès refusé, lecteur débranché). Le message du système, souvent en anglais, se copie avec un bouton.
+- **Dossier et disque** : le résumé sépare le dossier analysé et le disque entier. Dans la barre du disque, un dossier non vide garde au moins 4 points de large.
+- **Âge des fichiers** : la tranche datée la plus ancienne qui contient des fichiers est choisie à l'ouverture, tant que personne n'en a choisi une autre.
+
 ## Pistes pour une prochaine version
 
 - **Parcours Windows sans droits administrateur plus rapide** (demandé le 2026-11-16, reporté par l'utilisateur). Aujourd'hui, chaque fichier est ouvert (`CreateFileW`) pour lire son identité (liens durs) et sa taille compressée (WOF) : c'est l'essentiel du temps, environ 60 000 éléments/s dans la VM. Piste : énumérer chaque dossier par `GetFileInformationByHandleEx(FileIdExtdDirectoryInfo)` ou `NtQueryDirectoryFile`. On obtient en une fois l'identité (dédoublonnage des liens durs par un ensemble d'identifiants, sans nombre de liens), la taille logique, la taille allouée et les attributs. Il ne faudrait ouvrir un fichier qu'en cas de doute (compressé, creux, point d'analyse, taille allouée nulle pour une taille logique non nulle). Risque : le pilote WOF masque les fichiers compressés dans l'énumération. À valider fichier par fichier contre `GetCompressedFileSizeW` sur System32 et les cas de test (`run-tests.ps1`, section « Cohérence de la taille allouée ») avant de l'activer.
@@ -608,7 +620,7 @@ Comparaison avec un script Python indépendant (`lstat`, sans suivre les liens, 
 | Fichiers / dossiers | 495 867 / 25 322 | 495 867 / 25 322 | — |
 
 ### Points de montage (`scripts/test-mounts.sh`, sans droits root)
-Le script crée un espace de noms de montage isolé (`unshare -rm`) avec `data/` (100 000 o), un sous-volume btrfs (30 000 o), un tmpfs (50 000 o) et un montage lié de `data/`.
+Mesures du 2026-11-10 ; le script vérifie aussi, depuis la 0.6.0, les sous-volumes btrfs montés à part. Le script crée un espace de noms de montage isolé (`unshare -rm`) avec `data/` (100 000 o), un sous-volume btrfs (30 000 o), un tmpfs (50 000 o) et un montage lié de `data/`.
 
 | | ScanDisk | `du -sxb` |
 |---|---|---|

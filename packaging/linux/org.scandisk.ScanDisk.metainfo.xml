@@ -32,6 +32,9 @@
           delete any files. Once the program is no longer listed, ScanDisk shows what remains in
           its folder and suggests similarly named folders. Before deleting a file from
           the Duplicates screen, ScanDisk checks whether its contents match the other copy's.
+          Scanning "/" on Linux now includes /home and the other btrfs subvolumes on the same disk.
+          Items that could not be read are shown as such, with a list, and the home screen offers
+          your home folder first.
           ScanDisk automatically checks GitHub at most once a day for new release announcements.
           You can turn this off in Settings › New versions.</p>
         <p xml:lang="fr">Nouvel écran Programmes, sous Windows : les programmes installés et la
@@ -39,7 +42,10 @@
           programme. ScanDisk ne supprime lui-même aucun fichier. Une fois le programme sorti de
           la liste, ScanDisk montre ce qui reste dans son dossier et suggère des dossiers au nom
           proche. Avant de supprimer un fichier depuis l'écran Doublons, ScanDisk vérifie si son
-          contenu est identique à celui de l'autre exemplaire. ScanDisk consulte automatiquement
+          contenu est identique à celui de l'autre exemplaire. Sous Linux, l'analyse de « / »
+          compte aussi /home et les autres sous-volumes btrfs du même disque. Les éléments
+          impossibles à lire sont signalés, avec leur liste, et l'accueil propose d'abord votre
+          dossier personnel. ScanDisk consulte automatiquement
           GitHub au plus une fois par jour pour signaler les nouvelles versions annoncées.
           Désactivable dans Réglages › Nouvelles versions.</p>
       </description>
