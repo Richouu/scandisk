@@ -299,7 +299,7 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     if let Some(dups) = input.duplicates {
         card(
             &mut w,
-            size(dups.wasted()),
+            dups.space(size(dups.wasted())),
             text::REPORT_DUP_RECOVERABLE.get(),
             false,
         )?;
@@ -334,12 +334,12 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
                 escape(entry.category.action())
             )?;
         }
-        if wasted > 0 {
+        if let Some(dups) = input.duplicates.filter(|_| wasted > 0) {
             writeln!(
                 w,
                 "<tr><td>{}</td><td class=\"num\">{}</td><td>{}</td></tr>",
                 text::REPORT_DUPLICATES.get(),
-                size(wasted),
+                dups.space(size(wasted)),
                 text::REPORT_RECO_DUPLICATES.get()
             )?;
         }
@@ -492,7 +492,7 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
                 &text::GUI_DUP_GROUP,
                 &text::GUI_DUP_GROUPS
             ),
-            size(dups.wasted()),
+            dups.space(size(dups.wasted())),
             text::GUI_DUP_RECOVERABLE.get()
         )?;
         if dups.outdated {
@@ -518,7 +518,7 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
                 write!(
                     w,
                     "<tr><td class=\"num\">{}</td><td>{} {} {}<ul class=\"paths\">",
-                    size(group.size * (present.len() as u64 - 1)),
+                    dups.space(size(group.size * (present.len() as u64 - 1))),
                     present.len(),
                     text::GUI_DUP_COPIES.get(),
                     size(group.size)

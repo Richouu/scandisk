@@ -464,10 +464,10 @@ impl ScanDiskApp {
                 }
                 let whole = scope == NodeId::ROOT;
                 let errors = if whole { session_errors(session) } else { 0 };
-                let duplicates = session
-                    .duplicates
-                    .current_report()
-                    .map(|r| (r.groups.len(), r.wasted(), r.outdated));
+                let duplicates = session.duplicates.current_report().map(|r| {
+                    let space = r.space(format_size(r.wasted(), units));
+                    (r.groups.len(), space, r.outdated)
+                });
                 let disk = session
                     .disk
                     .as_ref()
@@ -574,16 +574,16 @@ impl ScanDiskApp {
                     }
                     if whole {
                         section(ui, text::GUI_REPORT_PREVIEW_DUPLICATES.get());
-                        let summary = match duplicates {
-                            Some((groups, wasted, _)) => format!(
+                        let summary = match &duplicates {
+                            Some((groups, space, _)) => format!(
                                 "{} {} · {} {}",
-                                format::count(groups as u64),
+                                format::count(*groups as u64),
                                 text::plural(
-                                    groups as u64,
+                                    *groups as u64,
                                     &text::GUI_DUP_GROUP,
                                     &text::GUI_DUP_GROUPS
                                 ),
-                                size(wasted),
+                                space,
                                 text::GUI_DUP_RECOVERABLE.get()
                             ),
                             _ => text::GUI_REPORT_PREVIEW_NO_DUPLICATES.get().to_string(),

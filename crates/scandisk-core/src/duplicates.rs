@@ -185,6 +185,17 @@ impl DuplicateReport {
         self.groups.iter().map(DuplicateGroup::wasted).sum()
     }
 
+    /// Espace récupérable à afficher, `size` étant déjà mis en forme. Après une réanalyse, ce
+    /// n'est qu'un maximum : le contenu a pu changer, ou une copie devenir un lien dur, dont la
+    /// suppression ne libère rien.
+    pub fn space(&self, size: String) -> String {
+        if self.outdated {
+            format!("{} {size}", text::DUP_UP_TO.get())
+        } else {
+            size
+        }
+    }
+
     /// Retire les fichiers qui ne sont plus dans l'arbre (mis à la corbeille), et les groupes
     /// où il reste moins de deux fichiers. Renvoie les anciennes positions des groupes gardés,
     /// ou `None` si rien n'a changé.
@@ -260,8 +271,8 @@ pub enum Recheck {
     Different,
     /// L'exemplaire qui resterait n'est plus là, ou son chemin mène au fichier à supprimer.
     OtherMissing,
-    /// Un des deux ne peut pas être lu, ou n'est plus qu'en ligne : le lire le
-    /// téléchargerait.
+    /// La comparaison n'a rien prouvé : un des deux ne peut pas être lu, n'est plus qu'en ligne
+    /// (le lire le téléchargerait), ou son chemin réel est inconnu.
     Unreadable,
 }
 
@@ -281,11 +292,15 @@ pub fn recheck(target: &Path, other: &Path, cancel: &CancelToken) -> Option<Rech
         Err(error) if missing(&error) => return Some(Recheck::OtherMissing),
         Err(_) => return Some(Recheck::Unreadable),
     }
-    let online = std::fs::symlink_metadata(target).is_ok_and(|meta| platform::online_only(&meta));
+    match std::fs::symlink_metadata(target) {
+        Ok(meta) if meta.is_file() && !platform::online_only(&meta) => {}
+        _ => return Some(Recheck::Unreadable),
+    }
+    // Sans les deux chemins réels, rien ne dit que ce sont deux fichiers.
     match (std::fs::canonicalize(target), std::fs::canonicalize(other)) {
         (Ok(target), Ok(other)) if target == other => return Some(Recheck::OtherMissing),
-        _ if online => return Some(Recheck::Unreadable),
-        _ => {}
+        (Ok(_), Ok(_)) => {}
+        _ => return Some(Recheck::Unreadable),
     }
     match same_content(target, other, cancel) {
         Ok(None) => None,

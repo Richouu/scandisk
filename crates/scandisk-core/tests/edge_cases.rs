@@ -348,6 +348,9 @@ fn a_duplicate_is_read_again_before_it_is_deleted() {
     fs::create_dir(p("dossier")).unwrap();
     assert_eq!(check("dossier"), Some(Recheck::OtherMissing));
 
+    let target_gone = recheck(&p("absent.bin"), &p("a.bin"), &CancelToken::new());
+    assert_eq!(target_gone, Some(Recheck::Unreadable), "rien n'est prouvé");
+
     let stopped = CancelToken::new();
     stopped.cancel();
     assert_eq!(recheck(&p("a.bin"), &p("b.bin"), &stopped), None);

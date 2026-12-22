@@ -9,8 +9,8 @@ puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 - Après avoir lancé le désinstalleur, « Vérifier le résultat » indique si le programme figure encore dans la liste et ce qui reste dans son dossier. ScanDisk suggère aussi des dossiers d'AppData et de ProgramData au nom proche. Ces suggestions sont à vérifier : ScanDisk ne supprime pas ces dossiers.
 - Le clic droit sur le dossier reconnu d'un programme propose « Désinstaller… ». Si ScanDisk peut lancer son désinstalleur, l'avertissement avant la mise à la corbeille nomme aussi le programme et conseille de le désinstaller plutôt que de mettre son dossier à la corbeille.
 - Doublons : après la réanalyse d'un dossier, les fichiers disparus ou modifiés quittent les résultats. Les autres y restent, et un message conseille de relancer la recherche.
-- Doublons : avant de supprimer un fichier depuis cet écran, ScanDisk le compare en entier à l'autre exemplaire. Il avertit s'ils ne sont plus identiques, si l'autre exemplaire est introuvable ou si la comparaison est impossible.
-- Avec un zoom supérieur à 100 %, la fenêtre pouvait se rouvrir plus grande que l'écran. Elle garde maintenant sa taille, et une fenêtre déjà trop grande revient dans l'écran au premier lancement.
+- Doublons : avant de supprimer un fichier depuis cet écran, ScanDisk vérifie si son contenu est identique à celui de l'autre exemplaire. Il avertit s'ils ne sont plus identiques, si l'autre exemplaire est introuvable ou si la comparaison est impossible.
+- Avec un zoom supérieur à 100 %, la fenêtre pouvait se rouvrir plus grande que l'écran. ScanDisk conserve désormais la taille de la fenêtre à la réouverture. Si la taille enregistrée est trop grande pour l'écran, il la corrige.
 - Windows Server 2016 : l'interface de ScanDisk 0.4.1 à 0.5.1 ne démarrait pas quand `cldapi.dll` était absente. ScanDisk 0.6.0 corrige ce problème et peut aussi afficher l'interface sans carte graphique compatible DirectX 12 sur Server 2016. Windows 10 avant la version 1709 peut rencontrer le même problème de DLL ; le correctif n'y a pas été testé.
 
 ## 0.5.1 — 21 décembre 2026

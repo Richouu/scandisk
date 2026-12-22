@@ -30,14 +30,14 @@
         <p>New Programs screen on Windows: installed programs and the space they use. After
           confirmation, ScanDisk can start a program's own uninstaller. ScanDisk itself doesn't
           delete any files. Once the program is no longer listed, ScanDisk shows what remains in
-          its folder and suggests similarly named folders. On all systems, ScanDisk compares a
-          duplicate with the other copy before deleting it.</p>
+          its folder and suggests similarly named folders. Before deleting a file from
+          the Duplicates screen, ScanDisk checks whether its contents match the other copy's.</p>
         <p xml:lang="fr">Nouvel écran Programmes, sous Windows : les programmes installés et la
           place qu'ils occupent. Après confirmation, ScanDisk peut lancer le désinstalleur d'un
           programme. ScanDisk ne supprime lui-même aucun fichier. Une fois le programme sorti de
           la liste, ScanDisk montre ce qui reste dans son dossier et suggère des dossiers au nom
-          proche. Sur tous les systèmes, ScanDisk compare un doublon à l'autre exemplaire avant de
-          le supprimer.</p>
+          proche. Avant de supprimer un fichier depuis l'écran Doublons, ScanDisk vérifie si son
+          contenu est identique à celui de l'autre exemplaire.</p>
       </description>
     </release>
     <release version="0.5.1" date="2026-12-21">

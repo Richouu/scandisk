@@ -283,16 +283,17 @@ impl DuplicatesView {
                         )
                     ));
                 }
-                (groups, wasted, detail)
+                let space = report.space(format_size(wasted, opts.units));
+                (groups, space, detail)
             });
         ui.horizontal(|ui| {
-            if let Some((groups, wasted, detail)) = summary.filter(|s| s.0 > 0) {
+            if let Some((groups, space, detail)) = summary.filter(|s| s.0 > 0) {
                 ui.label(
                     egui::RichText::new(format!(
                         "{} {} · {} {}",
                         format::count(groups as u64),
                         text::plural(groups as u64, &text::GUI_DUP_GROUP, &text::GUI_DUP_GROUPS),
-                        format_size(wasted, opts.units),
+                        space,
                         text::GUI_DUP_RECOVERABLE.get()
                     ))
                     .strong(),
@@ -481,7 +482,7 @@ impl DuplicatesView {
                 painter.text(
                     right,
                     Align2::RIGHT_CENTER,
-                    format_size(wasted, opts.units),
+                    report.space(format_size(wasted, opts.units)),
                     FontId::proportional(14.0),
                     visuals.strong_text_color(),
                 );

@@ -224,7 +224,7 @@ fn summary(layout: &mut Layout, input: &ReportInput<'_>, path: &str) {
     ];
     if let Some(dups) = input.duplicates {
         cards.push((
-            format_size(dups.wasted(), input.units),
+            dups.space(format_size(dups.wasted(), input.units)),
             text::REPORT_DUP_RECOVERABLE.get(),
             false,
         ));
@@ -235,8 +235,11 @@ fn summary(layout: &mut Layout, input: &ReportInput<'_>, path: &str) {
         let x = LEFT + i as f32 * (width + gap);
         doc.rect(x, layout.y, width, 38.0, CARD);
         let color = if *alert { ALERT } else { INK };
-        let value = fit(value, width - 12.0, 12.0, Font::Bold);
-        doc.text(x + 7.0, layout.y + 17.0, 12.0, Font::Bold, color, &value);
+        // Une valeur trop longue pour la carte est écrite plus petit, pas coupée.
+        let wide = text_width(value, 12.0, Font::Bold).max(1.0);
+        let points = (12.0 * (width - 12.0) / wide).clamp(SMALL, 12.0);
+        let value = fit(value, width - 12.0, points, Font::Bold);
+        doc.text(x + 7.0, layout.y + 17.0, points, Font::Bold, color, &value);
         let label = fit(label, width - 12.0, SMALL, Font::Regular);
         doc.text(x + 7.0, layout.y + 30.0, SMALL, Font::Regular, WEAK, &label);
     }
@@ -506,13 +509,18 @@ fn recommendations_section(layout: &mut Layout, input: &ReportInput<'_>) {
     layout.table_header(&columns);
     let rows = found
         .iter()
-        .map(|f| (f.category.label(), f.allocated, f.category.action()))
-        .chain((wasted > 0).then_some((
-            text::REPORT_DUPLICATES.get(),
-            wasted,
-            text::REPORT_RECO_DUPLICATES.get(),
-        )));
-    for (index, (label, bytes, how)) in rows.enumerate() {
+        .map(|f| {
+            let size = format_size(f.allocated, input.units);
+            (f.category.label(), size, f.category.action())
+        })
+        .chain(input.duplicates.filter(|_| wasted > 0).map(|dups| {
+            (
+                text::REPORT_DUPLICATES.get(),
+                dups.space(format_size(wasted, input.units)),
+                text::REPORT_RECO_DUPLICATES.get(),
+            )
+        }));
+    for (index, (label, size, how)) in rows.enumerate() {
         layout.next_row(&columns);
         layout.stripe(index);
         let y = layout.y;
@@ -525,14 +533,7 @@ fn recommendations_section(layout: &mut Layout, input: &ReportInput<'_>) {
             INK,
             &fit(label, 185.0, SMALL, Font::Regular),
         );
-        doc.text_right(
-            245.0,
-            y,
-            SMALL,
-            Font::Regular,
-            INK,
-            &format_size(bytes, input.units),
-        );
+        doc.text_right(245.0, y, SMALL, Font::Regular, INK, &size);
         doc.text(
             255.0,
             y,
@@ -599,7 +600,7 @@ fn duplicates_section(layout: &mut Layout, input: &ReportInput<'_>) {
             &text::GUI_DUP_GROUP,
             &text::GUI_DUP_GROUPS
         ),
-        format_size(dups.wasted(), input.units),
+        dups.space(format_size(dups.wasted(), input.units)),
         text::GUI_DUP_RECOVERABLE.get()
     );
     layout
@@ -631,7 +632,10 @@ fn duplicates_section(layout: &mut Layout, input: &ReportInput<'_>) {
             present.len(),
             text::GUI_DUP_COPIES.get(),
             format_size(group.size, input.units),
-            format_size(group.size * (present.len() as u64 - 1), input.units),
+            dups.space(format_size(
+                group.size * (present.len() as u64 - 1),
+                input.units
+            )),
             text::GUI_DUP_RECOVERABLE.get()
         );
         layout
