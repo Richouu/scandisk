@@ -3,6 +3,13 @@
 This file is shown as is in Settings › What's new: one "##" heading per version, then one
 "-" line per change. French version: CHANGELOG.fr.md.
 
+## 0.6.0 — December 22, 2026
+
+- New Programs screen on Windows: installed programs and the space they use. "Uninstall…" asks for confirmation, then starts the program's own uninstaller. ScanDisk itself doesn't delete any files. When it doesn't recognize the uninstaller, it points to Windows Settings › Apps. Microsoft Store apps are not listed.
+- After launching the uninstaller, "Check result" shows whether the program is still listed and what remains in its folder. ScanDisk also suggests folders in AppData and ProgramData with similar names. Check these suggestions before taking any action: ScanDisk doesn't delete these folders.
+- Right-clicking a recognized program folder offers "Uninstall…". If ScanDisk can launch the program's uninstaller, the Recycle Bin warning also names the program and recommends uninstalling it instead of moving its folder to the Recycle Bin.
+- Duplicates: after a folder is rescanned, its files leave the results, because their contents may have changed. A message suggests searching again.
+
 ## 0.5.1 — December 21, 2026
 
 - Cleanup now counts your own Recycle Bin separately. On Windows, the Cleanup screen used to add up every Recycle Bin on the drive: yours, those of the other accounts on the computer, and those left over from a deleted account or a previous Windows installation. "Recycle Bin" now counts only the Recycle Bin of the account running ScanDisk. The other bins are listed apart, under "Other accounts' Recycle Bins", with an explanation; ScanDisk does not empty them.

@@ -3,6 +3,13 @@
 Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
 puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 
+## 0.6.0 — 22 décembre 2026
+
+- Nouvel écran Programmes, sous Windows : les programmes installés, avec la place qu'ils occupent. « Désinstaller… » ouvre une confirmation, puis lance le désinstalleur du programme. ScanDisk ne supprime aucun fichier lui-même. Quand il ne reconnaît pas le désinstalleur, il renvoie à Paramètres › Applications. Les applications du Microsoft Store ne sont pas listées.
+- Après avoir lancé le désinstalleur, « Vérifier le résultat » indique si le programme figure encore dans la liste et ce qui reste dans son dossier. ScanDisk suggère aussi des dossiers d'AppData et de ProgramData au nom proche. Ces suggestions sont à vérifier : ScanDisk ne supprime pas ces dossiers.
+- Le clic droit sur le dossier reconnu d'un programme propose « Désinstaller… ». Si ScanDisk peut lancer son désinstalleur, l'avertissement avant la mise à la corbeille nomme aussi le programme et conseille de le désinstaller plutôt que de mettre son dossier à la corbeille.
+- Doublons : après la réanalyse d'un dossier, ses fichiers quittent les résultats, car leur contenu a pu changer. Un message propose de relancer la recherche.
+
 ## 0.5.1 — 21 décembre 2026
 
 - La corbeille du compte est comptée à part dans le Nettoyage. Sous Windows, l'écran Nettoyage additionnait toutes les corbeilles du lecteur : celle du compte, celles des autres comptes du PC et celles laissées par un ancien compte ou une ancienne installation de Windows. « Corbeille » ne compte plus que celle du compte qui lance ScanDisk. Les autres apparaissent à part, sous « Corbeilles des autres comptes », avec une explication ; ScanDisk ne les vide pas.

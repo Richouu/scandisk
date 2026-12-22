@@ -4,7 +4,7 @@
 # À construire sur la version de Fedora visée (glibc de la cible), par exemple en conteneur.
 
 Name:           scandisk
-Version:        0.5.1
+Version:        0.6.0
 Release:        1%{?dist}
 Summary:        Disk usage analyzer: size tree, size map, file types, duplicates
 Summary(fr):    Analyse de l'occupation disque : arborescence, carte, types, doublons
@@ -105,6 +105,10 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 %{_metainfodir}/org.scandisk.ScanDisk.metainfo.xml
 
 %changelog
+* Tue Dec 22 2026 ScanDisk <scandisk@localhost> - 0.6.0-1
+- Windows : nouvel écran Programmes, lancement du désinstalleur après confirmation, puis bilan ; ScanDisk ne supprime lui-même aucun fichier
+- Doublons : les fichiers d'un dossier réanalysé quittent les résultats, avec un message qui propose de relancer la recherche
+
 * Mon Dec 21 2026 ScanDisk <scandisk@localhost> - 0.5.1-1
 - Windows : corbeille du compte comptée à part dans le Nettoyage, corbeilles des autres comptes listées à part
 - Windows : pas de mise à la corbeille de la corbeille, des fichiers système ni du dossier Windows du système ; avertissement avant de toucher aux dossiers de programmes

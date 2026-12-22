@@ -25,6 +25,22 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.6.0" date="2026-12-22">
+      <description>
+        <p>New Programs screen on Windows: installed programs and the space they use. After
+          confirmation, ScanDisk can start a program's own uninstaller. ScanDisk itself doesn't
+          delete any files. Once the program is no longer listed, ScanDisk shows what remains in
+          its folder and suggests similarly named folders. On all systems, after a folder is
+          rescanned, its files leave the duplicate results and a message suggests searching
+          again.</p>
+        <p xml:lang="fr">Nouvel écran Programmes, sous Windows : les programmes installés et la
+          place qu'ils occupent. Après confirmation, ScanDisk peut lancer le désinstalleur d'un
+          programme. ScanDisk ne supprime lui-même aucun fichier. Une fois le programme sorti de
+          la liste, ScanDisk montre ce qui reste dans son dossier et suggère des dossiers au nom
+          proche. Sur tous les systèmes, après la réanalyse d'un dossier, ses fichiers quittent
+          les résultats des doublons et un message propose de relancer la recherche.</p>
+      </description>
+    </release>
     <release version="0.5.1" date="2026-12-21">
       <description>
         <p>On Windows, ScanDisk 0.5.0 and earlier could permanently delete an item on a network
