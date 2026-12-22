@@ -1,13 +1,15 @@
 //! Actions sur le système : afficher un élément dans le gestionnaire de fichiers et
 //! l'envoyer à la corbeille (jamais de suppression définitive).
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use scandisk_core::platform::FileId;
 pub use scandisk_core::platform::TrashError;
 use scandisk_core::{
-    CancelToken, Node, NodeFlags, NodeId, Progress, ScanOptions, Tree, platform, scan, text,
+    CancelToken, Node, NodeFlags, NodeId, Progress, ScanOptions, ScanOutcome, Tree, platform, scan,
+    text,
 };
 
 /// Ouvre le gestionnaire de fichiers sur l'élément, sélectionné si possible.
@@ -166,22 +168,42 @@ pub struct TrashTarget {
     pub shared: Option<Content>,
 }
 
-/// Taille et nombres d'éléments d'un dossier.
+/// Contenu d'un dossier lu à part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Content {
     pub logical: u64,
     pub files: u32,
     pub dirs: u32,
+    /// Éléments qui n'ont pas pu être lus : ils partiraient aussi, sans être comptés.
+    pub unread: u64,
+    /// Empreinte des noms, tailles, dates et types : un élément remplacé par un autre se voit.
+    pub entries: u64,
 }
 
 impl Content {
-    fn of(node: &Node) -> Content {
+    fn of(out: &ScanOutcome) -> Content {
+        let tree = &out.tree;
+        let mut entries: Vec<_> = tree
+            .iter()
+            .map(|(id, n)| (tree.path(id), n.logical, n.modified, n.is_dir()))
+            .collect();
+        entries.sort_unstable();
+        let mut hasher = DefaultHasher::new();
+        entries.hash(&mut hasher);
+        let (logical, files, dirs) = totals(tree.root());
         Content {
-            logical: node.logical,
-            files: node.files,
-            dirs: node.dirs,
+            logical,
+            files,
+            dirs,
+            unread: out.errors,
+            entries: hasher.finish(),
         }
     }
+}
+
+/// Taille et nombres de fichiers et de dossiers.
+fn totals(node: &Node) -> (u64, u32, u32) {
+    (node.logical, node.files, node.dirs)
 }
 
 /// Élément à mettre à la corbeille, revérifié sur le disque. La corbeille du système
@@ -246,8 +268,9 @@ pub fn trash_target(tree: &Tree, id: NodeId) -> Result<TrashTarget, &'static str
 /// l'analyse : il doit avoir la taille et les nombres de fichiers et de dossiers que
 /// l'arbre affiche. Un dossier remplacé depuis l'analyse est ainsi refusé, et il faut
 /// relancer l'analyse. Son identité est relevée ensuite, pour le clic. Si une partie du dossier
-/// est comptée à un autre endroit, il est aussi lu à part : la confirmation montre alors tout ce
-/// qui partirait. Un point de montage n'est pas un dossier à déplacer.
+/// est comptée à un autre endroit, il est aussi lu à part, sans suivre les liens (leur cible ne
+/// part pas avec eux) : la confirmation montre alors ce qui partirait, et dit si une partie n'a pas
+/// pu être lue. Un point de montage n'est pas un dossier à déplacer.
 pub fn open_target(
     tree: &Tree,
     id: NodeId,
@@ -255,34 +278,37 @@ pub fn open_target(
 ) -> Result<TrashTarget, &'static str> {
     let mut target = trash_target(tree, id)?;
     let node = tree.get(id);
-    if node.flags.contains(NodeFlags::MOUNT_POINT)
-        && (!options.cross_mounts || node.flags.contains(NodeFlags::SKIPPED))
-    {
+    if node.flags.contains(NodeFlags::MOUNT_POINT) {
         return Err(text::GUI_TRASH_MOUNT.get());
     }
     if node.is_dir() && !node.flags.contains(NodeFlags::LINK) {
-        let read = |whole: Option<PathBuf>| {
-            let options = ScanOptions {
-                fast_ntfs: false,
-                whole,
-                ..options.clone()
-            };
+        let read = |options: ScanOptions| {
             let (cancel, progress) = (CancelToken::default(), Progress::default());
             scan(&target.path, &options, &cancel, &progress)
-                .map(|out| out.tree)
                 .map_err(|_| text::GUI_TRASH_CHANGED.get())
         };
-        let fresh = read(tree.root_real().map(Path::to_path_buf))?;
-        let shown = Content::of(node);
-        if Content::of(fresh.root()) != shown {
+        let as_shown = ScanOptions {
+            fast_ntfs: false,
+            whole: tree.root_real().map(Path::to_path_buf),
+            ..options.clone()
+        };
+        let fresh = read(as_shown.clone())?.tree;
+        let shown = totals(node);
+        if totals(fresh.root()) != shown {
             return Err(text::GUI_TRASH_CHANGED.get());
         }
         if fresh
             .iter()
             .any(|(_, n)| n.flags.contains(NodeFlags::SKIPPED))
         {
-            let real = Content::of(read(None)?.root());
-            target.shared = (real != shown).then_some(real);
+            let real = Content::of(&read(ScanOptions {
+                whole: None,
+                follow_links: false,
+                ..as_shown
+            })?);
+            let hidden = (real.logical, real.files, real.dirs) != shown;
+            let unread = real.unread > 0 && node.flags.contains(NodeFlags::SKIPPED);
+            target.shared = (hidden || unread).then_some(real);
         }
     }
     Ok(target)
@@ -343,8 +369,10 @@ pub fn delete_permanently(target: &TrashTarget) -> Result<(), TrashError> {
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::{confirm_target, file_uri, open_target, trash_target};
-    use scandisk_core::{CancelToken, NodeId, Progress, ScanOptions, scan, text};
+    use scandisk_core::{CancelToken, NodeId, Progress, ScanOptions, Tree, scan, text};
     use std::fs;
+    #[cfg(target_os = "linux")]
+    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     /// La cible est revérifiée au moment d'agir : un dossier parent devenu lien (la
@@ -527,7 +555,9 @@ mod tests {
 set -e
 for place in b1 b2; do mount --bind "$1/source" "$1/racine/$place"; done
 mount -t tmpfs none "$1/racine/b1/disque"
-SCANDISK_TEST_SHARED="$1/racine" exec "$2" --exact "$3" --nocapture
+no=-dac_override,-dac_read_search
+SCANDISK_TEST_SHARED="$1/racine" exec setpriv --inh-caps=$no --bounding-set=$no \
+    "$2" --exact "$3" --nocapture
 "#;
         if let Some(root) = std::env::var_os(INSIDE) {
             return shared_folder(Path::new(&root));
@@ -568,15 +598,8 @@ SCANDISK_TEST_SHARED="$1/racine" exec "$2" --exact "$3" --nocapture
     #[allow(clippy::expect_used)]
     fn shared_folder(root: &Path) {
         let options = ScanOptions::default();
-        let (cancel, progress) = (CancelToken::default(), Progress::default());
-        let tree = scan(root, &options, &cancel, &progress)
-            .expect("analyse")
-            .tree;
-        let find = |path: &str| {
-            tree.descendants(NodeId::ROOT)
-                .find(|&id| tree.path(id) == root.join(path))
-                .expect("nœud")
-        };
+        let tree = scanned(root, &options);
+        let find = |path: &str| find_in(&tree, &root.join(path));
         // Compté en b1 : rien de caché.
         let counted = open_target(&tree, find("b1/commun"), &options).expect("cible");
         assert_eq!(counted.shared, None);
@@ -584,12 +607,14 @@ SCANDISK_TEST_SHARED="$1/racine" exec "$2" --exact "$3" --nocapture
         let other = find("b2/commun");
         assert_eq!(tree.get(other).logical, 0);
         let seen = open_target(&tree, other, &options).expect("cible");
-        let content = |logical, files| super::Content {
-            logical,
-            files,
-            dirs: 1,
+        let content = |options: &ScanOptions| {
+            let tree = scanned(root, options);
+            let id = find_in(&tree, &root.join("b2/commun"));
+            let target = open_target(&tree, id, options);
+            let real = target.expect("cible").shared.expect("contenu");
+            (real.logical, real.files, real.dirs, real.unread)
         };
-        assert_eq!(seen.shared, Some(content(3000, 1)));
+        assert_eq!(content(&options), (3000, 1, 1, 0));
         assert_eq!(
             confirm_target(&tree, other, &seen, &options).as_ref(),
             Ok(&seen)
@@ -599,14 +624,70 @@ SCANDISK_TEST_SHARED="$1/racine" exec "$2" --exact "$3" --nocapture
             confirm_target(&tree, other, &seen, &options),
             Err(text::GUI_TRASH_CHANGED.get())
         );
-        let again = open_target(&tree, other, &options).expect("cible");
-        assert_eq!(again.shared, Some(content(3050, 2)));
-        for mount in ["b1", "b2"] {
-            assert_eq!(
-                open_target(&tree, find(mount), &options),
-                Err(text::GUI_TRASH_MOUNT.get())
-            );
+        assert_eq!(content(&options), (3050, 2, 1, 0));
+
+        // Un fichier remplacé par un autre, de même taille, avant le clic.
+        let seen = open_target(&tree, other, &options).expect("cible");
+        let new = root.join("b2/commun/nouveau.bin");
+        fs::rename(&new, root.join("b2/commun/autre.bin")).expect("remplacement");
+        assert_eq!(
+            confirm_target(&tree, other, &seen, &options),
+            Err(text::GUI_TRASH_CHANGED.get())
+        );
+
+        // La cible d'un lien suivi ne part pas avec lui.
+        let outside = root.with_file_name("dehors");
+        fs::create_dir(&outside).expect("création");
+        fs::write(outside.join("reste.bin"), [1u8; 7000]).expect("écriture");
+        let link = root.join("b2/commun/lien");
+        std::os::unix::fs::symlink(&outside, &link).expect("lien");
+        let link = fs::symlink_metadata(&link).expect("lien").len();
+        let follow = ScanOptions {
+            follow_links: true,
+            ..options.clone()
+        };
+        assert_eq!(content(&follow), (3050 + link, 3, 1, 0));
+
+        // Un sous-dossier illisible est dit.
+        let closed = root.join("b2/commun/ferme");
+        fs::create_dir(&closed).expect("création");
+        let mode = |mode| fs::Permissions::from_mode(mode);
+        fs::set_permissions(&closed, mode(0o000)).expect("droits");
+        let read = content(&options);
+        fs::set_permissions(&closed, mode(0o700)).expect("droits");
+        assert_eq!(read, (3050 + link, 3, 2, 1));
+
+        // Un point de montage est refusé, que l'analyse le traverse ou non.
+        for cross_mounts in [false, true] {
+            let options = ScanOptions {
+                cross_mounts,
+                ..options.clone()
+            };
+            let tree = scanned(root, &options);
+            for mount in ["b1", "b2", "b1/disque"] {
+                let id = find_in(&tree, &root.join(mount));
+                assert_eq!(
+                    open_target(&tree, id, &options),
+                    Err(text::GUI_TRASH_MOUNT.get()),
+                    "{mount}"
+                );
+            }
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[allow(clippy::expect_used)]
+    fn scanned(root: &Path, options: &ScanOptions) -> Tree {
+        let (cancel, progress) = (CancelToken::default(), Progress::default());
+        let out = scan(root, options, &cancel, &progress);
+        out.expect("analyse").tree
+    }
+
+    #[cfg(target_os = "linux")]
+    #[allow(clippy::expect_used)]
+    fn find_in(tree: &Tree, path: &Path) -> NodeId {
+        let mut ids = tree.descendants(NodeId::ROOT);
+        ids.find(|&id| tree.path(id) == path).expect("nœud")
     }
 
     /// Entre l'ouverture de la confirmation et le clic, le fichier est remplacé par un

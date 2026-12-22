@@ -289,8 +289,8 @@ pub static GUI_HOME_PERSONAL_DETAIL: Tr = Tr::new(
 pub static GUI_HOME_SCAN: Tr = Tr::new("Analyser", "Scan");
 pub static GUI_WHOLE_SYSTEM: Tr = Tr::new("Tout le système", "Whole system");
 pub static GUI_WHOLE_SYSTEM_HINT: Tr = Tr::new(
-    "Les autres disques, partitions et emplacements réseau s'analysent à part.",
-    "Other disks, partitions and network locations are scanned separately.",
+    "Cette analyse n'inclut pas les autres disques, les autres partitions ni les emplacements réseau.",
+    "This scan does not include other disks, other partitions, or network locations.",
 );
 pub static GUI_HOME_REFRESH: Tr = Tr::new("Actualiser", "Refresh");
 pub static GUI_HOME_LOADING: Tr = Tr::new("Recherche des lecteurs…", "Looking for drives…");
@@ -459,20 +459,28 @@ pub static GUI_TRASH_UNDER_LINK: Tr = Tr::new(
     },
 );
 pub static GUI_TRASH_MOUNT: Tr = Tr::new(
-    "c'est un point de montage, il ne se met pas à la corbeille",
+    "c'est un point de montage, que ScanDisk ne peut pas mettre à la corbeille",
     if cfg!(windows) {
-        "it is a mount point and can't be moved to the Recycle Bin"
+        "ScanDisk can't move a mount point to the Recycle Bin"
     } else {
-        "it is a mount point and can't be moved to the trash"
+        "ScanDisk can't move a mount point to the trash"
     },
 );
 pub static GUI_TRASH_SHARED: Tr = Tr::new(
-    "Ce contenu est aussi visible par un autre chemin, où l'analyse le compte. Il disparaîtra des deux endroits. La taille et les nombres ci-dessus viennent d'être relus et comprennent tout ce qui partira.",
-    "This content is also visible through another path, where the scan counts it. It will disappear from both places. The size and counts above have just been read again and include everything that will go.",
+    "Le même contenu est accessible par deux chemins. Si vous le mettez à la corbeille, il disparaîtra des deux. La taille et les nombres ci-dessus ont été recalculés pour ce dossier.",
+    if cfg!(windows) {
+        "The same contents are accessible through two paths. Moving them to the Recycle Bin removes them from both. The size and counts above were recalculated for this folder."
+    } else {
+        "The same contents are accessible through two paths. Moving them to the trash removes them from both. The size and counts above were recalculated for this folder."
+    },
+);
+pub static GUI_TRASH_SHARED_UNREAD: Tr = Tr::new(
+    "Une partie du dossier n'a pas pu être lue. Elle partira aussi, mais n'est pas comptée ci-dessus.",
+    "Part of this folder could not be read. It will go too, but is not counted above.",
 );
 pub static GUI_TRASH_SHARED_DONE: Tr = Tr::new(
-    "Ce contenu était aussi compté à un autre endroit : relancez l'analyse pour mettre les totaux à jour.",
-    "This content was also counted in another place: scan again to update the totals.",
+    "L'analyse comptait ce contenu sous un autre chemin. Relancez-la pour mettre les totaux à jour.",
+    "The scan counted these contents under a different path. Run the scan again to update the totals.",
 );
 pub static GUI_TRASH_CHANGED: Tr = Tr::new(
     "il a changé depuis l'analyse (dossier remplacé par un lien, élément modifié, déplacé ou supprimé) : relancer l'analyse avant de le mettre à la corbeille",

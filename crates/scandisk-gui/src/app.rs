@@ -1751,6 +1751,10 @@ impl ScanDiskApp {
                         ui.add_space(6.0);
                         let note = egui::RichText::new(text::GUI_TRASH_SHARED.get());
                         ui.label(note.color(ui.visuals().warn_fg_color));
+                        if real.unread > 0 {
+                            let note = egui::RichText::new(text::GUI_TRASH_SHARED_UNREAD.get());
+                            ui.label(note.strong().color(ui.visuals().warn_fg_color));
+                        }
                     } else {
                         ui.label(format_size(size, self.display.units));
                     }
@@ -6065,10 +6069,18 @@ mod tests {
             logical: 3072,
             files: 2,
             dirs: 1,
+            unread: 0,
+            entries: 0,
         });
         h.frame(vec![]);
         let texts = h.shown_texts();
         assert!(texts.iter().any(|t| t == note), "{texts:?}");
+        let partial = text::GUI_TRASH_SHARED_UNREAD.get();
+        assert!(!texts.iter().any(|t| t == partial), "{texts:?}");
+        let target = h.app.trash_seen.as_mut().expect("cible");
+        target.shared.as_mut().expect("contenu").unread = 1;
+        let texts = h.shown_texts();
+        assert!(texts.iter().any(|t| t == partial), "{texts:?}");
         let real = "3,0 Kio · 2 fichiers · 1 dossier";
         assert!(texts.iter().any(|t| t == real), "{texts:?}");
         fs::remove_dir_all(&dir).expect("nettoyage");
