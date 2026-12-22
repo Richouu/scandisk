@@ -152,7 +152,7 @@ pub struct ProgramsView {
     follow: Option<Follow>,
     /// Désinstalleurs déjà lancés dont le programme était encore dans la liste : ScanDisk ne voit
     /// pas s'ils sont fermés.
-    launched: Vec<(EntryId, String)>,
+    pub(crate) launched: Vec<(EntryId, String)>,
     /// Boutons « Désinstaller… » visibles au dernier affichage (tests).
     pub(crate) buttons: Vec<(String, Rect)>,
 }
@@ -893,26 +893,34 @@ fn confirmation(
             .into_iter()
             .flatten()
             .collect();
-        if !details.is_empty() {
-            ui.label(RichText::new(details.join(" · ")).weak());
-        }
-        if let Some(name) = prepared.installer_name() {
-            ui.label(text::UNINSTALL_INSTALLER_NAME.fill(name));
-        }
-        ui.add_space(6.0);
-        ui.label(text::UNINSTALL_NOTE.get());
-        ui.label(
-            RichText::new(text::UNINSTALL_NO_QUESTION.get()).color(ui.visuals().warn_fg_color),
-        );
-        for (_, name) in launched {
-            ui.label(
-                RichText::new(text::UNINSTALL_MAY_BE_OPEN.fill(name))
-                    .color(ui.visuals().warn_fg_color),
-            );
-        }
-        ui.add_space(6.0);
-        ui.label(text::UNINSTALL_COMMAND.get());
-        ui.add(egui::Label::new(RichText::new(prepared.command()).monospace()).wrap());
+        // Les boutons restent visibles, même avec beaucoup de texte dans une petite fenêtre.
+        egui::ScrollArea::vertical()
+            .id_salt("uninstall-details")
+            .max_height(ctx.content_rect().height() * 0.6)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                if !details.is_empty() {
+                    ui.label(RichText::new(details.join(" · ")).weak());
+                }
+                if let Some(name) = prepared.installer_name() {
+                    ui.label(text::UNINSTALL_INSTALLER_NAME.fill(name));
+                }
+                ui.add_space(6.0);
+                ui.label(text::UNINSTALL_NOTE.get());
+                ui.label(
+                    RichText::new(text::UNINSTALL_NO_QUESTION.get())
+                        .color(ui.visuals().warn_fg_color),
+                );
+                for (_, name) in launched {
+                    ui.label(
+                        RichText::new(text::UNINSTALL_MAY_BE_OPEN.fill(name))
+                            .color(ui.visuals().warn_fg_color),
+                    );
+                }
+                ui.add_space(6.0);
+                ui.label(text::UNINSTALL_COMMAND.get());
+                ui.add(egui::Label::new(RichText::new(prepared.command()).monospace()).wrap());
+            });
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if icons::button(ui, Icon::Blocks, text::UNINSTALL_RUN.get()).clicked() {

@@ -5406,6 +5406,32 @@ mod tests {
             assert!(h.text_center(&maybe_open).is_some());
             h.key(Key::Enter);
             assert_eq!(LAUNCHES.load(Ordering::SeqCst), 1);
+
+            // Beaucoup d'avertissements dans une petite fenêtre : les boutons restent visibles.
+            let (id, _) = h.app.programs.launched[0].clone();
+            let long = |i: usize| format!("Programme au nom très long numéro {i} ").repeat(4);
+            h.app.programs.launched = (0..12).map(|i| (id.clone(), long(i))).collect();
+            h.size = Vec2::new(760.0, 420.0);
+            click_uninstall(&mut h, "Alpha");
+            wait_text(&mut h, &text::UNINSTALL_TITLE.fill("Alpha"));
+            // La fenêtre prend sa taille en quelques images.
+            for _ in 0..5 {
+                h.frame(vec![]);
+            }
+            let first = text::UNINSTALL_MAY_BE_OPEN.fill(long(0));
+            assert!(h.text_center(&first).is_some());
+            let screen = Rect::from_min_size(Pos2::ZERO, h.size);
+            for button in [&text::UNINSTALL_RUN, &text::GUI_CANCEL] {
+                let center = h.text_center(button.get()).expect("bouton");
+                assert!(screen.shrink(12.0).contains(center), "{center:?}");
+            }
+            let cancel = h.text_center(text::GUI_CANCEL.get()).expect("Annuler");
+            h.click(cancel, PointerButton::Primary);
+            assert!(
+                h.text_center(&text::UNINSTALL_TITLE.fill("Alpha"))
+                    .is_none()
+            );
+            assert_eq!(LAUNCHES.load(Ordering::SeqCst), 1);
             fs::remove_dir_all(&dir).expect("nettoyage");
         }
 
