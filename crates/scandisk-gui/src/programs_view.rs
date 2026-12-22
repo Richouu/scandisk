@@ -181,7 +181,7 @@ impl Default for ProgramsView {
 }
 
 /// Lance `work` dans un thread ; le résultat arrive par le canal, puis l'écran se redessine.
-fn in_background<T: Send + 'static>(
+pub(crate) fn in_background<T: Send + 'static>(
     ctx: &egui::Context,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Receiver<T> {

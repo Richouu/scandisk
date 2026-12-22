@@ -438,7 +438,12 @@ pub fn compare_contents(
             Ok(true)
         } else {
             let copy = entry.copy_path.as_ref().unwrap_or(&entry.path);
-            same_content(&source_root.join(&entry.path), &copy_root.join(copy))
+            same_content(
+                &source_root.join(&entry.path),
+                &copy_root.join(copy),
+                cancel,
+            )
+            .map(|same| same.unwrap_or(true))
         };
         match outcome {
             Ok(false) => check.content.push(entry.clone()),
@@ -453,18 +458,21 @@ pub fn compare_contents(
     check.content_checked = !cancel.is_cancelled();
 }
 
-/// Les deux fichiers ont-ils le même contenu ?
-fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+/// Les deux fichiers ont-ils le même contenu ? `None` si `cancel` a arrêté la lecture.
+pub(crate) fn same_content(a: &Path, b: &Path, cancel: &CancelToken) -> io::Result<Option<bool>> {
     let (mut fa, mut fb) = (File::open(a)?, File::open(b)?);
     let (mut ba, mut bb) = (vec![0u8; CHUNK], vec![0u8; CHUNK]);
     loop {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
         let na = read_full(&mut fa, &mut ba)?;
         let nb = read_full(&mut fb, &mut bb)?;
         if na != nb || ba[..na] != bb[..nb] {
-            return Ok(false);
+            return Ok(Some(false));
         }
         if na == 0 {
-            return Ok(true);
+            return Ok(Some(true));
         }
     }
 }

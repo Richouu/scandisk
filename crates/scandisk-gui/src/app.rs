@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, TryRecvError};
 use eframe::egui;
 use scandisk_core::analysis::{SizeKind, error_nodes};
 use scandisk_core::compare::{CompareOptions, compare};
-use scandisk_core::duplicates::DuplicateReport;
+use scandisk_core::duplicates::{DuplicateReport, Recheck, recheck};
 use scandisk_core::export::{self, ExportMeta};
 use scandisk_core::filter::now_secs;
 use scandisk_core::health::{Health, Unavailable};
@@ -20,8 +20,8 @@ use scandisk_core::programs;
 use scandisk_core::report::{Listing, ReportInput, write_html};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::{
-    Machine, NodeId, ProgressSnapshot, ScanEvent, ScanHandle, ScanOptions, ScanSummary, Tree,
-    UnitSystem, format_size, spawn_scan,
+    CancelToken, Machine, NodeId, ProgressSnapshot, ScanEvent, ScanHandle, ScanOptions,
+    ScanSummary, Tree, UnitSystem, format_size, spawn_scan,
     text::{self, COLON},
 };
 use std::fs::File;
@@ -44,7 +44,7 @@ use crate::home::{self, HomeAction};
 use crate::icons::{self, Icon};
 use crate::migration_view::MigrationView;
 use crate::prefs::{LanguageChoice, Prefs, ThemeChoice};
-use crate::programs_view::{ProgramsEvent, ProgramsView};
+use crate::programs_view::{ProgramsEvent, ProgramsView, in_background};
 use crate::search_view::SearchView;
 use crate::style;
 use crate::treemap_view::{TreemapEvent, TreemapView};
@@ -234,6 +234,8 @@ pub struct ScanDiskApp {
     /// pas l'élément à la corbeille, pour cette raison.
     trash_no_bin: Option<NoRecycleBin>,
     trash_armed: DeleteArming,
+    /// Relecture du doublon à supprimer et de l'exemplaire qui resterait.
+    trash_recheck: Option<TrashRecheck>,
     /// Vérifie, à l'ouverture de la confirmation, que Windows mettrait l'élément à la
     /// corbeille. Remplaçable dans les tests.
     recycle_check: fn(&Path, u64) -> Result<(), NoRecycleBin>,
@@ -344,6 +346,7 @@ impl ScanDiskApp {
             trash_warning: None,
             trash_no_bin: None,
             trash_armed: DeleteArming::default(),
+            trash_recheck: None,
             recycle_check: platform::recycle_check,
             free_up_request: None,
             free_up_rx: None,
@@ -1114,6 +1117,7 @@ impl ScanDiskApp {
                             self.trash_seen = Some(target);
                             self.trash_request = Some(id);
                             self.trash_armed = DeleteArming::default();
+                            self.start_recheck(ctx, id);
                         }
                         Err(reason) => {
                             let path = session.lock().path(id);
@@ -1177,6 +1181,20 @@ impl ScanDiskApp {
             let _ = tx.send((path, result));
         });
         self.free_up_rx = Some(rx);
+    }
+
+    /// Fichier à supprimer depuis l'écran « Doublons » : relit tout de suite ce fichier et
+    /// l'exemplaire qui resterait, car l'un ou l'autre a pu changer depuis la recherche.
+    fn start_recheck(&mut self, ctx: &egui::Context, id: NodeId) {
+        self.trash_recheck = self
+            .session
+            .as_ref()
+            .filter(|session| session.tab == Tab::Duplicates && !self.programs.open)
+            .and_then(|session| {
+                let tree = session.lock();
+                let other = session.duplicates.other_copy(&tree, id)?;
+                Some(TrashRecheck::start(ctx, tree.path(id), tree.path(other)))
+            });
     }
 
     fn confirm_trash(&mut self, id: NodeId) {
@@ -1450,15 +1468,24 @@ impl ScanDiskApp {
     }
 
     fn trash_dialog(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.trash_request else { return };
+        let Some(id) = self.trash_request else {
+            self.trash_recheck = None;
+            return;
+        };
         let Some(session) = self
             .session
             .as_ref()
             .filter(|s| s.menu_state().can_trash(&s.lock(), id))
         else {
             self.trash_request = None;
+            self.trash_recheck = None;
             return;
         };
+        let compared = self.trash_recheck.as_mut().map(|recheck| {
+            let outcome = recheck.outcome();
+            (outcome, recheck.other.display().to_string())
+        });
+        let comparing = matches!(compared, Some((None, _)));
         let (path, size, is_dir, warning, installed) = {
             let tree = session.lock();
             let node = tree.get(id);
@@ -1496,6 +1523,7 @@ impl ScanDiskApp {
         } else {
             (true, false)
         };
+        let armed = armed && !comparing;
         let mut decision = None;
         egui::Modal::new(egui::Id::unique("trash-confirm")).show(ctx, |ui| {
             ui.set_max_width(520.0);
@@ -1510,6 +1538,9 @@ impl ScanDiskApp {
             if let Some(warning) = warning {
                 ui.label(egui::RichText::new(warning).color(ui.visuals().warn_fg_color));
                 ui.add_space(6.0);
+            }
+            if let Some((outcome, other)) = compared {
+                recheck_notice(ui, outcome, &other);
             }
             if let Some(reason) = no_bin {
                 ui.label(
@@ -1546,7 +1577,8 @@ impl ScanDiskApp {
             });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if icons::button(ui, Icon::Trash, text::GUI_TRASH_CONFIRM.get()).clicked() {
+                let label = text::GUI_TRASH_CONFIRM.get();
+                if icons::button_enabled(ui, armed, Icon::Trash, label).clicked() {
                     decision = Some(true);
                 }
                 if ui.button(text::GUI_TRASH_CANCEL.get()).clicked()
@@ -1559,10 +1591,16 @@ impl ScanDiskApp {
         match decision {
             Some(true) => {
                 self.trash_request = None;
+                self.trash_recheck = None;
                 self.confirm_trash(id);
+                // Rouverte en suppression définitive après un refus de Windows.
+                if self.trash_request.is_some() {
+                    self.start_recheck(ctx, id);
+                }
             }
             Some(false) => {
                 self.trash_request = None;
+                self.trash_recheck = None;
                 self.trash_no_bin = None;
             }
             None => {}
@@ -1636,6 +1674,12 @@ impl ScanDiskApp {
         let info = ctx.input(|i| i.viewport().clone());
         let inner = ctx.content_rect().size();
         if !self.window_checked {
+            // Un zoom enregistré prend effet pendant la première image : egui lui donne alors
+            // une taille fictive, et celle de l'écran est encore sans zoom.
+            if ctx.cumulative_frame_nr() == 0 {
+                ctx.request_repaint();
+                return;
+            }
             let Some(monitor) = info.monitor_size else {
                 return;
             };
@@ -1664,6 +1708,13 @@ impl ScanDiskApp {
                     true,
                 ),
             };
+            // Le gestionnaire de fenêtres peut avoir agrandi à l'ouverture une fenêtre trop
+            // grande : la taille enregistrée est corrigée quand même.
+            let zoom = ctx.zoom_factor();
+            let saved = self.prefs.window_size.map(|s| egui::Vec2::from(s) / zoom);
+            if let Some((size, _)) = saved.and_then(|s| window::fit(s, None, screen, true)) {
+                self.window_size = Some((size * zoom).into());
+            }
             if let Some((size, position)) = window::fit(inner, outer, screen, reachable) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
                 if let Some(position) = position {
@@ -2548,6 +2599,70 @@ fn partial_trash_message(path: &Path, reason: Option<&str>, recycled: u32, delet
         message.push_str(&text::GUI_TRASH_PARTIAL_DELETED.fill(deleted));
     }
     message
+}
+
+/// Relecture, dans un autre thread, d'un doublon à supprimer et de l'exemplaire qui
+/// resterait. Elle s'arrête dès que la confirmation se ferme.
+struct TrashRecheck {
+    other: PathBuf,
+    cancel: CancelToken,
+    result: Receiver<Option<Recheck>>,
+    outcome: Option<Recheck>,
+}
+
+impl TrashRecheck {
+    fn start(ctx: &egui::Context, target: PathBuf, other: PathBuf) -> TrashRecheck {
+        let cancel = CancelToken::new();
+        let (worker_cancel, kept) = (cancel.clone(), other.clone());
+        TrashRecheck {
+            other,
+            cancel,
+            result: in_background(ctx, move || recheck(&target, &kept, &worker_cancel)),
+            outcome: None,
+        }
+    }
+
+    /// Résultat, ou `None` pendant la lecture. Un thread arrêté sans réponse n'a rien
+    /// prouvé : la comparaison est annoncée comme impossible.
+    fn outcome(&mut self) -> Option<Recheck> {
+        if self.outcome.is_none() {
+            self.outcome = match self.result.try_recv() {
+                Ok(outcome) => Some(outcome.unwrap_or(Recheck::Unreadable)),
+                Err(TryRecvError::Disconnected) => Some(Recheck::Unreadable),
+                Err(TryRecvError::Empty) => None,
+            };
+        }
+        self.outcome
+    }
+}
+
+impl Drop for TrashRecheck {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+/// Dans la confirmation : comparaison en cours, ou ce qui empêche de tenir les deux fichiers
+/// pour identiques. Rien s'ils le sont.
+fn recheck_notice(ui: &mut egui::Ui, outcome: Option<Recheck>, other: &str) {
+    let warning = match outcome {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(text::DUP_RECHECK_RUNNING.get());
+            });
+            ui.add_space(6.0);
+            return;
+        }
+        Some(Recheck::Identical) => return,
+        Some(Recheck::Different) => text::DUP_RECHECK_DIFFERENT.get(),
+        Some(Recheck::OtherMissing) => text::DUP_RECHECK_MISSING.get(),
+        Some(Recheck::Unreadable) => text::DUP_RECHECK_UNREADABLE.get(),
+    };
+    let color = ui.visuals().error_fg_color;
+    ui.label(egui::RichText::new(warning).strong().color(color));
+    ui.label(egui::RichText::new(other).weak());
+    ui.add_space(6.0);
 }
 
 /// Bouton « Supprimer définitivement » armé seulement après un délai et une fois tout
@@ -3504,17 +3619,19 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
-    /// Réanalyse d'un dossier après la recherche : ses fichiers quittent leur groupe, même
-    /// remplacés par un fichier de même taille et de même date, et l'écran propose de
-    /// relancer la recherche. Un groupe réduit à un fichier ne compte plus nulle part.
+    /// Réanalyse d'un dossier après la recherche : un fichier au même endroit, de même taille
+    /// et de même date, reste dans les doublons ; ceux qui ont disparu ou changé en sortent, et
+    /// l'écran conseille de relancer la recherche. Un groupe réduit à un fichier ne compte plus
+    /// nulle part. La réanalyse qui suit une mise à la corbeille incomplète fait de même.
     #[test]
-    fn duplicates_forget_what_a_rescan_replaced() {
+    fn duplicates_follow_a_rescan() {
         use crate::duplicates_view::DupRow;
         let dir = sample_dir("doublons-reanalyse");
         let sized = |name: &str, size: usize| {
             fs::write(dir.join(name), vec![7u8; size]).expect("écriture");
         };
-        for name in ["alpha/un.bin", "Beta/deux.bin", "Beta/trois.bin"] {
+        let four = ["alpha/un.bin", "alpha/date.bin", "alpha/taille.bin"];
+        for name in four.into_iter().chain(["alpha/parti.bin", "Beta/deux.bin"]) {
             sized(name, 4000);
         }
         sized("alpha/quatre.bin", 3000);
@@ -3541,28 +3658,54 @@ mod tests {
             let rects = &h.session().duplicates.row_rects;
             rects.iter().map(|(row, _)| *row).collect()
         };
-        assert_eq!(rows(&h), [DupRow::Group(0, 3), DupRow::Group(1, 2)]);
+        // Fichiers des groupes, tous encore dans l'arbre.
+        let files = |h: &Harness| -> Vec<Vec<PathBuf>> {
+            let session = h.session();
+            let tree = session.lock();
+            let report = session.duplicates.current_report().expect("résultat");
+            let paths = |ids: &[NodeId]| {
+                assert!(ids.iter().all(|&id| tree.is_attached(id)));
+                let mut paths: Vec<PathBuf> = ids.iter().map(|&id| tree.path(id)).collect();
+                paths.sort();
+                paths
+            };
+            report.groups.iter().map(|g| paths(&g.files)).collect()
+        };
+        assert_eq!(rows(&h), [DupRow::Group(0, 5), DupRow::Group(1, 2)]);
+        let first = h.session().duplicates.row_rects[0].1.center();
+        h.click(first, PointerButton::Primary);
+        h.frame(vec![]);
+        assert_eq!(rows(&h).len(), 7, "premier groupe déplié");
 
-        // Même nom, même taille, même date, autre contenu.
-        let replaced = dir.join("alpha/un.bin");
-        let date = fs::metadata(&replaced)
-            .and_then(|meta| meta.modified())
-            .expect("date");
-        fs::write(&replaced, vec![8u8; 4000]).expect("écriture");
+        fs::remove_file(dir.join("alpha/parti.bin")).expect("suppression");
+        sized("alpha/taille.bin", 4001);
         fs::File::options()
             .write(true)
-            .open(&replaced)
-            .and_then(|file| file.set_modified(date))
+            .open(dir.join("alpha/date.bin"))
+            .and_then(|file| file.set_modified(std::time::UNIX_EPOCH))
             .expect("date");
         let alpha = h.id_of("alpha");
         h.app.start_rescan(alpha);
         h.wait_idle();
         h.frame(vec![]);
-        assert_eq!(rows(&h), [DupRow::Group(0, 2)]);
+        let same = [dir.join("Beta/deux.bin"), dir.join("alpha/un.bin")];
+        let small = [dir.join("Beta/cinq.bin"), dir.join("alpha/quatre.bin")];
+        assert_eq!(files(&h), [same.to_vec(), small.to_vec()]);
+        assert_eq!(rows(&h).len(), 4, "toujours déplié");
         let report = h.session().duplicates.current_report().expect("résultat");
         assert!(report.outdated);
-        assert_eq!((report.groups.len(), report.wasted()), (1, 4000));
+        assert_eq!(report.wasted(), 7000);
+        assert!(h.text_center(text::DUP_OUTDATED.get()).is_some());
 
+        fs::remove_file(dir.join("alpha/quatre.bin")).expect("suppression");
+        let gone = h.id_of("quatre.bin");
+        h.app
+            .rescan_after_trash(gone, &dir.join("alpha/quatre.bin"));
+        h.wait_idle();
+        h.frame(vec![]);
+        assert_eq!(files(&h), [same.to_vec()]);
+
+        fs::remove_file(dir.join("Beta/deux.bin")).expect("suppression");
         let beta = h.id_of("Beta");
         h.app.start_rescan(beta);
         h.wait_idle();
@@ -3571,6 +3714,182 @@ mod tests {
         assert_eq!((report.groups.len(), report.wasted()), (0, 0));
         assert!(rows(&h).is_empty());
         fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Suppression depuis l'écran « Doublons » : les deux exemplaires sont relus. Un écart, un
+    /// exemplaire disparu ou une lecture impossible sont annoncés, sans retirer le bouton.
+    #[test]
+    fn a_duplicate_is_compared_before_it_is_deleted() {
+        let dir = sample_dir("doublons-relus");
+        let (old, new) = (dir.join("alpha/ancien.bin"), dir.join("Beta/recent.bin"));
+        fs::write(&old, vec![7u8; 4000]).expect("écriture");
+        fs::write(&new, vec![7u8; 4000]).expect("écriture");
+        let dated = |secs: u64| {
+            let file = fs::File::options().write(true).open(&old).expect("fichier");
+            file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
+                .expect("date");
+        };
+        dated(1_000_000);
+        let mut h = Harness::new(&dir);
+        h.app.recycle_check = |_, _| Err(NoRecycleBin::Network);
+        let ctx = h.ctx.clone();
+        let target = h.id_of("recent.bin");
+        let other = h.id_of("ancien.bin");
+        let shown = h.session().lock().path(other);
+        let shown = shown.display().to_string();
+        let running = text::DUP_RECHECK_RUNNING.get();
+        let warnings = [
+            text::DUP_RECHECK_DIFFERENT.get(),
+            text::DUP_RECHECK_MISSING.get(),
+            text::DUP_RECHECK_UNREADABLE.get(),
+        ];
+        // Ouvre la confirmation, attend la fin de la lecture et rend l'avertissement affiché.
+        let ask = |h: &mut Harness| -> Option<&'static str> {
+            h.app.handle_action(&ctx, ViewAction::Trash(target));
+            for _ in 0..500 {
+                h.frame(vec![]);
+                if h.text_center(running).is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(h.text_center(running).is_none(), "lecture finie");
+            let found = warnings.into_iter().find(|w| h.text_center(w).is_some());
+            assert_eq!(
+                h.text_center(&shown).is_some(),
+                found.is_some(),
+                "l'autre exemplaire est nommé avec l'avertissement"
+            );
+            found
+        };
+
+        // Hors de l'écran « Doublons », rien n'est relu.
+        assert_eq!(ask(&mut h), None);
+        assert!(h.app.trash_recheck.is_none());
+        h.key(Key::Escape);
+
+        {
+            let session = h.app.session.as_mut().expect("session");
+            session.tab = Tab::Duplicates;
+            session.duplicates.min_size = "2000".into();
+            let tree = Arc::clone(&session.tree);
+            let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
+            session.duplicates.start(&tree, &ctx);
+        }
+        for _ in 0..500 {
+            h.frame(vec![]);
+            if h.session().duplicates.current_report().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(ask(&mut h), None, "identiques");
+        assert!(h.app.trash_recheck.is_some(), "relus");
+        h.key(Key::Escape);
+
+        // Même taille, même date, autre contenu.
+        fs::write(&old, vec![8u8; 4000]).expect("écriture");
+        dated(1_000_000);
+        assert_eq!(ask(&mut h), Some(warnings[0]));
+        h.key(Key::Escape);
+        fs::remove_file(&old).expect("suppression");
+        assert_eq!(ask(&mut h), Some(warnings[1]));
+        h.key(Key::Escape);
+
+        // Lecture en cours : le bouton attend, Annuler ferme et arrête la lecture.
+        h.app.handle_action(&ctx, ViewAction::Trash(target));
+        let (answer, result) = crossbeam_channel::bounded(1);
+        let cancel = CancelToken::new();
+        h.app.trash_recheck = Some(TrashRecheck {
+            other: old.clone(),
+            cancel: cancel.clone(),
+            result,
+            outcome: None,
+        });
+        h.frame(vec![]);
+        h.time += DELETE_ARM_SECS;
+        h.frame(vec![]);
+        assert!(h.text_center(running).is_some());
+        let label = text::GUI_DELETE_CONFIRM.get();
+        let button = h.text_center(label).expect("bouton affiché");
+        h.click(button, PointerButton::Primary);
+        assert_eq!(h.app.trash_request, Some(target), "lecture en cours");
+        let stop = h.text_center(text::GUI_TRASH_CANCEL.get());
+        h.click(stop.expect("Annuler"), PointerButton::Primary);
+        assert_eq!(h.app.trash_request, None);
+        assert!(cancel.is_cancelled(), "lecture arrêtée");
+        assert!(new.exists(), "rien d'effacé");
+        drop(answer);
+
+        // Comparaison impossible : annoncée, et la suppression reste possible.
+        h.app.handle_action(&ctx, ViewAction::Trash(target));
+        let (answer, result) = crossbeam_channel::bounded(1);
+        answer.send(Some(Recheck::Unreadable)).expect("réponse");
+        h.app.trash_recheck = Some(TrashRecheck {
+            other: old.clone(),
+            cancel: CancelToken::new(),
+            result,
+            outcome: None,
+        });
+        h.frame(vec![]);
+        assert!(h.text_center(warnings[2]).is_some());
+        h.time += DELETE_ARM_SECS;
+        h.frame(vec![]);
+        let button = h.text_center(label).expect("bouton affiché");
+        h.click(button, PointerButton::Primary);
+        assert!(!new.exists(), "supprimé après confirmation");
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Un zoom enregistré n'agrandit pas la fenêtre au lancement, et une taille trop grande
+    /// enregistrée par une version précédente revient dans l'écran, dès le premier lancement.
+    #[test]
+    fn a_saved_zoom_keeps_the_window_inside_the_screen() {
+        let screen = Vec2::new(1920.0, 1080.0);
+        let shrunk = screen * 0.9;
+        let usual = Vec2::new(1100.0, 700.0);
+        for (zoom, saved, maximized, expected) in [
+            (1.0, [1100.0, 700.0], false, usual),
+            (1.1, [1100.0, 700.0], false, usual),
+            (1.5, [1100.0, 700.0], false, usual),
+            (1.1, [1901.0, 1069.0], false, shrunk),
+            (1.5, [2592.0, 1458.0], false, shrunk),
+            // Agrandie d'office à l'ouverture : elle le reste, la taille enregistrée est saine.
+            (1.5, [2592.0, 1458.0], true, shrunk),
+            (1.5, [1100.0, 700.0], true, usual),
+        ] {
+            let ctx = egui::Context::default();
+            let prefs = Prefs {
+                zoom,
+                window_size: Some(saved),
+                ..Prefs::default()
+            };
+            let mut app = ScanDiskApp::with_prefs(None, Tab::Tree, &ctx, prefs, false);
+            // Taille de la fenêtre en pixels, suivie comme le fait eframe.
+            let mut window = if maximized { screen } else { saved.into() };
+            for _ in 0..4 {
+                let points = ctx.zoom_factor();
+                let rect = Rect::from_min_size(Pos2::ZERO, window / points);
+                let mut raw = RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                };
+                let info = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+                info.monitor_size = Some(screen / points);
+                info.maximized = Some(maximized);
+                let mut output = ctx.run_ui(raw, |ui| app.track_window(ui.ctx()));
+                output.textures_delta.clear();
+                for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
+                    if let (egui::ViewportCommand::InnerSize(size), false) = (command, maximized) {
+                        window = *size * ctx.zoom_factor();
+                    }
+                }
+            }
+            let case = format!("zoom {zoom}, taille enregistrée {saved:?} : {window:?}");
+            assert!(maximized || (window - expected).length() < 1.0, "{case}");
+            let kept = Vec2::from(app.current_prefs(&ctx).window_size.expect("taille"));
+            assert!((kept - expected).length() < 1.0, "{case}, puis {kept:?}");
+        }
     }
 
     /// Un dossier qui n'est pas synchronisé (ici, celui de l'analyse) : refus expliqué
