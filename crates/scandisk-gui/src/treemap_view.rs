@@ -26,7 +26,9 @@ use scandisk_core::treemap::{TileRect, squarify};
 use scandisk_core::units::format_percent;
 use scandisk_core::{NodeId, Tree, format_size, text};
 
+use crate::fonts::Weighted;
 use crate::icons::{self, Icon};
+use crate::palette::Palette;
 use crate::style;
 use crate::view::{
     DisplayOptions, MenuState, ViewAction, context_menu, nothing_detail, paint_empty,
@@ -233,7 +235,7 @@ impl TreemapView {
 
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(area);
-        painter.rect_filled(area, 4.0, visuals.extreme_bg_color);
+        painter.rect_filled(area, 4.0, visuals.window_fill);
         if self.tiles.is_empty() {
             let (title, detail) = nothing_detail(tree, self.root);
             paint_empty(
@@ -292,7 +294,7 @@ impl TreemapView {
             painter.rect_stroke(
                 tile.rect,
                 0.0,
-                Stroke::new(1.5, style::ACCENT),
+                Stroke::new(1.5, Palette::from(&visuals).accent),
                 StrokeKind::Inside,
             );
         }
@@ -401,6 +403,9 @@ impl TreemapView {
         }
         chain.reverse();
         ui.horizontal(|ui| {
+            let title = egui::RichText::new(text::GUI_TREEMAP_TOGGLE.get());
+            ui.label(title.size(style::SECTION_SIZE).semibold())
+                .on_hover_text(text::GUI_TREEMAP_HINT.get());
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, &id) in chain.iter().enumerate() {
                 if i > 0 {
@@ -413,7 +418,7 @@ impl TreemapView {
                 };
                 let current = id == self.root;
                 let button = egui::Button::new(if current {
-                    egui::RichText::new(label).strong()
+                    egui::RichText::new(label).medium()
                 } else {
                     egui::RichText::new(label)
                 })

@@ -1,138 +1,259 @@
-//! Barre d'outils au-dessus de l'écran : titre de l'écran et poste analysé à gauche ;
-//! diagrammes affichés, analyse, rapport et réglages à droite.
+//! Haut de page : titre de l'écran à gauche ; diagrammes affichés, analyse, rapport et réglages
+//! à droite. Quand la place manque, les boutons perdent leur nom un par un, jamais leur icône.
 
-use eframe::egui::{self, PopupCloseBehavior};
+use eframe::egui::{self, Frame, Margin, PopupCloseBehavior, RichText};
 use scandisk_core::copy_estimate::CopyRate;
 use scandisk_core::lang::Lang;
 use scandisk_core::{SizeKind, UnitSystem, text};
 use update_notice::Trigger;
 
 use super::{ScanDiskApp, Tab, sidebar, zoom_controls};
+use crate::fonts::Weighted;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::prefs::LanguageChoice;
+use crate::widgets::{COMFORTABLE, checkbox, elide, page_margin, row};
 
 /// Largeur du menu des réglages.
-const SETTINGS_WIDTH: f32 = 300.0;
-/// Largeur à partir de laquelle le bouton du diagramme porte son nom.
-const CHART_NAMED_FROM: f32 = 860.0;
+const SETTINGS_WIDTH: f32 = 316.0;
 /// Place gardée sous ce menu.
 const MENU_MARGIN: f32 = 24.0;
+/// Écart entre le titre et les boutons, et entre les diagrammes et les autres boutons.
+const TITLE_GAP: f32 = 16.0;
+const GROUP_GAP: f32 = 6.0;
+
+/// Bouton du haut de page, dans l'ordre où les noms disparaissent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Button {
+    Chart,
+    Settings,
+    Report,
+    Elevate,
+    Scan,
+}
+
+/// Boutons qui gardent leur nom.
+struct Names(Vec<Button>);
+
+impl Names {
+    /// `shown` : boutons affichés et leur nom, dans l'ordre où les noms disparaissent ; `extra` :
+    /// largeur du reste.
+    fn fit(ui: &egui::Ui, shown: &[(Button, &str)], extra: f32, room: f32) -> Names {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let spacing = ui.spacing();
+        let mut named: Vec<(Button, f32)> = shown
+            .iter()
+            .map(|&(button, label)| {
+                let label = ui.painter().layout_no_wrap(
+                    label.to_owned(),
+                    font.clone(),
+                    egui::Color32::WHITE,
+                );
+                // Le nom choisi est en demi-gras, un peu plus large.
+                let width = label.size().x * 1.04 + spacing.icon_spacing;
+                (button, width + 2.0 * spacing.button_padding.x + icons::SIZE)
+            })
+            .collect();
+        let gaps = shown.len() as f32 * spacing.item_spacing.x;
+        let icons_only = shown.len() as f32 * icons::BUTTON;
+        while !named.is_empty() {
+            let names: f32 = named.iter().map(|(_, width)| width - icons::BUTTON).sum();
+            if icons_only + names + gaps + extra <= room {
+                break;
+            }
+            named.remove(0);
+        }
+        Names(named.into_iter().map(|(button, _)| button).collect())
+    }
+
+    /// Bouton avec son nom, ou son icône seule et le nom au survol.
+    fn button(
+        &self,
+        ui: &mut egui::Ui,
+        button: Button,
+        enabled: bool,
+        icon: Icon,
+        label: &str,
+    ) -> egui::Response {
+        ui.add_enabled_ui(enabled, |ui| {
+            if self.0.contains(&button) {
+                icons::button(ui, icon, label)
+            } else {
+                icons::icon_button(ui, icon, label).on_disabled_hover_text(label)
+            }
+        })
+        .inner
+    }
+}
 
 impl ScanDiskApp {
-    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
+    /// Titre, boutons et sous-titre, sur le fond de la page.
+    pub(super) fn toolbar_panel(&mut self, ui: &mut egui::Ui) {
+        let margin = page_margin(ui.ctx());
+        let inside = Margin {
+            left: margin.x as i8,
+            right: margin.x as i8,
+            top: margin.y as i8,
+            bottom: 12,
+        };
+        let fill = ui.visuals().panel_fill;
+        egui::Panel::top("toolbar")
+            .show_separator_line(false)
+            .frame(Frame::new().fill(fill).inner_margin(inside))
+            .show(ui, |ui| self.toolbar(ui));
+    }
+
+    /// Titre de l'écran affiché et phrase qui l'accompagne.
+    fn page_title(&self) -> (&'static str, Option<&'static str>) {
+        if self.programs.open {
+            let intro = text::PROGRAMS_INTRO.get();
+            return (text::GUI_NAV_PROGRAMS.get(), Some(intro));
+        }
+        match &self.session {
+            Some(session) => (sidebar::screen_title(session.tab), None),
+            None => (text::GUI_HOME_TITLE.get(), Some(text::GUI_HOME_HINT.get())),
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
         let busy = self.busy();
-        let named = ui.available_width() >= CHART_NAMED_FROM;
-        ui.horizontal(|ui| {
-            ui.set_min_height(30.0);
-            // De droite à gauche : les boutons d'abord, le titre prend la place restante.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.settings_menu(ui);
-                let can_report = self.session.is_some() && !busy;
-                if icons::button_enabled(ui, can_report, Icon::Report, text::GUI_TB_REPORT.get())
+        let (title, subtitle) = self.page_title();
+        let size = if ui.ctx().content_rect().width() < COMFORTABLE {
+            19.0
+        } else {
+            24.0
+        };
+        let title_text = |text: &str| {
+            RichText::new(text)
+                .size(size)
+                .semibold()
+                .extra_letter_spacing(-size / 48.0)
+        };
+        let title_width = {
+            let extend = Some(egui::TextWrapMode::Extend);
+            let galley = egui::WidgetText::from(title_text(title)).into_galley(
+                ui,
+                extend,
+                f32::INFINITY,
+                egui::TextStyle::Heading,
+            );
+            galley.size().x
+        };
+
+        // Windows sans droits administrateur : relancer pour lire directement la MFT (sans objet
+        // sur un partage réseau).
+        let network = self
+            .session
+            .as_ref()
+            .and_then(|s| s.disk.as_ref())
+            .is_some_and(|d| d.network);
+        let elevate = cfg!(windows) && !self.elevated && !network;
+        let charts = !self.programs.open
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.tab == Tab::Tree);
+        let scan = if busy {
+            text::GUI_RB_STOP.get()
+        } else {
+            text::GUI_RB_RESCAN.get()
+        };
+        let mut shown = Vec::new();
+        if charts {
+            shown.push((Button::Chart, text::GUI_TB_CHART.get()));
+        }
+        shown.push((Button::Settings, text::GUI_TB_SETTINGS.get()));
+        shown.push((Button::Report, text::GUI_TB_REPORT.get()));
+        if elevate {
+            shown.push((Button::Elevate, text::GUI_RB_ELEVATE.get()));
+        }
+        shown.push((Button::Scan, scan));
+        let map = if charts {
+            icons::BUTTON + ui.spacing().item_spacing.x + GROUP_GAP
+        } else {
+            0.0
+        };
+        let extra = title_width + TITLE_GAP + map;
+        let names = Names::fit(ui, &shown, extra, ui.available_width());
+
+        let line = egui::Vec2::new(ui.available_width(), icons::BUTTON);
+        // De droite à gauche : les boutons d'abord, le titre prend la place restante.
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(line, layout, |ui| {
+            ui.set_min_height(line.y);
+            self.settings_menu(ui, &names);
+            let can_report = self.session.is_some() && !busy;
+            let label = text::GUI_TB_REPORT.get();
+            if names
+                .button(ui, Button::Report, can_report, Icon::Report, label)
+                .clicked()
+            {
+                if let Some(session) = self.session.as_mut() {
+                    session.tab = Tab::Reports;
+                }
+                self.programs.open = false;
+            }
+            if busy {
+                if names
+                    .button(ui, Button::Scan, true, Icon::Stop, scan)
                     .clicked()
+                    && let Some(job) = self.session.as_ref().and_then(|s| s.job.as_ref())
                 {
-                    if let Some(session) = self.session.as_mut() {
-                        session.tab = Tab::Reports;
-                    }
-                    self.programs.open = false;
+                    job.handle.cancel();
                 }
-                if busy {
-                    if icons::button(ui, Icon::Stop, text::GUI_RB_STOP.get()).clicked() {
-                        if let Some(job) = self.session.as_ref().and_then(|s| s.job.as_ref()) {
-                            job.handle.cancel();
-                        }
-                    }
-                } else {
-                    let root = self
-                        .session
-                        .as_ref()
-                        .filter(|s| s.loaded_from.is_none())
-                        .map(|s| s.lock().root_path().to_path_buf());
-                    if icons::button_enabled(
-                        ui,
-                        root.is_some(),
-                        Icon::Refresh,
-                        text::GUI_RB_RESCAN.get(),
-                    )
-                    .clicked()
-                    {
-                        if let Some(root) = root {
-                            self.start_scan(&root);
-                        }
-                    }
-                }
-                // Windows sans droits administrateur : relancer pour lire directement la MFT
-                // (sans objet sur un partage réseau).
-                let network = self
+            } else {
+                let root = self
                     .session
                     .as_ref()
-                    .and_then(|s| s.disk.as_ref())
-                    .is_some_and(|d| d.network);
-                if cfg!(windows) && !self.elevated && !network {
-                    let response =
-                        icons::button_enabled(ui, !busy, Icon::Shield, text::GUI_RB_ELEVATE.get())
-                            .on_hover_text(text::GUI_RB_ELEVATE_HINT.get());
-                    if response.clicked() {
-                        self.relaunch_elevated(ui.ctx());
-                    }
+                    .filter(|s| s.loaded_from.is_none())
+                    .map(|s| s.lock().root_path().to_path_buf());
+                let response = names.button(ui, Button::Scan, root.is_some(), Icon::Refresh, scan);
+                if response.clicked()
+                    && let Some(root) = root
+                {
+                    self.start_scan(&root);
                 }
-                let programs = self.programs.open;
-                let tree_shown = |s: &&mut super::Session| s.tab == Tab::Tree && !programs;
-                if let Some(session) = self.session.as_mut().filter(tree_shown) {
-                    ui.add_space(8.0);
-                    if icons::icon_toggle(
-                        ui,
-                        session.show_treemap,
-                        Icon::SizeMap,
-                        text::GUI_TB_SIZE_MAP_HINT.get(),
-                    )
-                    .clicked()
-                    {
-                        session.show_treemap = !session.show_treemap;
-                    }
-                    let hint = text::GUI_TB_RING_HINT.get();
-                    let chart = if named {
-                        let label = text::GUI_TB_CHART.get();
-                        icons::selectable(ui, session.show_chart, Icon::Ring, label)
-                            .on_hover_text(hint)
-                    } else {
-                        icons::icon_toggle(ui, session.show_chart, Icon::Ring, hint)
-                    };
-                    if chart.clicked() {
-                        session.show_chart = !session.show_chart;
-                    }
+            }
+            if elevate {
+                let label = text::GUI_RB_ELEVATE.get();
+                let response = names
+                    .button(ui, Button::Elevate, !busy, Icon::Shield, label)
+                    .on_hover_text(text::GUI_RB_ELEVATE_HINT.get());
+                if response.clicked() {
+                    self.relaunch_elevated(ui.ctx());
                 }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let session = self.session.as_ref().filter(|_| !programs);
-                    let title = if programs {
-                        text::GUI_NAV_PROGRAMS.get()
-                    } else {
-                        session.map_or(text::GUI_NAV_HOME.get(), |s| sidebar::screen_title(s.tab))
-                    };
-                    // Barre latérale dépliée dans une petite fenêtre : elle montre déjà l'écran
-                    // choisi, le titre laisse la place aux boutons.
-                    let title = egui::RichText::new(title).strong().size(15.0);
-                    let extend = Some(egui::TextWrapMode::Extend);
-                    let title = egui::WidgetText::from(title).into_galley(
-                        ui,
-                        extend,
-                        f32::INFINITY,
-                        egui::TextStyle::Body,
-                    );
-                    if title.size().x > ui.available_width() {
-                        return;
-                    }
-                    ui.label(title);
-                    if let Some(session) = session {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(session.machine.summary()).weak())
-                                .truncate(),
-                        );
-                    }
-                });
+            }
+            if let Some(session) = self.session.as_mut().filter(|_| charts) {
+                ui.add_space(GROUP_GAP);
+                let hint = text::GUI_TB_SIZE_MAP_HINT.get();
+                if icons::icon_toggle(ui, session.show_treemap, Icon::SizeMap, hint).clicked() {
+                    session.show_treemap = !session.show_treemap;
+                }
+                let hint = text::GUI_TB_RING_HINT.get();
+                let chart = if names.0.contains(&Button::Chart) {
+                    let label = text::GUI_TB_CHART.get();
+                    icons::selectable(ui, session.show_chart, Icon::Ring, label).on_hover_text(hint)
+                } else {
+                    icons::icon_toggle(ui, session.show_chart, Icon::Ring, hint)
+                };
+                if chart.clicked() {
+                    session.show_chart = !session.show_chart;
+                }
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let room = ui.available_width();
+                if title_width <= room {
+                    ui.label(title_text(title));
+                } else {
+                    let font = crate::fonts::Weight::SemiBold.font(size);
+                    let short = elide(ui.painter(), title, &font, room);
+                    ui.label(title_text(&short)).on_hover_text(title);
+                }
             });
         });
+        if let Some(subtitle) = subtitle {
+            ui.add(egui::Label::new(RichText::new(subtitle).weak()).wrap());
+        }
     }
 
     /// Relance ScanDisk en administrateur sur le dossier affiché, puis ferme cette fenêtre.
@@ -150,14 +271,17 @@ impl ScanDiskApp {
     }
 
     /// Menu « Réglages » : thème, tailles, zoom, options d'analyse, nouveautés.
-    fn settings_menu(&mut self, ui: &mut egui::Ui) {
-        let response = icons::button(ui, Icon::Settings, text::GUI_TB_SETTINGS.get());
+    fn settings_menu(&mut self, ui: &mut egui::Ui, names: &Names) {
+        let label = text::GUI_TB_SETTINGS.get();
+        let response = names.button(ui, Button::Settings, true, Icon::Settings, label);
         // Petite fenêtre ou fort zoom : le menu défile, tous ses réglages restent accessibles.
         let height = ui.ctx().content_rect().bottom() - response.rect.bottom() - MENU_MARGIN;
         egui::Popup::menu(&response)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .width(SETTINGS_WIDTH)
             .show(|ui| {
+                // Des boutons et des champs, pas les lignes d'un menu.
+                ui.set_style(ui.ctx().global_style());
                 // Sans cela, egui coupe le menu à 400 points même dans une grande fenêtre.
                 ui.set_max_height(height);
                 egui::ScrollArea::vertical()
@@ -252,18 +376,31 @@ impl ScanDiskApp {
                         if changed {
                             self.display_changed();
                         }
-                        section(ui, text::GUI_TB_ZOOM.get());
-                        ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        row(ui, icons::BUTTON, |ui| {
+                            ui.label(RichText::new(text::GUI_TB_ZOOM.get()).small().weak());
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 zoom_controls,
                             );
                         });
                         section(ui, text::GUI_GROUP_SCAN_OPTIONS.get());
-                        ui.checkbox(&mut self.options.follow_links, text::GUI_OPT_FOLLOW.get());
-                        ui.checkbox(&mut self.options.cross_mounts, text::GUI_OPT_CROSS.get());
+                        checkbox(
+                            ui,
+                            &mut self.options.follow_links,
+                            text::GUI_OPT_FOLLOW.get(),
+                        );
+                        checkbox(
+                            ui,
+                            &mut self.options.cross_mounts,
+                            text::GUI_OPT_CROSS.get(),
+                        );
                         if cfg!(windows) {
-                            ui.checkbox(&mut self.options.fast_ntfs, text::GUI_OPT_FAST_NTFS.get());
+                            checkbox(
+                                ui,
+                                &mut self.options.fast_ntfs,
+                                text::GUI_OPT_FAST_NTFS.get(),
+                            );
                         }
                         section(ui, text::GUI_GROUP_MIGRATION.get());
                         let before = [self.prefs.copy_usb, self.prefs.copy_network];
@@ -274,7 +411,7 @@ impl ScanDiskApp {
                                 &mut self.prefs.copy_network,
                             ),
                         ] {
-                            ui.horizontal(|ui| {
+                            row(ui, icons::BUTTON, |ui| {
                                 ui.label(label);
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -312,7 +449,7 @@ impl ScanDiskApp {
                                 ui.close();
                             }
                             ui.label(
-                                egui::RichText::new(format!(
+                                RichText::new(format!(
                                     "{} {}",
                                     text::GUI_VERSION.get(),
                                     crate::help::VERSION
@@ -330,9 +467,12 @@ impl ScanDiskApp {
             return;
         }
         section(ui, text::GUI_GROUP_UPDATES.get());
-        if ui
-            .checkbox(&mut self.prefs.update_check, text::GUI_UPDATE_AUTO.get())
-            .changed()
+        if checkbox(
+            ui,
+            &mut self.prefs.update_check,
+            text::GUI_UPDATE_AUTO.get(),
+        )
+        .changed()
         {
             self.save_update_choice(ui.ctx());
         }
@@ -342,7 +482,8 @@ impl ScanDiskApp {
         } else {
             text::GUI_UPDATE_NOW.get()
         };
-        if icons::button_enabled(ui, !checking, Icon::Refresh, label).clicked() {
+        let now = ui.horizontal(|ui| icons::button_enabled(ui, !checking, Icon::Refresh, label));
+        if now.inner.clicked() {
             self.updates.check(ui.ctx(), Trigger::Manual);
         }
         let result = self.updates.result();
@@ -354,6 +495,6 @@ impl ScanDiskApp {
 
 /// Titre d'une partie du menu des réglages.
 fn section(ui: &mut egui::Ui, label: &str) {
-    ui.add_space(6.0);
-    ui.label(egui::RichText::new(label).small().weak());
+    ui.add_space(8.0);
+    ui.label(RichText::new(label).small().weak());
 }

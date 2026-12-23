@@ -11,13 +11,15 @@ use scandisk_core::units::format_percent;
 use scandisk_core::{NodeId, SizeKind, Tree, format_size, text};
 
 use crate::file_list::{FileList, header, row_background};
+use crate::fonts::Weighted;
 use crate::format;
 use crate::icons::{self, Icon};
+use crate::palette::Palette;
 use crate::style;
 use crate::view::{
     DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, empty_state, percent_bar, triangle,
 };
-use crate::widgets::{elide, elided_label, whole_on_hover};
+use crate::widgets::{FIELD, elide, elided_label, field, row, whole_on_hover};
 
 /// Nombre de fichiers listés pour le type sélectionné.
 const FILES_SHOWN: usize = 200;
@@ -34,7 +36,7 @@ const SEARCH_WIDTH: f32 = 260.0;
 /// largeur en dessous de laquelle elle ne descend pas (libellés coupés) quand la liste des
 /// fichiers manque de place (petit écran, à côté de la barre latérale).
 const TYPE_NAME_MIN: f32 = 300.0;
-const TYPE_NAME_SHORT: f32 = 180.0;
+const TYPE_NAME_SHORT: f32 = 160.0;
 /// Largeur minimale laissée à la liste des fichiers.
 const FILES_MIN_WIDTH: f32 = 380.0;
 
@@ -233,12 +235,11 @@ impl TypesView {
             });
         }
 
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(text::GUI_TYPES_SEARCH.get())
-                    .desired_width(SEARCH_WIDTH),
-            );
+        row(ui, FIELD, |ui| {
+            let search = egui::TextEdit::singleline(&mut self.search)
+                .hint_text(text::GUI_TYPES_SEARCH.get())
+                .desired_width(SEARCH_WIDTH);
+            ui.add(field(search));
             if let Some(stats) = &self.stats {
                 ui.label(
                     egui::RichText::new(format!(
@@ -269,7 +270,7 @@ impl TypesView {
                 );
                 let room = ui.available_width() - button.size().x - 32.0;
                 elided_label(ui, &path.to_string_lossy(), color, room);
-                if ui.button(text::GUI_TYPES_WHOLE.get()).clicked() {
+                if icons::plain(ui, text::GUI_TYPES_WHOLE.get()).clicked() {
                     self.set_scope(NodeId::ROOT);
                 }
             }
@@ -317,8 +318,8 @@ impl TypesView {
         let whole = stats.total.size(opts.basis);
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 10.0), Sense::hover());
-        ui.painter()
-            .rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+        let track = Palette::of(ui).neutral_soft;
+        ui.painter().rect_filled(rect, 5.0, track);
         if whole == 0 {
             return;
         }
@@ -338,7 +339,7 @@ impl TypesView {
             x += width;
             ui.painter().rect_filled(
                 segment.shrink2(Vec2::new(1.0, 0.0)),
-                2.0,
+                3.0,
                 style::category_color(category),
             );
             let response = ui.interact(
@@ -408,11 +409,7 @@ impl TypesView {
         let painter = ui.painter_at(rect);
         let selected = self.selected.as_ref() == Some(&row.filter);
         row_background(&painter, rect, selected, response.hovered(), &visuals);
-        let color = if selected {
-            visuals.selection.stroke.color
-        } else {
-            visuals.text_color()
-        };
+        let color = visuals.text_color();
         let font = FontId::proportional(style::BODY_SIZE);
         let depth = if row.category_row { 0.0 } else { 1.0 };
         let arrow_x = rect.left() + 6.0 + depth * INDENT;
@@ -465,7 +462,7 @@ impl TypesView {
                     cell,
                     size,
                     whole,
-                    &visuals,
+                    Palette::of(ui),
                     style::translucent(category_color, alpha),
                 );
                 (
@@ -520,7 +517,7 @@ impl TypesView {
             if let Some(row) = &title {
                 let (chip, _) = ui.allocate_exact_size(Vec2::splat(CHIP), Sense::hover());
                 category_chip(ui.painter(), chip.center(), row.category);
-                ui.label(egui::RichText::new(&row.label).strong());
+                ui.label(egui::RichText::new(&row.label).semibold());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(format_size(row.total.size(opts.basis), opts.units));
                 });

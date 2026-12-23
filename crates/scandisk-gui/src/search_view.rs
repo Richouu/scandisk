@@ -11,10 +11,11 @@ use scandisk_core::units::{format_percent, parse_size};
 use scandisk_core::{NodeId, Tree, format_size, text};
 
 use crate::file_list::FileList;
+use crate::fonts::Weighted;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::view::{DisplayOptions, MenuState, ViewAction, empty_state};
-use crate::widgets::together;
+use crate::widgets::{field, together};
 
 /// Nombre de fichiers listés.
 const FILES_SHOWN: usize = 500;
@@ -156,7 +157,7 @@ impl SearchView {
                     ),
                     format_size(found, opts.units),
                 ))
-                .strong()
+                .semibold()
                 .size(15.0),
             );
             ui.label(
@@ -186,15 +187,14 @@ impl SearchView {
         ui.horizontal_wrapped(|ui| {
             together(ui, "name", |ui| {
                 ui.label(text::GUI_SEARCH_NAME.get());
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.pattern)
-                        .hint_text(text::GUI_SEARCH_NAME_HINT.get())
-                        .desired_width(220.0),
-                );
+                let name = egui::TextEdit::singleline(&mut self.pattern)
+                    .hint_text(text::GUI_SEARCH_NAME_HINT.get())
+                    .desired_width(220.0);
+                let name = ui.add(field(name));
                 if std::mem::take(&mut self.focus_name) {
-                    field.request_focus();
+                    name.request_focus();
                 }
-                field.on_hover_text(text::GUI_SEARCH_NAME_TIP.get());
+                name.on_hover_text(text::GUI_SEARCH_NAME_TIP.get());
             });
             ui.add_space(8.0);
 
@@ -203,7 +203,7 @@ impl SearchView {
                 let invalid = self.filter().is_err();
                 let mut edit = egui::TextEdit::singleline(&mut self.min_size)
                     .hint_text(text::GUI_SEARCH_MIN_HINT.get())
-                    .desired_width(100.0);
+                    .desired_width(130.0);
                 if invalid {
                     edit = edit.text_color(ui.visuals().error_fg_color);
                 }

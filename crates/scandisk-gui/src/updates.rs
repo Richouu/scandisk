@@ -14,6 +14,8 @@ use scandisk_core::text;
 use update_notice::{Checker, Error, Program, Status, Trigger, Version};
 
 use crate::help::VERSION;
+use crate::icons;
+use crate::palette::Palette;
 
 const PROGRAM: Program = Program {
     config: include_str!("../../../packaging/update-notice.conf"),
@@ -147,20 +149,21 @@ impl Updates {
     pub fn banner(&self, ui: &mut egui::Ui) -> Option<Choice> {
         let version = self.announced?;
         let mut choice = None;
-        egui::Panel::top("update").show(ui, |ui| {
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.label(text::GUI_UPDATE_AVAILABLE.fill(version));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(text::GUI_UPDATE_IGNORE.get()).clicked() {
-                        choice = Some(Choice::Ignore);
-                    }
-                    if ui.button(text::GUI_UPDATE_OPEN.get()).clicked() {
-                        choice = Some(Choice::Open);
-                    }
+        crate::app::banner_panel(ui, "update", |ui| {
+            let palette = Palette::of(ui);
+            crate::app::news(palette).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(text::GUI_UPDATE_AVAILABLE.fill(version));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if icons::plain(ui, text::GUI_UPDATE_IGNORE.get()).clicked() {
+                            choice = Some(Choice::Ignore);
+                        }
+                        if icons::plain(ui, text::GUI_UPDATE_OPEN.get()).clicked() {
+                            choice = Some(Choice::Open);
+                        }
+                    });
                 });
             });
-            ui.add_space(2.0);
         });
         choice
     }

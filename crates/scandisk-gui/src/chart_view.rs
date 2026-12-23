@@ -19,13 +19,15 @@ use scandisk_core::chart::{DiskShare, MAX_SLICES, MIN_FRACTION, SliceKind, break
 use scandisk_core::units::format_percent;
 use scandisk_core::{NodeId, Tree, format_size, text};
 
+use crate::fonts::Weight;
 use crate::format;
 use crate::icons::{self, Icon};
+use crate::palette::Palette;
 use crate::style;
 use crate::view::{
     DisplayOptions, MenuState, ViewAction, context_menu, nothing_detail, paint_empty,
 };
-use crate::widgets::{elide, elided_label};
+use crate::widgets::{checkbox, elide, elided_label};
 
 /// Pendant un scan, délai minimal entre deux calculs de la répartition par type (elle
 /// parcourt tout le dossier).
@@ -54,19 +56,20 @@ pub(crate) enum Item {
 type TypesCache = (NodeId, SizeKind, Instant, Vec<(Category, u64)>);
 
 /// Rayon du trou de l'anneau, en part du rayon extérieur.
-const HOLE: f32 = 0.62;
+const HOLE: f32 = 0.65;
 /// Rayon extérieur de l'anneau : bornes, et écart avec la légende.
-const MIN_RADIUS: f32 = 30.0;
+const MIN_RADIUS: f32 = 20.0;
 const MAX_RADIUS: f32 = 150.0;
 const LEGEND_GAP: f32 = 12.0;
 /// Part minimale de la hauteur laissée à l'anneau quand la légende est longue.
 const MIN_RING_SHARE: f32 = 0.45;
-/// Part de la couleur de fond mêlée à l'accent pour la plus petite part d'un dossier.
-const LIGHTEST: f32 = 0.7;
+/// Pâleur ajoutée à chaque part, de la plus grosse à la plus petite, et pâleur de la dernière.
+const PALER: f32 = 0.14;
+const PALEST: f32 = 0.9;
+/// Hauteur de la ligne « Tout le lecteur », entre l'anneau et la légende.
+const FREE_ROW: f32 = 28.0;
 /// Agrandissement de la part survolée.
 const HOVER_GROW: f32 = 6.0;
-/// Largeur minimale du chemin dans l'en-tête avant de passer à deux lignes.
-const PATH_MIN_WIDTH: f32 = 90.0;
 
 /// Demande issue du diagramme, traitée par l'application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,8 +209,10 @@ impl ChartView {
         } else {
             opts
         };
-        self.header(ui, tree, opts, folder, can_show_free, events);
+        self.header(ui, tree, opts, folder, events);
         ui.add_space(4.0);
+        self.free_toggle = None;
+        let free_row = if can_show_free { FREE_ROW } else { 0.0 };
 
         // Répartition par type : elle parcourt tout le dossier en tenant l'arbre verrouillé,
         // ce qui ralentirait le scan ; elle attend donc la fin de l'analyse.
@@ -244,6 +249,9 @@ impl ChartView {
                 title,
                 Some(detail),
             );
+            if can_show_free {
+                self.free_row(ui, area, area.bottom() - FREE_ROW);
+            }
             return;
         }
         let mut start = 0.0;
@@ -264,26 +272,42 @@ impl ChartView {
             .map(|p| label_lines(tree, p, total, opts))
             .collect();
         // Anneau en haut, légende cliquable dessous (une ligne par part).
-        let font = FontId::proportional(style::BODY_SIZE);
-        self.legend_row = ui.fonts_mut(|f| f.row_height(&font)) + 9.0;
+        let font = FontId::proportional(style::BUTTON_SIZE);
+        self.legend_row = (ui.fonts_mut(|f| f.row_height(&font)) + 7.0).max(24.0);
         // L'anneau garde au moins MIN_RING_SHARE de la hauteur ; la légende prend le reste,
         // quitte à ne montrer que les plus grosses parts (les autres restent dans l'anneau).
         let legend_height = (labels.len() as f32 * self.legend_row)
-            .min(area.height() * (1.0 - MIN_RING_SHARE) - LEGEND_GAP)
+            .min((area.height() - free_row) * (1.0 - MIN_RING_SHARE) - LEGEND_GAP)
             .max(0.0);
-        let margin = HOVER_GROW + 6.0;
+        // Une seule ligne de légende ne vaut pas la place qu'elle prend à l'anneau.
+        let legend_height = if legend_height < 2.0 * self.legend_row && labels.len() > 1 {
+            0.0
+        } else {
+            legend_height
+        };
+        // Peu de hauteur : l'anneau garde seulement la place de sa part survolée.
+        let margin = HOVER_GROW + ((area.height() - free_row) / 30.0 - 2.0).clamp(0.0, 6.0);
+        let gap = if legend_height < self.legend_row {
+            0.0
+        } else {
+            LEGEND_GAP
+        };
         self.radius = (area.width() / 2.0 - margin)
-            .min((area.height() - legend_height - LEGEND_GAP) / 2.0 - margin)
+            .min((area.height() - free_row - legend_height - gap) / 2.0 - margin)
             .clamp(MIN_RADIUS, MAX_RADIUS);
         self.center = Pos2::new(area.center().x, area.top() + margin + self.radius);
         // Légende : seulement des lignes entières.
-        let legend_top = self.center.y + self.radius + margin + LEGEND_GAP / 2.0;
+        let ring_bottom = self.center.y + self.radius + margin + LEGEND_GAP / 2.0;
+        if can_show_free {
+            self.free_row(ui, area, ring_bottom);
+        }
+        let legend_top = ring_bottom + free_row;
         let rows = ((area.bottom() - legend_top) / self.legend_row)
             .floor()
             .max(0.0);
         self.legend = egui::Rect::from_min_max(
-            Pos2::new(area.left() + 4.0, legend_top),
-            Pos2::new(area.right() - 4.0, legend_top + rows * self.legend_row),
+            Pos2::new(area.left(), legend_top),
+            Pos2::new(area.right(), legend_top + rows * self.legend_row),
         );
         let radius = self.radius;
 
@@ -293,8 +317,9 @@ impl ChartView {
             .map(|i| (i, self.placed[i]));
         let painter = ui.painter_at(area);
         let visuals = ui.visuals();
-        let background = visuals.panel_fill;
-        let colors = slice_colors(&self.placed, visuals.dark_mode);
+        let palette = Palette::from(visuals);
+        let background = palette.card;
+        let colors = slice_colors(&self.placed, palette);
         for (i, placed) in self.placed.iter().enumerate() {
             let grow = if hovered.is_some_and(|(h, _)| h == i) {
                 HOVER_GROW
@@ -315,21 +340,21 @@ impl ChartView {
             for placed in &self.placed {
                 let inner = point(self.center, radius * HOLE - 1.0, placed.start);
                 let outer = point(self.center, radius + HOVER_GROW, placed.start);
-                painter.line_segment([inner, outer], Stroke::new(1.5, background));
+                painter.line_segment([inner, outer], Stroke::new(2.0, background));
             }
         }
         painter.circle_stroke(self.center, radius, Stroke::new(1.0, background));
         painter.circle_stroke(self.center, radius * HOLE, Stroke::new(1.0, background));
 
         // Au centre : la taille totale et le dossier.
-        if radius * HOLE > 36.0 {
-            painter.text(
-                self.center - Vec2::new(0.0, 8.0),
-                Align2::CENTER_CENTER,
-                format_size(total, opts.units),
-                FontId::proportional(style::KEY_SIZE),
-                visuals.strong_text_color(),
-            );
+        let whole = painter.layout_no_wrap(
+            format_size(total, opts.units),
+            Weight::SemiBold.font(style::KEY_SIZE),
+            visuals.text_color(),
+        );
+        if whole.size().x < radius * HOLE * 1.7 {
+            let at = self.center - Vec2::new(whole.size().x / 2.0, 6.0 + whole.size().y / 2.0);
+            painter.galley(at, whole, visuals.text_color());
             let root = tree.root_path();
             let name = if folder == NodeId::ROOT {
                 root.file_name()
@@ -375,15 +400,10 @@ impl ChartView {
         tree: &Tree,
         opts: DisplayOptions,
         folder: NodeId,
-        can_show_free: bool,
         events: &mut Vec<ChartEvent>,
     ) {
-        let second_line = ui.horizontal(|ui| {
-            if let Some(parent) = tree.get(folder).parent()
-                && icons::icon_button(ui, Icon::Up, text::GUI_CHART_PARENT_HINT.get()).clicked()
-            {
-                events.push(ChartEvent::Select(parent));
-            }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             for (mode, icon, label) in [
                 (
                     ChartMode::Folders,
@@ -400,61 +420,38 @@ impl ChartView {
                     self.mode = mode;
                 }
             }
-            ui.add_space(6.0);
+        });
+        ui.add_space(2.0);
+        let line = Vec2::new(ui.available_width(), 24.0);
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(line, layout, |ui| {
             let basis = match opts.basis {
                 SizeKind::Logical => text::GUI_CHART_LOGICAL.get(),
                 SizeKind::Allocated => text::GUI_CHART_ALLOCATED.get(),
             };
-            // Chemin coupé s'il est trop long : la taille de référence et la case de
-            // l'espace libre restent visibles, et le panneau garde sa largeur.
-            let width_of = |ui: &egui::Ui, label: &str| {
-                ui.painter()
-                    .layout_no_wrap(
-                        label.to_string(),
-                        egui::FontId::proportional(style::BODY_SIZE),
-                        egui::Color32::WHITE,
-                    )
-                    .size()
-                    .x
-            };
-            let spacing = ui.spacing().item_spacing.x;
-            let mut reserved = width_of(ui, basis) + spacing;
-            if can_show_free {
-                reserved += width_of(ui, text::GUI_CHART_SHOW_FREE.get())
-                    + ui.spacing().icon_width
-                    + ui.spacing().icon_spacing
-                    + spacing;
-            }
-            // Panneau étroit : le chemin, la taille de référence et la case passent sur une
-            // seconde ligne plutôt que de déborder.
-            if ui.available_width() - reserved < PATH_MIN_WIDTH {
-                return Some((basis, reserved));
-            }
-            folder_path(ui, tree, folder, reserved);
-            self.basis_and_free_toggle(ui, basis, can_show_free);
-            None
-        });
-        let Some((basis, reserved)) = second_line.inner else {
-            return;
-        };
-        if ui.available_width() - reserved < PATH_MIN_WIDTH {
-            folder_path(ui, tree, folder, 0.0);
-            ui.horizontal(|ui| self.basis_and_free_toggle(ui, basis, can_show_free));
-        } else {
-            ui.horizontal(|ui| {
-                folder_path(ui, tree, folder, reserved);
-                self.basis_and_free_toggle(ui, basis, can_show_free);
+            ui.label(egui::RichText::new(basis).weak());
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if let Some(parent) = tree.get(folder).parent()
+                    && icons::quiet(ui, Icon::Up, text::GUI_CHART_PARENT_HINT.get()).clicked()
+                {
+                    events.push(ChartEvent::Select(parent));
+                }
+                let path = tree.path(folder);
+                let color = ui.visuals().weak_text_color();
+                let width = ui.available_width();
+                elided_label(ui, &path.to_string_lossy(), color, width);
             });
-        }
+        });
     }
 
-    /// Taille de référence et case « Tout le lecteur » de l'en-tête.
-    fn basis_and_free_toggle(&mut self, ui: &mut egui::Ui, basis: &str, can_show_free: bool) {
-        ui.label(egui::RichText::new(basis).weak());
-        self.free_toggle = can_show_free.then(|| {
-            ui.checkbox(&mut self.show_free, text::GUI_CHART_SHOW_FREE.get())
-                .rect
-        });
+    /// Case « Tout le lecteur », sous l'anneau.
+    fn free_row(&mut self, ui: &mut egui::Ui, area: egui::Rect, top: f32) {
+        let min = Pos2::new(area.left(), top);
+        let rect = egui::Rect::from_min_size(min, Vec2::new(area.width(), FREE_ROW));
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        let mut line = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+        let label = text::GUI_CHART_SHOW_FREE.get();
+        self.free_toggle = Some(checkbox(&mut line, &mut self.show_free, label).rect);
     }
 
     /// Indice de la part sous `pos`, dans l'anneau (part agrandie au survol comprise) ou
@@ -516,17 +513,20 @@ impl ChartView {
                 Vec2::new(self.legend.width(), self.legend_row),
             );
             if hovered == Some(i) {
-                painter.rect_filled(row, 4.0, visuals.widgets.hovered.weak_bg_fill);
+                let lit = row.expand2(Vec2::new(6.0, 0.0));
+                let lit = lit.intersect(ui.clip_rect());
+                ui.painter()
+                    .rect_filled(lit, 6.0, visuals.widgets.hovered.weak_bg_fill);
             }
             let y = row.center().y;
             let swatch =
-                egui::Rect::from_center_size(Pos2::new(row.left() + 12.0, y), Vec2::splat(10.0));
-            painter.rect_filled(swatch, 2.0, colors[i]);
+                egui::Rect::from_center_size(Pos2::new(row.left() + 5.0, y), Vec2::splat(9.0));
+            painter.rect_filled(swatch, 3.0, colors[i]);
             let value_rect = painter.text(
-                Pos2::new(row.right() - 8.0, y),
+                Pos2::new(row.right(), y),
                 Align2::RIGHT_CENTER,
                 value,
-                font.clone(),
+                FontId::proportional(style::SMALL_SIZE),
                 visuals.weak_text_color(),
             );
             painter
@@ -535,13 +535,13 @@ impl ChartView {
                     Pos2::new(value_rect.left() - 8.0, row.bottom()),
                 ))
                 .text(
-                    Pos2::new(row.left() + 24.0, y),
+                    Pos2::new(row.left() + 17.0, y),
                     Align2::LEFT_CENTER,
                     elide(
                         &painter,
                         name,
                         font,
-                        value_rect.left() - 10.0 - row.left() - 24.0,
+                        value_rect.left() - 10.0 - row.left() - 17.0,
                     ),
                     font.clone(),
                     visuals.text_color(),
@@ -654,14 +654,7 @@ fn label_lines(tree: &Tree, placed: &Placed, total: u64, opts: DisplayOptions) -
 /// Couleur de chaque part : nuances de l'accent pour les dossiers et les fichiers (de la
 /// plus foncée pour la plus grosse à la plus claire), gris pour « Autres », l'espace non
 /// analysé et l'espace libre, couleur fixe pour un type de fichiers.
-fn slice_colors(placed: &[Placed], dark: bool) -> Vec<Color32> {
-    // Vers le blanc en thème clair ; vers un gris moyen en sombre, pour que les petites
-    // parts ne se fondent pas dans le fond.
-    let lightest = if dark {
-        Color32::from_gray(0x5a)
-    } else {
-        Color32::WHITE
-    };
+fn slice_colors(placed: &[Placed], palette: &Palette) -> Vec<Color32> {
     let shaded = placed
         .iter()
         .filter(|p| {
@@ -671,21 +664,19 @@ fn slice_colors(placed: &[Placed], dark: bool) -> Vec<Color32> {
             )
         })
         .count();
+    let step = PALER.min(PALEST / shaded.saturating_sub(1).max(1) as f32);
     let mut rank = 0;
     placed
         .iter()
         .map(|p| match p.item {
             Item::Folder(SliceKind::Node(_) | SliceKind::Files { .. }) => {
-                let t = LIGHTEST * rank as f32 / shaded.saturating_sub(1).max(1) as f32;
+                let t = step * rank as f32;
                 rank += 1;
-                style::ACCENT.lerp_to_gamma(lightest, t)
+                palette.chart.lerp_to_gamma(palette.accent_soft, t)
             }
-            Item::Folder(SliceKind::Free) if dark => Color32::from_gray(0x3a),
-            Item::Folder(SliceKind::Free) => Color32::from_gray(0xe4),
-            Item::Folder(SliceKind::Others { .. }) | Item::OtherTypes { .. } => {
-                Color32::from_gray(0x9a)
-            }
-            Item::Folder(SliceKind::Unscanned) => Color32::from_rgb(0x6b, 0x70, 0x7a),
+            Item::Folder(SliceKind::Free) => palette.neutral_soft,
+            Item::Folder(SliceKind::Others { .. }) | Item::OtherTypes { .. } => palette.others,
+            Item::Folder(SliceKind::Unscanned) => palette.neutral,
             Item::Type(category) => style::category_color(category),
         })
         .collect()
@@ -726,14 +717,6 @@ fn draw_slice(
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// Chemin du dossier détaillé, coupé au milieu pour laisser `reserved` points à sa droite.
-fn folder_path(ui: &mut egui::Ui, tree: &Tree, folder: NodeId, reserved: f32) {
-    let path = tree.path(folder);
-    let color = ui.visuals().strong_text_color();
-    let width = ui.available_width() - reserved;
-    elided_label(ui, &path.to_string_lossy(), color, width);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -763,11 +746,12 @@ mod tests {
             part(SliceKind::Files { count: 2 }),
             part(SliceKind::Free),
         ];
-        let colors = slice_colors(&placed, false);
-        assert_eq!(colors[0], style::ACCENT);
+        let palette = &crate::palette::LIGHT;
+        let colors = slice_colors(&placed, palette);
+        assert_eq!(colors[0], palette.accent);
         let lightness = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
         assert!(lightness(colors[0]) < lightness(colors[1]));
         assert!(lightness(colors[1]) < lightness(colors[2]));
-        assert_eq!(colors[3], Color32::from_gray(0xe4));
+        assert_eq!(colors[3], palette.neutral_soft);
     }
 }

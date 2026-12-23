@@ -7,13 +7,19 @@ use scandisk_core::platform::{Volume, VolumeKind};
 use scandisk_core::units::format_percent;
 use scandisk_core::{UnitSystem, format_size, text};
 
+use crate::fonts::{Weight, Weighted};
 use crate::icons::{self, Icon};
+use crate::palette::Palette;
 use crate::style;
-use crate::widgets::elide;
+use crate::widgets::{GAP, badge, elide, gauge, paint_card};
 
-const CARD_HEIGHT: f32 = 84.0;
+const CARD_HEIGHT: f32 = 90.0;
 /// Hauteur ajoutée à une carte qui liste d'autres points de montage du même disque.
-const CHIPS_HEIGHT: f32 = 28.0;
+const CHIPS_HEIGHT: f32 = 34.0;
+/// Début du texte d'une carte, après son icône.
+const CARD_TEXT: f32 = 76.0;
+/// Taille du nom d'une carte.
+const CARD_TITLE: f32 = 15.5;
 /// Largeur à partir de laquelle les lecteurs s'affichent sur deux colonnes.
 const TWO_COLUMNS_FROM: f32 = 640.0;
 /// Largeur d'une carte en dessous de laquelle la capacité du lecteur n'est plus rappelée.
@@ -53,9 +59,14 @@ pub(crate) fn volume_name(volume: &Volume) -> String {
     }
 }
 
-/// Ce que « Tout le système » ne comprend pas.
-pub(crate) fn volume_hint(volume: &Volume) -> Option<&'static str> {
-    (volume.mount_point == Path::new("/")).then(|| text::GUI_WHOLE_SYSTEM_HINT.get())
+/// Ce que « Tout le système » ne comprend pas ; `cross` : l'analyse traverse les points de montage.
+pub(crate) fn volume_hint(volume: &Volume, cross: bool) -> Option<&'static str> {
+    let hint = if cross {
+        &text::GUI_WHOLE_SYSTEM_CROSS_HINT
+    } else {
+        &text::GUI_WHOLE_SYSTEM_HINT
+    };
+    (volume.mount_point == Path::new("/")).then(|| hint.get())
 }
 
 /// Points de montage d'un même périphérique (sous-volumes btrfs, montages liés…) :
@@ -84,24 +95,26 @@ pub(crate) fn group(volumes: &[Volume]) -> Vec<Group<'_>> {
 }
 
 /// Dessine l'écran d'accueil. `volumes` vaut `None` pendant la recherche ; `personal` : dossier
-/// personnel, proposé en premier ; `focus` : son bouton prend le clavier.
+/// personnel, proposé en premier ; `focus` : son bouton prend le clavier ; `cross` : l'analyse
+/// traverse les points de montage.
 pub fn show(
     ui: &mut egui::Ui,
     volumes: Option<&[Volume]>,
     units: UnitSystem,
     personal: Option<&Path>,
     focus: bool,
+    cross: bool,
 ) -> Option<HomeAction> {
     let mut action = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(16, 14))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    page(ui, volumes, units, personal, focus, &mut action);
-                });
+            // L'ombre des cartes n'est pas coupée.
+            let inside = egui::Margin::symmetric(0, 2);
+            egui::Frame::new().inner_margin(inside).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                page(ui, volumes, units, personal, focus, cross, &mut action);
+            });
         });
     action
 }
@@ -112,37 +125,34 @@ fn page(
     units: UnitSystem,
     personal: Option<&Path>,
     focus: bool,
+    cross: bool,
     action: &mut Option<HomeAction>,
 ) {
-    ui.label(egui::RichText::new(text::GUI_HOME_TITLE.get()).size(style::KEY_SIZE));
-    ui.label(egui::RichText::new(text::GUI_HOME_HINT.get()).weak());
-    ui.add_space(12.0);
     if let Some(folder) = personal {
         if personal_card(ui, folder, focus) {
             *action = Some(HomeAction::Scan(folder.to_path_buf()));
         }
-        ui.add_space(8.0);
+        ui.add_space(GAP - ui.spacing().item_spacing.y);
     }
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = Vec2::new(14.0, 8.0);
-        ui.horizontal_wrapped(|ui| {
-            let choose = text::GUI_HOME_CHOOSE.get();
-            let choose = if personal.is_some() {
-                icons::button(ui, Icon::FolderOpen, choose)
-            } else {
-                icons::primary(ui, Some(Icon::FolderOpen), choose)
-            };
-            if choose.clicked() {
-                *action = Some(HomeAction::PickFolder);
-            }
-            if icons::button(ui, Icon::History, text::GUI_OPEN_SCAN.get()).clicked() {
-                *action = Some(HomeAction::OpenScan);
-            }
-        });
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let choose = text::GUI_HOME_CHOOSE.get();
+        let choose = if personal.is_some() {
+            icons::large(ui, Icon::FolderOpen, choose)
+        } else {
+            icons::primary(ui, Some(Icon::FolderOpen), choose)
+        };
+        if choose.clicked() {
+            *action = Some(HomeAction::PickFolder);
+        }
+        if icons::large(ui, Icon::History, text::GUI_OPEN_SCAN.get()).clicked() {
+            *action = Some(HomeAction::OpenScan);
+        }
     });
-    ui.add_space(14.0);
+    ui.add_space(18.0);
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(text::GUI_SIDE_DRIVES.get()).weak());
+        let drives = egui::RichText::new(text::GUI_SIDE_DRIVES.get());
+        ui.label(drives.size(style::SECTION_SIZE).semibold());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if icons::button(ui, Icon::Refresh, text::GUI_HOME_REFRESH.get()).clicked() {
                 *action = Some(HomeAction::Refresh);
@@ -162,7 +172,7 @@ fn page(
         return;
     }
     let groups = group(volumes);
-    let gap = 12.0;
+    let gap = GAP;
     let columns = if ui.available_width() >= TWO_COLUMNS_FROM {
         groups.len().min(2)
     } else {
@@ -173,7 +183,7 @@ fn page(
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for g in chunk {
-                if let Some(path) = card(ui, g, units, width) {
+                if let Some(path) = card(ui, g, units, width, cross) {
                     *action = Some(HomeAction::Scan(path));
                 }
             }
@@ -185,66 +195,50 @@ fn page(
 /// Carte du dossier personnel : nom, chemin et bouton « Analyser ». Vrai si l'utilisateur l'a
 /// choisie.
 fn personal_card(ui: &mut egui::Ui, folder: &Path, focus: bool) -> bool {
-    let size = Vec2::new(ui.available_width(), 70.0);
+    let size = Vec2::new(ui.available_width(), 91.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
-    let visuals = ui.visuals().clone();
-    let painter = ui.painter_at(rect);
+    let palette = Palette::of(ui);
+    let painter = ui.painter().clone();
     let fill = if response.hovered() {
-        visuals.widgets.hovered.weak_bg_fill
+        palette.hover
     } else {
-        visuals.faint_bg_color
+        palette.card
     };
-    painter.rect(
-        rect,
-        10.0,
-        fill,
-        egui::Stroke::new(1.0, style::ACCENT),
-        egui::StrokeKind::Inside,
-    );
-    icons::paint(
-        &painter,
-        Rect::from_center_size(
-            Pos2::new(rect.left() + 30.0, rect.center().y),
-            Vec2::splat(24.0),
-        ),
-        Icon::Home,
-        visuals.hyperlink_color,
-    );
+    paint_card(&painter, rect, palette, fill, true);
+    let at = Pos2::new(rect.left() + 43.0, rect.center().y);
+    badge(&painter, at, Icon::Home, palette);
     let button = ui
         .scope_builder(
             egui::UiBuilder::new()
-                .max_rect(rect.shrink2(Vec2::new(16.0, 0.0)))
+                .max_rect(rect.shrink2(Vec2::new(22.0, 0.0)))
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
-            |ui| {
-                ui.spacing_mut().button_padding = Vec2::new(12.0, 8.0);
-                icons::primary(ui, None, text::GUI_HOME_SCAN.get())
-            },
+            |ui| icons::primary(ui, None, text::GUI_HOME_SCAN.get()),
         )
         .inner;
     if focus {
         button.request_focus();
     }
-    let left = rect.left() + 57.0;
+    let left = rect.left() + 81.0;
     let width = button.rect.left() - 12.0 - left;
     painter.text(
-        Pos2::new(left, rect.top() + 26.0),
+        Pos2::new(left, rect.top() + 36.0),
         Align2::LEFT_CENTER,
         text::GUI_HOME_PERSONAL.get(),
-        FontId::proportional(16.0),
-        visuals.strong_text_color(),
+        Weight::SemiBold.font(CARD_TITLE),
+        palette.ink,
     );
-    let font = FontId::proportional(style::SMALL_SIZE);
+    let font = FontId::proportional(style::BODY_SIZE);
     let detail = format!(
         "{} · {}",
         folder.display(),
         text::GUI_HOME_PERSONAL_DETAIL.get()
     );
     painter.text(
-        Pos2::new(left, rect.top() + 46.0),
+        Pos2::new(left, rect.top() + 57.0),
         Align2::LEFT_CENTER,
         elide(&painter, &detail, &font, width),
         font,
-        visuals.weak_text_color(),
+        palette.muted,
     );
     let clicked = response.clicked() || button.clicked();
     response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -254,7 +248,13 @@ fn personal_card(ui: &mut egui::Ui, folder: &Path, focus: bool) -> bool {
 /// Une carte cliquable : icône, nom, barre et chiffres d'occupation, chemin et type, puis les
 /// autres points de montage du disque en pastilles. Renvoie le chemin à analyser si
 /// l'utilisateur a cliqué.
-fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, width: f32) -> Option<PathBuf> {
+fn card(
+    ui: &mut egui::Ui,
+    g: &Group<'_>,
+    units: UnitSystem,
+    width: f32,
+    cross: bool,
+) -> Option<PathBuf> {
     let volume = g.primary;
     let height = if g.others.is_empty() {
         CARD_HEIGHT
@@ -263,37 +263,18 @@ fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, width: f32) -> Opti
     };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let mut chosen = response.clicked().then(|| volume.mount_point.clone());
-    let visuals = ui.visuals().clone();
-    let painter = ui.painter_at(rect);
+    let palette = Palette::of(ui);
+    let painter = ui.painter().clone();
     let hovered = response.hovered();
-    let fill = if hovered {
-        visuals.widgets.hovered.weak_bg_fill
-    } else {
-        visuals.faint_bg_color
-    };
-    painter.rect_filled(rect, 10.0, fill);
-    if hovered {
-        painter.rect_stroke(
-            rect,
-            10.0,
-            egui::Stroke::new(1.5, style::ACCENT),
-            egui::StrokeKind::Inside,
-        );
-    }
+    let fill = if hovered { palette.hover } else { palette.card };
+    paint_card(&painter, rect, palette, fill, hovered);
     let (icon, kind) = kind_label(volume.kind);
-    icons::paint(
-        &painter,
-        Rect::from_center_size(
-            Pos2::new(rect.left() + 28.0, rect.top() + 34.0),
-            Vec2::splat(24.0),
-        ),
-        icon,
-        visuals.text_color(),
-    );
-    let left = rect.left() + 54.0;
-    let right = rect.right() - 16.0;
+    let at = Pos2::new(rect.left() + 40.0, rect.top() + 37.0);
+    badge(&painter, at, icon, palette);
+    let left = rect.left() + CARD_TEXT;
+    let right = rect.right() - 18.0;
     let small = FontId::proportional(style::SMALL_SIZE);
-    let (name_y, detail_y) = (rect.top() + 23.0, rect.top() + 63.0);
+    let (name_y, detail_y) = (rect.top() + 26.0, rect.top() + 68.0);
 
     // Occupation : pourcentage, barre colorée selon le remplissage, espace libre.
     let (used, free) = match volume.space.filter(|space| space.total > 0) {
@@ -301,15 +282,11 @@ fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, width: f32) -> Opti
             let used = space.total.saturating_sub(space.free);
             let fraction = used as f32 / space.total as f32;
             let bar = Rect::from_min_max(
-                Pos2::new(left, rect.top() + 39.0),
-                Pos2::new(right, rect.top() + 46.0),
+                Pos2::new(left, rect.top() + 44.0),
+                Pos2::new(right, rect.top() + 52.0),
             );
-            painter.rect_filled(bar, 3.5, visuals.extreme_bg_color);
-            painter.rect_filled(
-                Rect::from_min_size(bar.min, Vec2::new(bar.width() * fraction, bar.height())),
-                3.5,
-                style::usage_color(fraction),
-            );
+            let color = palette.usage(fraction);
+            gauge(&painter, bar, fraction, color, palette.gauge_track);
             let percent = format_percent(used, space.total);
             let free = format_size(space.free, units);
             (
@@ -331,24 +308,24 @@ fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, width: f32) -> Opti
         Pos2::new(right, name_y),
         Align2::RIGHT_CENTER,
         used,
-        FontId::proportional(style::BODY_SIZE),
-        visuals.strong_text_color(),
+        Weight::Medium.font(style::BODY_SIZE),
+        palette.ink,
     );
     let free = painter.text(
         Pos2::new(right, detail_y),
         Align2::RIGHT_CENTER,
         free,
         small.clone(),
-        visuals.weak_text_color(),
+        palette.muted,
     );
     let name = volume_name(volume);
-    let title = FontId::proportional(16.0);
+    let title = Weight::SemiBold.font(style::SECTION_SIZE);
     painter.text(
         Pos2::new(left, name_y),
         Align2::LEFT_CENTER,
         elide(&painter, &name, &title, used.left() - 12.0 - left),
         title,
-        visuals.strong_text_color(),
+        palette.ink,
     );
     let mut detail = vec![kind.to_string()];
     let mount = volume.mount_point.to_string_lossy();
@@ -369,7 +346,7 @@ fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, width: f32) -> Opti
         Align2::LEFT_CENTER,
         shown,
         small,
-        visuals.weak_text_color(),
+        palette.muted,
     );
     if !g.others.is_empty() {
         if let Some(path) = chips(ui, &painter, rect, left, &g.others) {
@@ -381,7 +358,7 @@ fn card(ui: &mut egui::Ui, g: &Group<'_>, units: UnitSystem, width: f32) -> Opti
     if cut {
         tip.push(format!("{name}\n{detail}"));
     }
-    tip.extend(volume_hint(volume).map(str::to_owned));
+    tip.extend(volume_hint(volume, cross).map(str::to_owned));
     if !tip.is_empty() {
         response.on_hover_text(tip.join("\n"));
     }
@@ -396,24 +373,26 @@ fn chips(
     left: f32,
     others: &[&Volume],
 ) -> Option<PathBuf> {
-    let visuals = ui.visuals().clone();
+    let palette = Palette::of(ui);
+    let line = egui::Stroke::new(1.0, palette.line);
+    let inside = egui::StrokeKind::Inside;
     let font = FontId::proportional(style::SMALL_SIZE);
-    let y = card.bottom() - CHIPS_HEIGHT / 2.0 - 6.0;
+    let y = card.bottom() - CHIPS_HEIGHT / 2.0 - 10.0;
     let label = painter.text(
         Pos2::new(left, y),
         Align2::LEFT_CENTER,
         text::GUI_VOLUME_ALSO.get(),
         font.clone(),
-        visuals.weak_text_color(),
+        palette.muted,
     );
     let mut x = label.right() + 8.0;
     let mut chosen = None;
     for (index, volume) in others.iter().enumerate() {
         let path = volume.mount_point.to_string_lossy().into_owned();
-        let galley = painter.layout_no_wrap(path.clone(), font.clone(), visuals.text_color());
+        let galley = painter.layout_no_wrap(path.clone(), font.clone(), palette.muted);
         let chip = Rect::from_min_size(
-            Pos2::new(x, y - 11.0),
-            Vec2::new(galley.size().x + 16.0, 22.0),
+            Pos2::new(x, y - 13.0),
+            Vec2::new(galley.size().x + 18.0, 26.0),
         );
         if chip.right() > card.right() - 56.0 && index + 1 < others.len()
             || chip.right() > card.right() - 12.0
@@ -423,14 +402,14 @@ fn chips(
                 .iter()
                 .map(|v| v.mount_point.to_string_lossy().into_owned())
                 .collect();
-            let more = Rect::from_min_size(Pos2::new(x, y - 11.0), Vec2::new(40.0, 22.0));
-            painter.rect_filled(more, 11.0, visuals.extreme_bg_color);
+            let more = Rect::from_min_size(Pos2::new(x, y - 13.0), Vec2::new(40.0, 26.0));
+            painter.rect(more, 7.0, palette.card, line, inside);
             painter.text(
                 more.center(),
                 Align2::CENTER_CENTER,
                 format!("+{}", rest.len()),
                 font.clone(),
-                visuals.text_color(),
+                palette.muted,
             );
             ui.interact(
                 more,
@@ -443,15 +422,15 @@ fn chips(
         x = chip.right() + 6.0;
         let response = ui.interact(chip, ui.scope_id().with(("chip", &path)), Sense::click());
         let fill = if response.hovered() {
-            style::translucent(style::ACCENT, 90)
+            palette.accent_soft
         } else {
-            visuals.extreme_bg_color
+            palette.card
         };
-        painter.rect_filled(chip, 11.0, fill);
+        painter.rect(chip, 7.0, fill, line, inside);
         painter.galley(
-            Pos2::new(chip.left() + 8.0, chip.center().y - galley.size().y / 2.0),
+            Pos2::new(chip.left() + 9.0, chip.center().y - galley.size().y / 2.0),
             galley,
-            visuals.text_color(),
+            palette.muted,
         );
         if response.clicked() {
             chosen = Some(volume.mount_point.clone());

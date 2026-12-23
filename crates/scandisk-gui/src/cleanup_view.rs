@@ -14,6 +14,7 @@ use scandisk_core::{Tree, format_size};
 
 use crate::actions;
 use crate::file_list::{FileList, header};
+use crate::fonts::Weighted;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::migration_view::kind_row;
@@ -160,7 +161,7 @@ impl CleanupView {
                     format_size(cleanup::total(&found), opts.units),
                     text::GUI_CLEAN_TOTAL.get()
                 ))
-                .strong()
+                .semibold()
                 .size(16.0),
             );
             if cfg!(windows)
@@ -253,7 +254,7 @@ impl CleanupView {
                 format::count(entry.files),
                 text::plural(entry.files, &text::FILE_ONE, &text::GUI_ESTIMATE_FILES)
             ))
-            .strong(),
+            .semibold(),
         );
         ui.label(egui::RichText::new(entry.category.hint()).weak());
         ui.add_space(4.0);
@@ -340,7 +341,7 @@ impl CleanupView {
         };
         if contents.items == 0 {
             ui.label(text::GUI_CLEAN_ALREADY_EMPTY.get());
-            if ui.button(text::GUI_CLEAN_EMPTY_NO.get()).clicked() {
+            if icons::plain(ui, text::GUI_CLEAN_EMPTY_NO.get()).clicked() {
                 self.cancel_empty();
             }
             return;
@@ -362,7 +363,7 @@ impl CleanupView {
                 &text::GUI_CLEAN_ITEMS
             )
         );
-        ui.label(egui::RichText::new(&question).strong());
+        ui.label(egui::RichText::new(&question).semibold());
         ui.label(
             egui::RichText::new(format!(
                 "{} {} {}.",
@@ -374,14 +375,14 @@ impl CleanupView {
         );
         self.confirm_text = Some(question);
         ui.horizontal(|ui| {
-            let yes = icons::button(ui, Icon::Trash, text::GUI_CLEAN_EMPTY_YES.get());
+            let yes = icons::danger(ui, Icon::Trash, text::GUI_CLEAN_EMPTY_YES.get());
             self.yes_button = Some(yes.rect);
             if yes.clicked() {
                 self.bin_changed = false;
                 self.confirm_empty = None;
                 self.start_emptying(ui.ctx(), tree, contents);
             }
-            if ui.button(text::GUI_CLEAN_EMPTY_NO.get()).clicked() {
+            if icons::plain(ui, text::GUI_CLEAN_EMPTY_NO.get()).clicked() {
                 self.cancel_empty();
             }
         });

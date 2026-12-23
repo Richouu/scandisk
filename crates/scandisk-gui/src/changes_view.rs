@@ -11,6 +11,7 @@ use scandisk_core::units::format_delta;
 use scandisk_core::{Machine, NodeId, Tree, format_size};
 
 use crate::file_list::{header, row_background};
+use crate::fonts::Weighted;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
@@ -138,7 +139,7 @@ impl ChangesView {
                     text::GUI_CHANGES_TITLE.get(),
                     format_delta(diff.delta(), opts.units)
                 ))
-                .strong()
+                .semibold()
                 .size(15.0),
             );
             ui.label(

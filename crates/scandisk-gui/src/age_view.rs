@@ -10,8 +10,10 @@ use scandisk_core::units::format_percent;
 use scandisk_core::{NodeId, Tree, format_size};
 
 use crate::file_list::{FileList, header, row_background};
+use crate::fonts::Weighted;
 use crate::format;
 use crate::icons::Icon;
+use crate::palette::Palette;
 use crate::style;
 use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, empty_state, percent_bar};
 
@@ -20,10 +22,12 @@ const FILES_SHOWN: usize = 200;
 /// Colonnes numériques : taille, allouée, %, fichiers.
 const COLUMNS: [f32; 4] = [86.0, 86.0, 130.0, 84.0];
 /// Les mêmes, resserrées, quand la liste des fichiers manque de place.
-const NARROW_COLUMNS: [f32; 4] = [72.0, 72.0, 98.0, 58.0];
+const NARROW_COLUMNS: [f32; 4] = [70.0, 70.0, 64.0, 58.0];
+/// En dessous, l'en-tête du pourcentage se réduit à « % ».
+const PERCENT_WHOLE: f32 = 80.0;
 /// Largeur minimale du libellé de tranche, et sa largeur resserrée.
 const LABEL_MIN: f32 = 200.0;
-const LABEL_NARROW: f32 = 138.0;
+const LABEL_NARROW: f32 = 146.0;
 /// Largeur que la liste des fichiers garde à droite.
 const FILES_MIN: f32 = 380.0;
 
@@ -127,7 +131,7 @@ impl AgeView {
                             text::GUI_TYPES_FILES_TITLE.get(),
                             format::count(files.len() as u64)
                         ))
-                        .strong(),
+                        .semibold(),
                     );
                     if files.is_empty() {
                         empty_state(ui, Icon::File, text::GUI_TYPES_EMPTY.get(), None);
@@ -155,7 +159,11 @@ impl AgeView {
             &[
                 text::GUI_COL_SIZE.get(),
                 text::GUI_COL_ALLOCATED.get(),
-                text::GUI_COL_SHARE.get(),
+                if columns[2] < PERCENT_WHOLE {
+                    "%"
+                } else {
+                    text::GUI_COL_SHARE.get()
+                },
                 text::GUI_COL_FILES.get(),
             ],
             columns,
@@ -170,11 +178,7 @@ impl AgeView {
             let painter = ui.painter_at(rect);
             let selected = self.selected == Some(bucket);
             row_background(&painter, rect, selected, response.hovered(), &visuals);
-            let color = if selected {
-                visuals.selection.stroke.color
-            } else {
-                visuals.text_color()
-            };
+            let color = visuals.text_color();
             let font = FontId::proportional(style::BODY_SIZE);
             let swatch = Rect::from_center_size(
                 Pos2::new(rect.left() + 14.0, rect.center().y),
@@ -208,7 +212,7 @@ impl AgeView {
                         cell,
                         size,
                         whole,
-                        &visuals,
+                        Palette::of(ui),
                         style::age_color(bucket),
                     );
                 }

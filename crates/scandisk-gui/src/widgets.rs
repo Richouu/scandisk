@@ -1,11 +1,193 @@
-//! Petits éléments communs aux écrans : noms coupés au milieu, cadre de l'élément atteint au
-//! clavier, réglages qui passent ensemble à la ligne, menu du clic droit au clavier.
+//! Petits éléments communs aux écrans : cartes, jauges et fenêtres internes, noms coupés au
+//! milieu, cadre de l'élément atteint au clavier, réglages qui passent ensemble à la ligne, menu
+//! du clic droit au clavier.
 
 use eframe::egui::{
-    self, Color32, FontId, Key, Modifiers, Painter, Popup, Response, SetOpenCommand,
+    self, Color32, FontId, Frame, Key, Margin, Modifiers, Painter, Popup, Rect, Response,
+    SetOpenCommand, Shadow, Stroke, StrokeKind, Vec2,
 };
 
+use crate::fonts::Weight;
+use crate::icons::{self, Icon};
+use crate::palette::{NAV_FOCUS, Palette, Tint};
 use crate::style;
+
+/// Largeur sous laquelle la fenêtre est petite : barre latérale réduite, marges plus petites.
+pub const SMALL: f32 = 1060.0;
+/// Largeur sous laquelle le titre est plus petit aussi.
+pub const COMFORTABLE: f32 = 860.0;
+/// Écart entre deux cartes.
+pub const GAP: f32 = 12.0;
+
+/// Marges d'une page, sur les côtés et en haut.
+pub fn page_margin(ctx: &egui::Context) -> Vec2 {
+    if ctx.content_rect().width() < SMALL {
+        Vec2::new(16.0, 14.0)
+    } else {
+        Vec2::new(24.0, 20.0)
+    }
+}
+
+/// Carte arrondie au bord fin, avec une ombre légère en clair.
+pub fn card(ui: &egui::Ui) -> Frame {
+    let palette = Palette::of(ui);
+    let frame = Frame::new()
+        .fill(palette.card)
+        .stroke(Stroke::new(1.0, palette.line))
+        .corner_radius(12);
+    if palette.shadow {
+        frame.shadow(CARD_SHADOW)
+    } else {
+        frame
+    }
+}
+
+const CARD_SHADOW: Shadow = Shadow {
+    offset: [0, 1],
+    blur: 4,
+    spread: 0,
+    color: Color32::from_black_alpha(18),
+};
+
+/// Carte posée dans `rect`, remplie par `add`.
+pub fn card_at(ui: &mut egui::Ui, rect: Rect, margin: Margin, add: impl FnOnce(&mut egui::Ui)) {
+    let layout = egui::Layout::top_down(egui::Align::Min);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+    card(ui).inner_margin(margin).show(&mut child, |ui| {
+        ui.set_min_size(ui.available_size());
+        add(ui);
+    });
+}
+
+/// Carte dans toute la place restante.
+pub fn card_rest(ui: &mut egui::Ui, margin: Margin, add: impl FnOnce(&mut egui::Ui)) {
+    let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+    card_at(ui, rect, margin, add);
+}
+
+/// Carte dessinée à la main ; `chosen` : bord bleu de deux points.
+pub fn paint_card(painter: &Painter, rect: Rect, palette: &Palette, fill: Color32, chosen: bool) {
+    if palette.shadow {
+        painter.add(CARD_SHADOW.as_shape(rect, 12));
+    }
+    let stroke = if chosen {
+        Stroke::new(2.0, palette.accent)
+    } else {
+        Stroke::new(1.0, palette.line)
+    };
+    painter.rect(rect, 12, fill, stroke, StrokeKind::Inside);
+}
+
+/// Icône bleue sur un carré arrondi pâle.
+pub fn badge(painter: &Painter, center: egui::Pos2, icon: Icon, palette: &Palette) {
+    let rect = Rect::from_center_size(center, Vec2::splat(BADGE));
+    painter.rect_filled(rect, 10, palette.accent_soft);
+    let icon_rect = Rect::from_center_size(center, Vec2::splat(22.0));
+    icons::paint(painter, icon_rect, icon, palette.accent_ink);
+}
+
+pub const BADGE: f32 = 42.0;
+
+/// Barre de proportion : `part` de 0 à 1.
+pub fn gauge(painter: &Painter, rect: Rect, part: f32, fill: Color32, track: Color32) {
+    let radius = rect.height() / 2.0;
+    painter.rect_filled(rect, radius, track);
+    let width = rect.width() * part.clamp(0.0, 1.0);
+    // Sous un demi-point, rien : « 0,0 % » ne montre pas de barre.
+    if width >= 0.5 {
+        let part = Rect::from_min_size(rect.min, Vec2::new(width, rect.height()));
+        painter.rect_filled(part, radius, fill);
+    }
+}
+
+/// Bandeau d'erreur ou d'alerte, sur son fond pâle.
+pub fn notice(tint: &Tint) -> Frame {
+    Frame::new()
+        .fill(tint.background)
+        .stroke(Stroke::new(1.0, tint.line))
+        .corner_radius(10)
+        .inner_margin(Margin::symmetric(14, 8))
+}
+
+/// Case à cocher : contour gris au repos, fond bleu une fois cochée.
+pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, text: impl Into<String>) -> Response {
+    let palette = Palette::of(ui);
+    let before = ui.style().clone();
+    let (fill, border) = if *checked {
+        (palette.accent, palette.accent)
+    } else {
+        (palette.field, palette.neutral)
+    };
+    let text = egui::RichText::new(text).color(palette.ink);
+    let widgets = &mut ui.visuals_mut().widgets;
+    for w in [
+        &mut widgets.noninteractive,
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+    ] {
+        w.bg_fill = fill;
+        w.bg_stroke = Stroke::new(1.5, border);
+        w.fg_stroke = Stroke::new(2.0, Color32::WHITE);
+    }
+    let response = ui.checkbox(checked, text);
+    ui.set_style(before);
+    response
+}
+
+/// Hauteur d'un champ de saisie.
+pub const FIELD: f32 = 34.0;
+
+/// Champ de saisie, de la hauteur des boutons voisins.
+pub fn field(edit: egui::TextEdit<'_>) -> egui::TextEdit<'_> {
+    edit.min_size(Vec2::new(0.0, FIELD))
+        .align(egui::Align2::LEFT_CENTER)
+}
+
+/// Très peu de hauteur (petite fenêtre et fort zoom) : les marges cèdent la place au texte.
+fn tight(ctx: &egui::Context) -> bool {
+    ctx.content_rect().height() < 260.0
+}
+
+/// Fenêtre interne, au-dessus d'un voile ; `width` au plus.
+pub fn modal(ctx: &egui::Context, name: &str, width: f32, add: impl FnOnce(&mut egui::Ui)) {
+    let palette = Palette::from(&ctx.global_style().visuals);
+    let margin = if tight(ctx) {
+        8
+    } else if ctx.content_rect().width() < COMFORTABLE {
+        16
+    } else {
+        24
+    };
+    let frame = Frame::new()
+        .fill(palette.card)
+        .stroke(Stroke::new(1.0, palette.line))
+        .corner_radius(14)
+        .inner_margin(margin);
+    let room = ctx.content_rect().width() - 2.0 * f32::from(margin) - 16.0;
+    egui::Modal::new(egui::Id::unique(name))
+        .frame(frame)
+        .backdrop_color(style::veil())
+        .show(ctx, |ui| {
+            ui.set_max_width(width.min(room));
+            if tight(ctx) {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let title = Weight::SemiBold.font(style::BODY_SIZE + 1.5);
+                ui.style_mut()
+                    .text_styles
+                    .insert(egui::TextStyle::Heading, title);
+            }
+            add(ui);
+        });
+}
+
+/// Boutons d'une fenêtre interne, en bas à droite : l'action d'abord, « Annuler » à sa gauche.
+pub fn dialog_buttons(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(if tight(ui.ctx()) { 0.0 } else { 14.0 });
+    let size = Vec2::new(ui.available_width(), 38.0);
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, layout, add);
+}
 
 /// Fin du nom toujours lisible, en plus de l'extension.
 const TAIL: usize = 5;
@@ -97,6 +279,17 @@ pub fn elided_label(ui: &mut egui::Ui, text: &str, color: Color32, width: f32) -
     }
 }
 
+/// Ligne de `height` points : libellés, champs et boutons centrés sur la même ligne.
+pub fn row<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let before = std::mem::replace(&mut ui.spacing_mut().interact_size.y, height);
+    let inner = ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = before;
+        add(ui)
+    });
+    ui.spacing_mut().interact_size.y = before;
+    inner.inner
+}
+
 /// Un libellé et son champ, gardés ensemble quand la barre passe à la ligne.
 pub fn together<R>(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let id = ui.scope_id().with(salt);
@@ -105,13 +298,17 @@ pub fn together<R>(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui
     if started && known.is_some_and(|width| width > ui.available_size_before_wrap().x) {
         ui.end_row();
     }
-    let inner = ui.horizontal(add);
-    let width = inner.response.rect.width();
+    let mut width = 0.0;
+    let inner = row(ui, FIELD, |ui| {
+        let inner = add(ui);
+        width = ui.min_rect().width();
+        inner
+    });
     if known != Some(width) {
         ui.data_mut(|data| data.insert_temp(id, width));
         ui.ctx().request_repaint();
     }
-    inner.inner
+    inner
 }
 
 /// Dernier geste fait au clavier (Tab, flèches) plutôt qu'à la souris.
@@ -144,17 +341,37 @@ pub fn focus_ring(ctx: &egui::Context) {
     else {
         return;
     };
-    let color = if ctx.global_style().visuals.dark_mode {
-        style::FOCUS_DARK
+    let rect = response.interact_rect;
+    // Dans une liste, le cadre reste dans sa ligne ; ailleurs, il entoure l'élément.
+    let around = if rect.width() > 10.0 * rect.height() {
+        rect
     } else {
-        style::ACCENT
+        rect.expand(4.0)
+    };
+    let sidebar = response.layer_id == egui::LayerId::background()
+        && ctx
+            .data(|data| data.get_temp::<Rect>(sidebar_id()))
+            .is_some_and(|area| area.contains_rect(rect));
+    let color = if sidebar {
+        NAV_FOCUS
+    } else {
+        Palette::from(&ctx.global_style().visuals).accent
     };
     ctx.layer_painter(response.layer_id).rect_stroke(
-        response.interact_rect,
-        6.0,
-        egui::Stroke::new(2.0, color),
-        egui::StrokeKind::Inside,
+        around,
+        9.0,
+        Stroke::new(2.0, color),
+        StrokeKind::Inside,
     );
+}
+
+/// Place de la barre latérale : le cadre du clavier y est plus clair.
+fn sidebar_id() -> egui::Id {
+    egui::Id::unique("sidebar-area")
+}
+
+pub fn set_sidebar(ctx: &egui::Context, area: Rect) {
+    ctx.data_mut(|data| data.insert_temp(sidebar_id(), area));
 }
 
 /// Maj + F10 ou touche Menu.

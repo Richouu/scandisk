@@ -16,14 +16,16 @@ use scandisk_core::units::parse_size;
 use scandisk_core::{CancelToken, NodeId, Tree, format_size, text};
 
 use crate::file_list::row_background;
+use crate::fonts::Weighted;
 use crate::format;
 use crate::icons::{self, Icon};
+use crate::palette::Palette;
 use crate::style;
 use crate::types_view::{CHIP, category_chip};
 use crate::view::{
     DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, context_menu, triangle,
 };
-use crate::widgets::{elide, item_menu, whole_on_hover};
+use crate::widgets::{elide, field, item_menu, row, whole_on_hover};
 use scandisk_core::categories::category_of;
 
 /// Largeur de la date et de l'action (« À garder » ou « Corbeille ») d'un fichier.
@@ -233,7 +235,7 @@ impl DuplicatesView {
             } else {
                 p.done as f32 / p.total as f32
             };
-            ui.label(egui::RichText::new(p.stage.label()).strong());
+            ui.label(egui::RichText::new(p.stage.label()).semibold());
             ui.add(
                 egui::ProgressBar::new(fraction)
                     .text(format!(
@@ -287,7 +289,7 @@ impl DuplicatesView {
                 let space = report.space(format_size(wasted, opts.units));
                 (groups, space, detail)
             });
-        ui.horizontal(|ui| {
+        row(ui, icons::PRIMARY, |ui| {
             if let Some((groups, space, detail)) = summary.filter(|s| s.0 > 0) {
                 ui.label(
                     egui::RichText::new(format!(
@@ -297,7 +299,7 @@ impl DuplicatesView {
                         space,
                         text::GUI_DUP_RECOVERABLE.get()
                     ))
-                    .strong(),
+                    .semibold(),
                 );
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::splat(icons::SIZE), Sense::hover());
@@ -316,7 +318,7 @@ impl DuplicatesView {
             if invalid {
                 edit = edit.text_color(ui.visuals().error_fg_color);
             }
-            let response = ui.add(edit);
+            let response = ui.add(field(edit));
             if invalid {
                 response.on_hover_text(text::GUI_SEARCH_SIZE_INVALID.get());
             }
@@ -330,7 +332,9 @@ impl DuplicatesView {
                 } else {
                     text::GUI_DUP_START.get()
                 };
-                if icons::button_enabled(ui, !invalid, Icon::Search, label).clicked() {
+                let start =
+                    ui.add_enabled_ui(!invalid, |ui| icons::primary(ui, Some(Icon::Search), label));
+                if start.inner.clicked() {
                     let ctx = ui.ctx().clone();
                     self.start(tree, &ctx);
                 }
@@ -427,11 +431,7 @@ impl DuplicatesView {
         let painter = ui.painter_at(rect);
         let selected = matches!(row, DupRow::File(id) if self.selected == Some(id));
         row_background(&painter, rect, selected, response.hovered(), &visuals);
-        let color = if selected {
-            visuals.selection.stroke.color
-        } else {
-            visuals.text_color()
-        };
+        let color = visuals.text_color();
         let font = FontId::proportional(style::BODY_SIZE);
         let right = Pos2::new(rect.right() - 8.0, rect.center().y);
         match row {
@@ -505,7 +505,7 @@ impl DuplicatesView {
                             Vec2::splat(14.0),
                         ),
                         Icon::Check,
-                        style::ACCENT,
+                        Palette::from(&visuals).accent,
                     );
                 }
                 // Chemin relatif à l'analyse (le chemin complet est au survol).

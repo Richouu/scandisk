@@ -38,11 +38,13 @@ use crate::chart_view::{ChartEvent, ChartMode, ChartView};
 use crate::cleanup_view::CleanupView;
 use crate::disk::DiskInfo;
 use crate::duplicates_view::DuplicatesView;
+use crate::fonts::Weighted;
 use crate::format;
 use crate::help;
 use crate::home::{self, HomeAction};
 use crate::icons::{self, Icon};
 use crate::migration_view::MigrationView;
+use crate::palette::Palette;
 use crate::prefs::{LanguageChoice, Prefs, ThemeChoice};
 use crate::programs_view::{ProgramsEvent, ProgramsView, in_background};
 use crate::search_view::SearchView;
@@ -51,7 +53,10 @@ use crate::treemap_view::{TreemapEvent, TreemapView};
 use crate::types_view::TypesView;
 use crate::updates::{Choice, Updates};
 use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction};
-use crate::widgets::{elide, elided_label, focus_ring};
+use crate::widgets::{
+    GAP, card, card_at, card_rest, dialog_buttons, elide, elided_label, focus_ring, modal, notice,
+    page_margin,
+};
 use crate::window;
 use scandisk_core::chart::DiskShare;
 use scandisk_core::cleanup::Shortcut;
@@ -62,9 +67,6 @@ const PREFS_DELAY: Duration = Duration::from_secs(1);
 
 /// Durée d'analyse classique au-delà de laquelle on suggère l'analyse rapide (Windows).
 const SLOW_SCAN_HINT_AFTER: Duration = Duration::from_secs(5);
-
-/// Largeur de la barre d'état qui garde la durée de l'analyse à côté du chemin choisi.
-const STATE_BESIDE_PATH: f32 = 760.0;
 
 /// Fréquence des messages de progression et des rafraîchissements pendant un scan.
 const TICK: Duration = Duration::from_millis(120);
@@ -196,7 +198,7 @@ impl Session {
         }
     }
 
-    /// Élément choisi dans l'écran affiché, hors racine de l'analyse.
+    /// Élément choisi dans l'écran affiché.
     fn chosen(&self) -> Option<NodeId> {
         let chosen = match self.tab {
             Tab::Tree => self.view.selected,
@@ -208,7 +210,7 @@ impl Session {
             Tab::Cleanup => self.cleanup.list.selected,
             Tab::Changes | Tab::Reports => None,
         };
-        chosen.filter(|&id| id != NodeId::ROOT && self.lock().is_attached(id))
+        chosen.filter(|&id| self.lock().is_attached(id))
     }
 
     /// L'arbre a changé : vues et listes dérivées à recalculer.
@@ -276,41 +278,31 @@ enum FailureChoice {
 fn failure_card(ui: &mut egui::Ui, text: &str, path: &Path) -> Option<FailureChoice> {
     let mut choice = None;
     let red = ui.visuals().error_fg_color;
-    ui.add_space(6.0);
-    egui::Frame::new()
-        .fill(style::translucent(style::DANGER, 36))
-        .stroke(egui::Stroke::new(
-            1.0,
-            style::translucent(style::DANGER, 110),
-        ))
-        .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            let size = egui::Vec2::new(ui.available_width(), 38.0);
-            let layout = egui::Layout::right_to_left(egui::Align::Center);
-            ui.allocate_ui_with_layout(size, layout, |ui| {
-                if icons::icon_button(ui, Icon::Close, text::GUI_DISMISS.get()).clicked() {
-                    choice = Some(FailureChoice::Close);
-                }
-                if icons::primary(ui, None, text::GUI_FAIL_PICK.get()).clicked() {
-                    choice = Some(FailureChoice::PickFolder);
-                }
-                if icons::button(ui, Icon::Copy, text::GUI_FAIL_COPY.get()).clicked() {
-                    choice = Some(FailureChoice::Copy);
-                }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let (icon, _) =
-                        ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::hover());
-                    icons::paint(ui.painter(), icon, Icon::Alert, red);
-                    ui.vertical(|ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(text).strong()).wrap());
-                        let width = ui.available_width();
-                        elided_label(ui, &path.to_string_lossy(), red, width);
-                    });
+    notice(&Palette::of(ui).danger).show(ui, |ui| {
+        let size = egui::Vec2::new(ui.available_width(), 38.0);
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(size, layout, |ui| {
+            if icons::icon_button(ui, Icon::Close, text::GUI_DISMISS.get()).clicked() {
+                choice = Some(FailureChoice::Close);
+            }
+            if icons::primary(ui, None, text::GUI_FAIL_PICK.get()).clicked() {
+                choice = Some(FailureChoice::PickFolder);
+            }
+            if icons::button(ui, Icon::Copy, text::GUI_FAIL_COPY.get()).clicked() {
+                choice = Some(FailureChoice::Copy);
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let (icon, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::hover());
+                icons::paint(ui.painter(), icon, Icon::Alert, red);
+                ui.vertical(|ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(text).medium()).wrap());
+                    let width = ui.available_width();
+                    elided_label(ui, &path.to_string_lossy(), red, width);
                 });
             });
         });
-    ui.add_space(6.0);
+    });
     choice
 }
 
@@ -1550,16 +1542,25 @@ impl ScanDiskApp {
             }
             return;
         }
-        let color = if message.error {
-            ui.visuals().error_fg_color
+        let palette = Palette::of(ui);
+        let (frame, icon, color) = if message.error {
+            let ink = palette.danger.ink;
+            (notice(&palette.danger), Icon::Alert, ink)
         } else {
-            ui.visuals().text_color()
+            (news(palette), Icon::Info, palette.accent_ink)
         };
         let mut close = false;
-        ui.horizontal(|ui| {
-            ui.colored_label(color, &message.text);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = icons::icon_button(ui, Icon::Close, text::GUI_DISMISS.get()).clicked();
+        frame.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(18.0), egui::Sense::hover());
+                icons::paint(ui.painter(), rect, icon, color);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = icons::quiet(ui, Icon::Close, text::GUI_DISMISS.get()).clicked();
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(&message.text).wrap());
+                    });
+                });
             });
         });
         if close {
@@ -1567,100 +1568,149 @@ impl ScanDiskApp {
         }
     }
 
-    /// Barre d'état : l'élément choisi et son chemin entier, à copier ; à droite, l'analyse. Sans
-    /// élément choisi, ou pendant une analyse, l'analyse seule.
+    /// Barre d'état : l'élément choisi et son chemin entier, à copier, ou l'avancement d'une
+    /// analyse ; à droite, sa durée, puis l'ordinateur et la session. Ce qui n'a pas la place est
+    /// au survol.
     fn status_bar(&self, ui: &mut egui::Ui, actions: &mut Vec<ViewAction>) {
         let Some(session) = &self.session else { return };
-        let chosen = session.chosen().filter(|_| session.job.is_none());
-        let Some(id) = chosen.filter(|_| !self.programs.open) else {
-            ui.horizontal(|ui| self.scan_state(ui, session));
-            return;
+        let small = egui::TextStyle::Small.resolve(ui.style());
+        let weak = ui.visuals().weak_text_color();
+        let galley = |ui: &egui::Ui, text: &str| {
+            let painter = ui.painter();
+            painter.layout_no_wrap(text.to_owned(), small.clone(), weak)
         };
-        let path = session.lock().path(id).to_string_lossy().into_owned();
-        let size = egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
+        let machine = session.machine.summary();
+        let state = session.job.is_none().then(|| Self::scan_done(session));
+        let state = state.unwrap_or_default();
+        let chosen = session
+            .chosen()
+            .filter(|_| session.job.is_none() && !self.programs.open);
+        let state_beside = chosen.is_some() && !state.is_empty();
+        let machine_galley = galley(ui, &machine);
+        let state_galley = galley(ui, &state);
+        let mut room = ui.available_width() - STATUS_LEAST;
+        if session.job.is_some() {
+            room -= STATUS_LEAST;
+        }
+        let mut fits = |galley: &Arc<egui::Galley>| {
+            room -= galley.size().x + 25.0;
+            room >= 0.0
+        };
+        let state_shown = state_beside && fits(&state_galley);
+        let machine_shown = fits(&machine_galley) && (state_shown || !state_beside);
+        let mut hidden = Vec::new();
+        if state_beside && !state_shown {
+            hidden.push(state.as_str());
+        }
+        if !machine_shown {
+            hidden.push(machine.as_str());
+        }
+        let size = egui::Vec2::new(ui.available_width(), STATUS_HEIGHT);
+        let area = egui::Rect::from_min_size(ui.cursor().min, size);
+        let whole = ui.interact(area, ui.scope_id().with("status"), egui::Sense::hover());
+        if !hidden.is_empty() {
+            whole.on_hover_text(hidden.join("\n"));
+        }
         let layout = egui::Layout::right_to_left(egui::Align::Center);
         ui.allocate_ui_with_layout(size, layout, |ui| {
-            if ui.available_width() >= STATE_BESIDE_PATH {
-                self.scan_state(ui, session);
-                ui.add_space(8.0);
+            ui.set_min_height(size.y);
+            if machine_shown {
+                ui.label(machine_galley);
+                if state_shown || !state_beside {
+                    let (line, _) =
+                        ui.allocate_exact_size(egui::Vec2::new(1.0, 14.0), egui::Sense::hover());
+                    let color = Palette::of(ui).neutral_soft;
+                    ui.painter().rect_filled(line, 0.0, color);
+                }
+            }
+            if state_shown {
+                ui.label(state_galley);
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let Some(id) = chosen else {
+                    match &session.job {
+                        Some(job) => self.scan_running(ui, session, job),
+                        None => {
+                            ui.add(egui::Label::new(egui::RichText::new(&state).weak()).truncate());
+                        }
+                    }
+                    return;
+                };
                 ui.label(egui::RichText::new(text::GUI_STATUS_CHOSEN.get()).weak());
+                let path = session.lock().path(id).to_string_lossy().into_owned();
                 let room = ui.available_width() - 40.0;
                 elided_label(ui, &path, ui.visuals().text_color(), room);
-                if icons::icon_button(ui, Icon::Copy, text::GUI_MENU_COPY.get()).clicked() {
+                if icons::quiet(ui, Icon::Copy, text::GUI_MENU_COPY.get()).clicked() {
                     actions.push(ViewAction::CopyPath(id));
                 }
             });
         });
     }
 
-    /// Avancement de l'analyse, ou sa durée et son origine une fois terminée.
-    fn scan_state(&self, ui: &mut egui::Ui, session: &Session) {
-        {
-            if let Some(job) = &session.job {
-                ui.spinner();
-                let p = &job.progress;
-                let what = match job.rescan {
-                    None => text::GUI_STATUS_SCANNING.get().to_string(),
-                    Some(id) => format!(
-                        "{} {}",
-                        text::GUI_STATUS_RESCANNING.get(),
-                        session.lock().path(id).display()
-                    ),
-                };
-                ui.label(format!(
-                    "{what} · {} {} · {} · {} {} · {} {}",
-                    format::count(p.files + p.dirs),
-                    text::plural(p.files + p.dirs, &text::ITEM_ONE, &text::GUI_STATUS_ITEMS),
-                    format_size(p.bytes, self.display.units),
-                    format::count(p.items_per_sec() as u64),
-                    text::GUI_STATUS_PER_SEC.get(),
-                    format::count(p.errors),
-                    text::plural(
-                        p.errors,
-                        &text::GUI_STATUS_ERROR_ONE,
-                        &text::GUI_STATUS_ERRORS
-                    ),
-                ));
-                ui.add(
-                    egui::Label::new(egui::RichText::new(p.current_path.to_string_lossy()).weak())
-                        .truncate(),
-                );
-            } else if let Some(path) = &session.loaded_from {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} {} · {name}",
-                        text::GUI_LOADED_FROM.get(),
-                        format::date(Some(session.scanned_at))
-                    ))
-                    .weak(),
-                );
-            } else if let Some(summary) = &session.summary {
-                // Les chiffres clés sont dans la ligne de résumé : ici, la durée seule.
-                let head = if summary.cancelled {
-                    text::GUI_STATUS_CANCELLED.get()
-                } else {
-                    text::GUI_STATUS_DONE.get()
-                };
-                let method = if summary.progress.fast_ntfs {
-                    format!(" ({})", text::CLI_FAST_NTFS.get())
-                } else {
-                    String::new()
-                };
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{head} {}{method}",
-                        format::duration(summary.progress.elapsed)
-                    ))
-                    .weak(),
-                );
-            }
+    /// Avancement de l'analyse.
+    fn scan_running(&self, ui: &mut egui::Ui, session: &Session, job: &Job) {
+        ui.add(egui::Spinner::new().size(14.0).color(Palette::of(ui).gauge));
+        let p = &job.progress;
+        let what = match job.rescan {
+            None => text::GUI_STATUS_SCANNING.get().to_string(),
+            Some(id) => format!(
+                "{} {}",
+                text::GUI_STATUS_RESCANNING.get(),
+                session.lock().path(id).display()
+            ),
+        };
+        let counts = format!(
+            "{what} · {} {} · {} · {} {} · {} {}",
+            format::count(p.files + p.dirs),
+            text::plural(p.files + p.dirs, &text::ITEM_ONE, &text::GUI_STATUS_ITEMS),
+            format_size(p.bytes, self.display.units),
+            format::count(p.items_per_sec() as u64),
+            text::GUI_STATUS_PER_SEC.get(),
+            format::count(p.errors),
+            text::plural(
+                p.errors,
+                &text::GUI_STATUS_ERROR_ONE,
+                &text::GUI_STATUS_ERRORS
+            ),
+        );
+        ui.add(egui::Label::new(counts).truncate());
+        let path = p.current_path.to_string_lossy();
+        if ui.available_width() > 40.0 {
+            ui.add(egui::Label::new(egui::RichText::new(path).weak()).truncate());
         }
+    }
+
+    /// Durée de l'analyse terminée, ou son origine si elle a été rouverte.
+    fn scan_done(session: &Session) -> String {
+        if let Some(path) = &session.loaded_from {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            return format!(
+                "{} {} · {name}",
+                text::GUI_LOADED_FROM.get(),
+                format::date(Some(session.scanned_at))
+            );
+        }
+        let Some(summary) = &session.summary else {
+            return String::new();
+        };
+        // Les chiffres clés sont dans la ligne de résumé : ici, la durée seule.
+        let head = if summary.cancelled {
+            text::GUI_STATUS_CANCELLED.get()
+        } else {
+            text::GUI_STATUS_DONE.get()
+        };
+        let method = if summary.progress.fast_ntfs {
+            format!(" ({})", text::CLI_FAST_NTFS.get())
+        } else {
+            String::new()
+        };
+        format!(
+            "{head} {}{method}",
+            format::duration(summary.progress.elapsed)
+        )
     }
 
     fn trash_dialog(&mut self, ctx: &egui::Context) {
@@ -1723,8 +1773,7 @@ impl ScanDiskApp {
         };
         let armed = armed && !comparing;
         let mut decision = None;
-        egui::Modal::new(egui::Id::unique("trash-confirm")).show(ctx, |ui| {
-            ui.set_max_width((ctx.content_rect().width() - 40.0).min(520.0));
+        modal(ctx, "trash-confirm", 480.0, |ui| {
             ui.heading(match no_bin {
                 Some(_) => text::GUI_DELETE_TITLE.get(),
                 None => text::GUI_TRASH_TITLE.get(),
@@ -1741,9 +1790,9 @@ impl ScanDiskApp {
             let used = ui.min_rect().height();
             egui::ScrollArea::vertical()
                 .id_salt("trash-details")
-                .max_height((ctx.content_rect().height() - used - 78.0).max(20.0))
+                .max_height((ctx.content_rect().height() - used - DIALOG_REST).max(20.0))
                 .show(ui, |ui| {
-                    ui.label(egui::RichText::new(path.to_string_lossy()).strong());
+                    ui.label(egui::RichText::new(path.to_string_lossy()).medium());
                     if let Some(real) = shared {
                         let size = format_size(real.logical, self.display.units);
                         let counts = counts_label(real.files.into(), real.dirs.into());
@@ -1753,7 +1802,7 @@ impl ScanDiskApp {
                         ui.label(note.color(ui.visuals().warn_fg_color));
                         if real.unread > 0 {
                             let note = egui::RichText::new(text::GUI_TRASH_SHARED_UNREAD.get());
-                            ui.label(note.strong().color(ui.visuals().warn_fg_color));
+                            ui.label(note.medium().color(ui.visuals().warn_fg_color));
                         }
                     } else {
                         ui.label(format_size(size, self.display.units));
@@ -1778,12 +1827,11 @@ impl ScanDiskApp {
                         None => ui.label(text::GUI_TRASH_FILE_NOTE.get()),
                     };
                 });
-            ui.add_space(10.0);
             if no_bin.is_some() {
-                ui.horizontal(|ui| {
+                dialog_buttons(ui, |ui| {
                     let delete = ui
                         .add_enabled_ui(armed, |ui| {
-                            icons::button(ui, Icon::Trash, text::GUI_DELETE_CONFIRM.get())
+                            icons::danger(ui, Icon::Trash, text::GUI_DELETE_CONFIRM.get())
                         })
                         .inner;
                     if armed && delete.clicked() {
@@ -1791,7 +1839,7 @@ impl ScanDiskApp {
                     }
                     // Annuler a le focus à l'ouverture, y compris quand la boîte se rouvre
                     // après un refus tardif : Entrée n'efface rien.
-                    let cancel = ui.button(text::GUI_TRASH_CANCEL.get());
+                    let cancel = icons::wide(ui, text::GUI_TRASH_CANCEL.get());
                     if first_frame || ui.memory(|m| m.focused().is_none()) {
                         cancel.request_focus();
                     }
@@ -1801,12 +1849,13 @@ impl ScanDiskApp {
                 });
                 return;
             }
-            ui.horizontal(|ui| {
+            dialog_buttons(ui, |ui| {
                 let label = text::GUI_TRASH_CONFIRM.get();
-                if icons::button_enabled(ui, armed, Icon::Trash, label).clicked() {
+                let trash = ui.add_enabled_ui(armed, |ui| icons::danger(ui, Icon::Trash, label));
+                if trash.inner.clicked() {
                     decision = Some(true);
                 }
-                let cancel = ui.button(text::GUI_TRASH_CANCEL.get());
+                let cancel = icons::wide(ui, text::GUI_TRASH_CANCEL.get());
                 if ui.memory(|m| m.focused().is_none()) {
                     cancel.request_focus();
                 }
@@ -1856,20 +1905,19 @@ impl ScanDiskApp {
             (tree.path(id), tree.get(id).allocated)
         };
         let mut decision = None;
-        egui::Modal::new(egui::Id::unique("free-up-confirm")).show(ctx, |ui| {
-            ui.set_max_width(520.0);
+        modal(ctx, "free-up-confirm", 480.0, |ui| {
             ui.heading(text::GUI_FREE_UP_TITLE.get());
             ui.add_space(6.0);
-            ui.label(egui::RichText::new(path.to_string_lossy()).strong());
+            ui.label(egui::RichText::new(path.to_string_lossy()).medium());
             ui.label(format_size(size, self.display.units));
             ui.add_space(6.0);
             ui.label(text::GUI_FREE_UP_NOTE.get());
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if icons::button(ui, Icon::Network, text::GUI_FREE_UP_CONFIRM.get()).clicked() {
+            dialog_buttons(ui, |ui| {
+                let label = text::GUI_FREE_UP_CONFIRM.get();
+                if icons::primary(ui, Some(Icon::Network), label).clicked() {
                     decision = Some(true);
                 }
-                if ui.button(text::GUI_CANCEL.get()).clicked()
+                if icons::wide(ui, text::GUI_CANCEL.get()).clicked()
                     || ui.input(|i| i.key_pressed(egui::Key::Escape))
                 {
                     decision = Some(false);
@@ -2029,30 +2077,23 @@ impl ScanDiskApp {
         }
         self.update_title(&ctx);
 
-        egui::Panel::left("sidebar")
-            .resizable(false)
-            .exact_size(sidebar::width(
-                ui.available_width(),
-                self.prefs.sidebar_names,
-            ))
-            .show(ui, |ui| self.sidebar(ui));
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.add_space(4.0);
-            self.toolbar(ui);
-            ui.add_space(4.0);
-        });
+        self.sidebar_panel(ui);
+        self.toolbar_panel(ui);
         self.update_banner(ui);
         if self.message.is_some() {
-            egui::Panel::top("message").show(ui, |ui| self.message_bar(ui));
+            banner_panel(ui, "message", |ui| self.message_bar(ui));
         }
         let blocked = self.dialog_open(&ctx);
         let mut view_actions = Vec::new();
+        let margin = page_margin(&ctx);
         if self.session.is_some() {
-            egui::Panel::bottom("status").show(ui, |ui| {
-                ui.add_space(2.0);
-                self.status_bar(ui, &mut view_actions);
-                ui.add_space(2.0);
-            });
+            let frame = egui::Frame::new()
+                .fill(Palette::of(ui).card)
+                .inner_margin(egui::Margin::symmetric(margin.x as i8, 0));
+            egui::Panel::bottom("status")
+                .exact_size(STATUS_HEIGHT)
+                .frame(frame)
+                .show(ui, |ui| self.status_bar(ui, &mut view_actions));
         }
 
         let mut home_action = None;
@@ -2062,7 +2103,16 @@ impl ScanDiskApp {
             }
         }
         let installed = self.programs.list();
-        egui::CentralPanel::default().show(ui, |ui| {
+        let inside = egui::Margin {
+            left: margin.x as i8,
+            right: margin.x as i8,
+            top: 0,
+            bottom: 14,
+        };
+        let page = egui::Frame::new()
+            .fill(ui.visuals().panel_fill)
+            .inner_margin(inside);
+        egui::CentralPanel::default().frame(page).show(ui, |ui| {
             if self.programs.open {
                 let busy = self.busy();
                 let session = self.session.as_ref().filter(|s| s.menu_state().live());
@@ -2090,7 +2140,7 @@ impl ScanDiskApp {
                     let page_height = ui.available_height();
                     let mut page = |ui: &mut egui::Ui| {
                         summary_bar(ui, session, self.display, &mut view_actions);
-                        ui.add_space(8.0);
+                        ui.add_space(GAP - ui.spacing().item_spacing.y);
                         let tree = Arc::clone(&session.tree);
                         let tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
                         match session.tab {
@@ -2099,15 +2149,15 @@ impl ScanDiskApp {
                                 // Arborescence à gauche, diagramme à droite ; carte des tailles en
                                 // dessous (séparateur déplaçable) si elle est affichée.
                                 let total = if stacked {
-                                    (page_height - ui.min_rect().height()).max(0.0)
+                                    (page_height - ui.min_rect().height() - GAP).max(0.0)
                                 } else {
                                     ui.available_height()
                                 };
                                 let width = ui.available_width();
                                 let top_height = if session.show_treemap {
-                                    (total * (1.0 - session.treemap_ratio)).clamp(
+                                    ((total - GAP) * (1.0 - session.treemap_ratio)).clamp(
                                         TREE_MIN_HEIGHT,
-                                        (total - TREEMAP_MIN_HEIGHT).max(TREE_MIN_HEIGHT),
+                                        (total - GAP - TREEMAP_MIN_HEIGHT).max(TREE_MIN_HEIGHT),
                                     )
                                 } else {
                                     total
@@ -2118,88 +2168,72 @@ impl ScanDiskApp {
                                 } else {
                                     (egui::Vec2::new(width, top_height), egui::Vec2::ZERO)
                                 };
-                                let layout = if stacked {
-                                    egui::Layout::top_down(egui::Align::Min)
+                                let height = if stacked {
+                                    tree_size.y + CHART_GAP + chart_size.y
                                 } else {
-                                    egui::Layout::left_to_right(egui::Align::Min)
+                                    top_height
                                 };
-                                let mut chart_events = Vec::new();
-                                let mut tree_and_chart = |ui: &mut egui::Ui| {
-                                    ui.allocate_ui_with_layout(
-                                        tree_size,
-                                        egui::Layout::top_down(egui::Align::Min),
-                                        |ui| {
-                                            ui.set_width(tree_size.x);
-                                            ui.set_height(tree_size.y);
-                                            session.view.show(
-                                                ui,
-                                                &tree,
-                                                self.display,
-                                                menu,
-                                                blocked,
-                                                &mut view_actions,
-                                            );
-                                        },
-                                    );
-                                    if show_chart {
-                                        ui.separator();
-                                        ui.allocate_ui_with_layout(
-                                            chart_size,
-                                            egui::Layout::top_down(egui::Align::Min),
-                                            |ui| {
-                                                ui.set_width(chart_size.x);
-                                                ui.set_height(chart_size.y);
-                                                let folder =
-                                                    chart_folder(&tree, session.view.selected);
-                                                let disk = session
-                                                    .disk
-                                                    .as_ref()
-                                                    .filter(|d| {
-                                                        d.whole
-                                                            && !d.network
-                                                            && folder == NodeId::ROOT
-                                                    })
-                                                    .map(|d| DiskShare {
-                                                        // Place réelle sur le disque : taille
-                                                        // allouée, quel que soit l'affichage.
-                                                        unscanned: d
-                                                            .used()
-                                                            .saturating_sub(tree.root().allocated),
-                                                        free: d.space.free,
-                                                    });
-                                                session.chart.show(
-                                                    ui,
-                                                    &tree,
-                                                    self.display,
-                                                    folder,
-                                                    disk,
-                                                    menu,
-                                                    &mut view_actions,
-                                                    &mut chart_events,
-                                                );
-                                            },
-                                        );
-                                    }
-                                };
-                                ui.allocate_ui_with_layout(
-                                    egui::Vec2::new(width, top_height),
-                                    layout,
-                                    |ui| {
-                                        ui.set_min_height(top_height);
-                                        tree_and_chart(ui);
-                                    },
+                                let (area, _) = ui.allocate_exact_size(
+                                    egui::Vec2::new(width, height),
+                                    egui::Sense::hover(),
                                 );
+                                let mut chart_events = Vec::new();
+                                let tree_rect = egui::Rect::from_min_size(area.min, tree_size);
+                                card_at(ui, tree_rect, TREE_MARGIN, |ui| {
+                                    session.view.show(
+                                        ui,
+                                        &tree,
+                                        self.display,
+                                        menu,
+                                        blocked,
+                                        &mut view_actions,
+                                    );
+                                });
+                                if show_chart {
+                                    let chart_rect = egui::Rect::from_min_size(
+                                        area.max - chart_size,
+                                        chart_size,
+                                    );
+                                    let folder = chart_folder(&tree, session.view.selected);
+                                    let disk = session
+                                        .disk
+                                        .as_ref()
+                                        .filter(|d| d.whole && !d.network && folder == NodeId::ROOT)
+                                        .map(|d| DiskShare {
+                                            // Place réelle sur le disque : taille allouée, quel que
+                                            // soit l'affichage.
+                                            unscanned: d
+                                                .used()
+                                                .saturating_sub(tree.root().allocated),
+                                            free: d.space.free,
+                                        });
+                                    card_at(ui, chart_rect, CARD_MARGIN, |ui| {
+                                        session.chart.show(
+                                            ui,
+                                            &tree,
+                                            self.display,
+                                            folder,
+                                            disk,
+                                            menu,
+                                            &mut view_actions,
+                                            &mut chart_events,
+                                        );
+                                    });
+                                }
                                 for ChartEvent::Select(id) in chart_events {
                                     session.view.focus(&tree, id);
                                 }
                                 if session.show_treemap {
+                                    ui.spacing_mut().item_spacing.y = 0.0;
                                     splitter(ui, &mut session.treemap_ratio, total);
                                     let mut events = Vec::new();
                                     let mut size = ui.available_size();
                                     if stacked {
-                                        size.y = (total - top_height).max(TREEMAP_MIN_HEIGHT);
+                                        size.y = (total - top_height - GAP).max(TREEMAP_MIN_HEIGHT);
                                     }
-                                    ui.allocate_ui(size, |ui| {
+                                    let (rect, _) =
+                                        ui.allocate_exact_size(size, egui::Sense::hover());
+                                    card_at(ui, rect, CARD_MARGIN, |ui| {
                                         session.treemap.show(
                                             ui,
                                             &tree,
@@ -2221,63 +2255,84 @@ impl ScanDiskApp {
                                 }
                             }
                             Tab::Ages => {
-                                session
-                                    .ages
-                                    .show(ui, &tree, self.display, menu, &mut view_actions);
+                                card_rest(ui, CARD_MARGIN, |ui| {
+                                    session.ages.show(
+                                        ui,
+                                        &tree,
+                                        self.display,
+                                        menu,
+                                        &mut view_actions,
+                                    );
+                                });
                             }
                             Tab::Changes => {
-                                session
-                                    .changes
-                                    .show(ui, &tree, self.display, &mut view_actions);
+                                card_rest(ui, CARD_MARGIN, |ui| {
+                                    session.changes.show(
+                                        ui,
+                                        &tree,
+                                        self.display,
+                                        &mut view_actions,
+                                    );
+                                });
                             }
                             Tab::Duplicates => {
-                                session.duplicates.show(
-                                    ui,
-                                    &tree,
-                                    self.display,
-                                    menu,
-                                    &mut view_actions,
-                                );
+                                card_rest(ui, CARD_MARGIN, |ui| {
+                                    session.duplicates.show(
+                                        ui,
+                                        &tree,
+                                        self.display,
+                                        menu,
+                                        &mut view_actions,
+                                    );
+                                });
                             }
                             Tab::Search => {
-                                session.search.show(
-                                    ui,
-                                    &tree,
-                                    self.display,
-                                    menu,
-                                    &mut view_actions,
-                                );
+                                card_rest(ui, CARD_MARGIN, |ui| {
+                                    session.search.show(
+                                        ui,
+                                        &tree,
+                                        self.display,
+                                        menu,
+                                        &mut view_actions,
+                                    );
+                                });
                             }
                             Tab::Types => {
-                                session.types.show(
-                                    ui,
-                                    &tree,
-                                    self.display,
-                                    menu,
-                                    &mut view_actions,
-                                );
+                                card_rest(ui, CARD_MARGIN, |ui| {
+                                    session.types.show(
+                                        ui,
+                                        &tree,
+                                        self.display,
+                                        menu,
+                                        &mut view_actions,
+                                    );
+                                });
                             }
                             Tab::Migration => {
-                                session.migration.show(
-                                    ui,
-                                    &tree,
-                                    self.display,
-                                    crate::migration_view::Settings {
-                                        rates: [self.prefs.copy_usb, self.prefs.copy_network],
-                                        scan: &self.options,
-                                    },
-                                    menu,
-                                    &mut view_actions,
-                                );
+                                card_rest(ui, CARD_MARGIN, |ui| {
+                                    session.migration.show(
+                                        ui,
+                                        &tree,
+                                        self.display,
+                                        crate::migration_view::Settings {
+                                            rates: [self.prefs.copy_usb, self.prefs.copy_network],
+                                            scan: &self.options,
+                                        },
+                                        menu,
+                                        &mut view_actions,
+                                    );
+                                });
                             }
                             Tab::Cleanup => {
-                                session.cleanup.show(
-                                    ui,
-                                    &tree,
-                                    self.display,
-                                    menu,
-                                    &mut view_actions,
-                                );
+                                card_rest(ui, CARD_MARGIN, |ui| {
+                                    session.cleanup.show(
+                                        ui,
+                                        &tree,
+                                        self.display,
+                                        menu,
+                                        &mut view_actions,
+                                    );
+                                });
                             }
                             Tab::Reports => {}
                         }
@@ -2299,6 +2354,7 @@ impl ScanDiskApp {
                         self.display.units,
                         self.personal.as_deref(),
                         focus,
+                        self.options.cross_mounts,
                     );
                     self.home_focus &= !focus;
                 }
@@ -2475,12 +2531,27 @@ impl From<ReportFormat> for ExportKind {
 }
 
 /// Hauteurs minimales de l'arborescence et de la carte quand les deux sont affichées.
-const TREE_MIN_HEIGHT: f32 = 120.0;
-/// Espace entre l'arborescence et le diagramme (trait de séparation compris).
-const CHART_GAP: f32 = 16.0;
+const TREE_MIN_HEIGHT: f32 = 128.0;
+/// Espace entre l'arborescence et le diagramme.
+const CHART_GAP: f32 = GAP;
+/// Marges d'une carte ; celles du tableau laissent les lignes aller presque jusqu'au bord.
+const CARD_MARGIN: egui::Margin = egui::Margin::symmetric(14, 12);
+const TREE_MARGIN: egui::Margin = egui::Margin {
+    left: 6,
+    right: 6,
+    top: 0,
+    bottom: 6,
+};
+/// Bord d'une carte et marges du tableau, des deux côtés.
+const TREE_FRAME: f32 = 14.0;
+/// Place des boutons et des marges d'une confirmation, sous son détail.
+const DIALOG_REST: f32 = 130.0;
+/// Hauteur de la barre d'état, et place gardée au chemin de l'élément choisi.
+const STATUS_HEIGHT: f32 = 36.0;
+const STATUS_LEAST: f32 = 240.0;
 
 /// Plus petite largeur du diagramme quand il cède de la place au tableau.
-const CHART_MIN_WIDTH: f32 = 280.0;
+const CHART_MIN_WIDTH: f32 = 230.0;
 
 /// Largeur sous laquelle le diagramme n'est plus lisible à côté du tableau : il passe dessous.
 const CHART_LEAST: f32 = 200.0;
@@ -2492,13 +2563,13 @@ fn chart_width(width: f32) -> f32 {
     (width * 0.42)
         .clamp(320.0, 760.0)
         .min(width * 0.5)
-        .min(width - CHART_GAP - crate::view::comfortable_width())
-        .max(CHART_MIN_WIDTH)
-        .min((width - CHART_GAP - crate::view::TABLE_MIN).max(0.0))
+        .min(width - CHART_GAP - TREE_FRAME - crate::view::comfortable_width())
+        .max((width * 0.345).max(CHART_MIN_WIDTH))
+        .min((width - CHART_GAP - TREE_FRAME - crate::view::TABLE_MIN).max(0.0))
 }
 
 /// Hauteur du diagramme sous le tableau : son en-tête, l'anneau et quelques lignes de légende.
-const CHART_MIN_HEIGHT: f32 = 260.0;
+const CHART_MIN_HEIGHT: f32 = 284.0;
 
 /// Place du tableau et du diagramme : côte à côte, ou l'un sous l'autre dans une fenêtre étroite
 /// (fort zoom).
@@ -2530,27 +2601,25 @@ fn chart_folder(tree: &Tree, selected: Option<NodeId>) -> NodeId {
         tree.get(id).parent().unwrap_or(NodeId::ROOT)
     }
 }
-const TREEMAP_MIN_HEIGHT: f32 = 140.0;
+const TREEMAP_MIN_HEIGHT: f32 = 164.0;
 
 /// Séparateur horizontal déplaçable entre l'arborescence et la carte.
 fn splitter(ui: &mut egui::Ui, ratio: &mut f32, total: f32) {
     let (rect, response) = ui.allocate_exact_size(
-        egui::Vec2::new(ui.available_width(), 8.0),
+        egui::Vec2::new(ui.available_width(), GAP),
         egui::Sense::drag(),
     );
     if response.dragged() && total > 0.0 {
         *ratio = (*ratio - response.drag_delta().y / total).clamp(0.15, 0.85);
     }
+    let palette = Palette::of(ui);
     let color = if response.hovered() || response.dragged() {
-        style::ACCENT
+        palette.accent
     } else {
-        ui.visuals().widgets.noninteractive.bg_stroke.color
+        palette.neutral_soft
     };
-    ui.painter().hline(
-        rect.x_range(),
-        rect.center().y,
-        egui::Stroke::new(2.0, color),
-    );
+    let handle = egui::Rect::from_center_size(rect.center(), egui::Vec2::new(44.0, 4.0));
+    ui.painter().rect_filled(handle, 2.0, color);
     response.on_hover_cursor(egui::CursorIcon::ResizeVertical);
 }
 
@@ -2638,21 +2707,13 @@ fn bar_segments(sizes: &[u64], analysed: u64, disk: Option<&DiskInfo>) -> Vec<(S
     segments
 }
 
-/// Couleur d'une part : nuances de l'accent pour le dossier analysé, les mêmes gris que
-/// l'anneau pour le reste du disque.
-fn segment_color(segment: Segment, items: usize, dark: bool) -> egui::Color32 {
-    let lightest = if dark {
-        egui::Color32::from_gray(0x5a)
-    } else {
-        egui::Color32::WHITE
-    };
-    let shade = |t: f32| style::ACCENT.lerp_to_gamma(lightest, t);
+/// Couleur d'une part : le même bleu pour tout le dossier analysé, les mêmes gris que l'anneau
+/// pour le reste du disque.
+fn segment_color(segment: Segment, palette: &Palette) -> egui::Color32 {
     match segment {
-        Segment::Item(i) => shade(0.6 * i as f32 / items.max(1) as f32),
-        Segment::Rest => shade(0.6),
-        Segment::Unscanned => egui::Color32::from_rgb(0x6b, 0x70, 0x7a),
-        Segment::Free if dark => egui::Color32::from_gray(0x3a),
-        Segment::Free => egui::Color32::from_gray(0xe4),
+        Segment::Item(_) | Segment::Rest => palette.gauge,
+        Segment::Unscanned => palette.neutral,
+        Segment::Free => palette.neutral_soft,
     }
 }
 
@@ -2702,6 +2763,19 @@ const PATH_LEAST: f32 = 60.0;
 /// Résumé d'une analyse : dossier analysé (taille, chemin, contenu, éléments inaccessibles),
 /// puis le disque entier avec sa barre d'occupation et sa légende.
 fn summary_bar(
+    ui: &mut egui::Ui,
+    session: &mut Session,
+    display: DisplayOptions,
+    actions: &mut Vec<ViewAction>,
+) {
+    let margin = egui::Margin::symmetric(16, 12);
+    card(ui).inner_margin(margin).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        summary(ui, session, display, actions);
+    });
+}
+
+fn summary(
     ui: &mut egui::Ui,
     session: &mut Session,
     display: DisplayOptions,
@@ -2760,21 +2834,31 @@ fn summary_bar(
     } else {
         text::GUI_SUM_FOLDER_TITLE.get()
     };
-    ui.label(egui::RichText::new(title).small().weak());
     let galley = |ui: &egui::Ui, text: egui::RichText, style: egui::TextStyle| {
         let extend = Some(egui::TextWrapMode::Extend);
         egui::WidgetText::from(text).into_galley(ui, extend, f32::INFINITY, style)
     };
-    let size = egui::RichText::new(folder_size(key)).size(style::KEY_SIZE);
-    let size = galley(ui, size.strong(), egui::TextStyle::Body);
-    let partial = (errors > 0 && !busy).then(|| {
-        let partial = egui::RichText::new(text::GUI_SUM_PARTIAL.get()).color(warning);
-        galley(ui, partial, egui::TextStyle::Small)
+    let size = egui::RichText::new(folder_size(key))
+        .size(style::KEY_SIZE)
+        .semibold()
+        .extra_letter_spacing(-0.3);
+    let size = galley(ui, size, egui::TextStyle::Body);
+    let note = if busy {
+        let accent = Palette::of(ui).accent_ink;
+        Some((text::GUI_SUM_SCANNING.get(), accent, None))
+    } else {
+        let hint = text::GUI_SUM_PARTIAL_HINT.get();
+        (errors > 0).then(|| (text::GUI_SUM_PARTIAL.get(), warning, Some(hint)))
+    };
+    let note = note.map(|(text, color, hint)| {
+        let text = egui::RichText::new(text).medium().color(color);
+        (galley(ui, text, egui::TextStyle::Small), hint)
     });
-    let counts = egui::RichText::new(counts_label(files, dirs));
+    let counts = egui::RichText::new(counts_label(files, dirs)).weak();
     let counts = galley(ui, counts, egui::TextStyle::Body);
-    let reserved = partial.as_ref().map_or(0.0, |galley| galley.size().x + 8.0)
-        + if busy { 140.0 } else { 0.0 };
+    let reserved = note
+        .as_ref()
+        .map_or(0.0, |(galley, _)| galley.size().x + 10.0);
     let pill = if errors > 0 {
         errors_width(ui, session, errors) + 8.0
     } else {
@@ -2786,24 +2870,22 @@ fn summary_bar(
     let left = |ui: &mut egui::Ui| {
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.label(size).on_hover_text(format!(
-                "{} {}",
+                "{title}{COLON}{root_path}\n{} {}",
                 text::GUI_SUM_ALLOCATED_HINT.get(),
                 folder_size(allocated)
             ));
             let weak = ui.visuals().weak_text_color();
             let room = ui.available_width() - reserved;
             elided_label(ui, &root_path, weak, room);
-            if let Some(partial) = partial {
-                ui.label(partial)
-                    .on_hover_text(text::GUI_SUM_PARTIAL_HINT.get());
-            }
-            if busy {
-                ui.spinner();
-                ui.label(egui::RichText::new(text::GUI_SUM_SCANNING.get()).weak());
+            if let Some((note, hint)) = note {
+                let note = ui.label(note);
+                if let Some(hint) = hint {
+                    note.on_hover_text(hint);
+                }
             }
         });
     };
-    let line = egui::Vec2::new(ui.available_width(), 24.0);
+    let line = egui::Vec2::new(ui.available_width(), 26.0);
     if two_lines {
         ui.allocate_ui(line, left);
         ui.horizontal(|ui| {
@@ -2827,12 +2909,70 @@ fn summary_bar(
     // Barre d'occupation : taille allouée, comme la place réelle sur le disque.
     let sizes: Vec<u64> = items.iter().map(|&(size, _)| size).collect();
     let segments = bar_segments(&sizes, allocated, disk.as_ref());
-    let dark = ui.visuals().dark_mode;
+    let palette = Palette::of(ui);
     let rest = if whole {
         text::GUI_SUM_UNSCANNED.get()
     } else {
         text::GUI_SUM_REST_OF_DISK.get()
     };
+    let (rect, response) = ui.allocate_exact_size(
+        egui::Vec2::new(ui.available_width(), BAR_HEIGHT),
+        egui::Sense::hover(),
+    );
+    let widths = segment_widths(&segments, rect.width());
+    let mut hovered = None;
+    // Le dossier analysé d'un seul tenant, puis le reste du disque, séparés d'un filet.
+    let mut blocks: Vec<(egui::Rect, egui::Color32)> = Vec::new();
+    let mut lit = None;
+    let mut x = rect.left();
+    for (&(segment, size), width) in segments.iter().zip(widths) {
+        let part = egui::Rect::from_min_max(
+            egui::pos2(x, rect.top()),
+            egui::pos2(x + width, rect.bottom()),
+        );
+        x += width;
+        let color = segment_color(segment, palette);
+        match blocks.last_mut() {
+            Some((block, same)) if *same == color => *block = block.union(part),
+            _ => blocks.push((part, color)),
+        }
+        if response
+            .hover_pos()
+            .is_some_and(|p| part.x_range().contains(p.x))
+        {
+            hovered = Some((segment, size));
+            lit = matches!(segment, Segment::Item(_)).then_some(part);
+        }
+    }
+    let last = blocks.len().saturating_sub(1);
+    for (i, (mut block, color)) in blocks.into_iter().enumerate() {
+        if i < last {
+            block.max.x = (block.max.x - 2.0).max(block.min.x + 2.0);
+        }
+        let radius = (block.width() / 2.0).min(BAR_HEIGHT / 2.0);
+        ui.painter().rect_filled(block, radius, color);
+        // L'élément survolé se détache dans le dossier.
+        if let Some(lit) = lit.filter(|_| i == 0) {
+            let part = lit.intersect(block);
+            let radius = (part.width() / 2.0).min(BAR_HEIGHT / 2.0);
+            ui.painter().rect_filled(part, radius, palette.accent_ink);
+        }
+    }
+    if let Some((segment, size)) = hovered {
+        let total: u64 = segments.iter().map(|&(_, size)| size).sum();
+        let name = match segment {
+            Segment::Item(i) => items[i].1.as_str(),
+            Segment::Rest => text::GUI_CHART_OTHERS.get(),
+            Segment::Unscanned => rest,
+            Segment::Free => text::GUI_SUM_FREE_LEGEND.get(),
+        };
+        response.on_hover_text(format!(
+            "{name}{COLON}{} ({})",
+            format_size(size, units),
+            scandisk_core::units::format_percent(size, total)
+        ));
+    }
+    ui.add_space(4.0);
     if let Some(disk) = &disk {
         let state = if disk.network {
             format!(
@@ -2870,10 +3010,7 @@ fn summary_bar(
                 }),
         );
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            let state = ui.label(egui::RichText::new(state).small().weak());
-            state.on_hover_text(disk.mount.to_string_lossy());
-            // À droite de l'état du disque si elle y tient, sinon sur la ligne suivante.
+            ui.spacing_mut().item_spacing = egui::Vec2::new(5.0, 2.0);
             let font = egui::TextStyle::Small.resolve(ui.style());
             let weak = ui.visuals().weak_text_color();
             let legend: Vec<_> = legend
@@ -2886,11 +3023,32 @@ fn summary_bar(
                     };
                     let label = format!("{label} {size}");
                     let galley = ui.painter().layout_no_wrap(label, font.clone(), weak);
-                    (segment_color(segment, items.len(), dark), galley)
+                    (segment_color(segment, palette), galley)
                 })
                 .collect();
-            let gaps = 14.0 * legend.len().saturating_sub(1) as f32;
+            let gaps = 12.0 * legend.len().saturating_sub(1) as f32;
             let labels: f32 = legend.iter().map(|(_, label)| 14.0 + label.size().x).sum();
+            // À droite de l'état du disque si elle y tient, au besoin sans le début de la phrase
+            // (elle reste entière au survol), sinon sur la ligne suivante.
+            let width = |text: &str| {
+                let painter = ui.painter();
+                painter
+                    .layout_no_wrap(text.to_owned(), font.clone(), weak)
+                    .size()
+                    .x
+            };
+            let free = ui.available_width() - gaps - labels - 14.0;
+            let head = format!("{} · ", text::GUI_SUM_DISK.get());
+            let short = state
+                .strip_prefix(&head)
+                .filter(|short| width(&state) > free && width(short) <= free);
+            let mut tip = disk.mount.to_string_lossy().into_owned();
+            if short.is_some() {
+                tip = format!("{state}\n{tip}");
+            }
+            let shown = short.unwrap_or(&state);
+            ui.label(egui::RichText::new(shown).small().weak())
+                .on_hover_text(tip);
             let room = ui.available_size_before_wrap().x - gaps - labels - 1.0;
             if room >= 8.0 {
                 ui.add_space(room);
@@ -2899,7 +3057,7 @@ fn summary_bar(
             }
             for (i, (color, label)) in legend.into_iter().enumerate() {
                 if i > 0 {
-                    ui.add_space(9.0);
+                    ui.add_space(7.0);
                 }
                 let size = egui::Vec2::new(14.0 + label.size().x, label.size().y);
                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -2907,57 +3065,21 @@ fn summary_bar(
                     egui::pos2(rect.left() + 4.5, rect.center().y),
                     egui::Vec2::splat(9.0),
                 );
-                ui.painter().rect_filled(square, 2.0, color);
+                ui.painter().rect_filled(square, 3.0, color);
                 let at = rect.min + egui::vec2(14.0, 0.0);
                 ui.painter().galley(at, label, weak);
             }
         });
-        ui.add_space(2.0);
     }
-    let (rect, response) = ui.allocate_exact_size(
-        egui::Vec2::new(ui.available_width(), BAR_HEIGHT),
-        egui::Sense::hover(),
-    );
-    let painter = ui.painter();
-    painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
-    let widths = segment_widths(&segments, rect.width());
-    let mut hovered = None;
-    let mut x = rect.left();
-    for (i, (&(segment, size), width)) in segments.iter().zip(widths).enumerate() {
-        let part = egui::Rect::from_min_max(
-            egui::pos2(x, rect.top()),
-            egui::pos2(x + width, rect.bottom()),
-        );
-        let (first, last) = (i == 0, i + 1 == segments.len());
-        let corner = egui::CornerRadius {
-            nw: if first { 4 } else { 0 },
-            sw: if first { 4 } else { 0 },
-            ne: if last { 4 } else { 0 },
-            se: if last { 4 } else { 0 },
-        };
-        painter.rect_filled(part, corner, segment_color(segment, items.len(), dark));
-        if response
-            .hover_pos()
-            .is_some_and(|p| part.x_range().contains(p.x))
-        {
-            hovered = Some((segment, size));
-        }
-        x += width;
-    }
-    if let Some((segment, size)) = hovered {
-        let total: u64 = segments.iter().map(|&(_, size)| size).sum();
-        let name = match segment {
-            Segment::Item(i) => items[i].1.as_str(),
-            Segment::Rest => text::GUI_CHART_OTHERS.get(),
-            Segment::Unscanned => rest,
-            Segment::Free => text::GUI_SUM_FREE_LEGEND.get(),
-        };
-        response.on_hover_text(format!(
-            "{name}{COLON}{} ({})",
-            format_size(size, units),
-            scandisk_core::units::format_percent(size, total)
-        ));
-    }
+}
+
+/// Marges de cette pastille, et place de son point.
+const PILL_MARGIN: f32 = 13.0;
+const PILL_DOT: f32 = 14.0;
+const PILL_HEIGHT: f32 = 26.0;
+
+fn warn_ink(ui: &egui::Ui) -> egui::Color32 {
+    Palette::of(ui).warning.ink
 }
 
 /// Texte de la pastille « 3 éléments inaccessibles ».
@@ -2972,8 +3094,34 @@ fn errors_label(errors: u64) -> String {
 /// Largeur de cette pastille, avec sa flèche quand la liste existe.
 fn errors_width(ui: &egui::Ui, session: &Session, errors: u64) -> f32 {
     let listed = session.unread.is_some() && session.job.is_none();
-    let arrow = if listed { 14.0 } else { 0.0 };
-    crate::view::badge_width(ui.painter(), &errors_label(errors)) + arrow
+    let arrow = if listed { 18.0 } else { 0.0 };
+    let label = crate::view::pill_galley(ui.painter(), &errors_label(errors), warn_ink(ui));
+    label.size().x + 2.0 * PILL_MARGIN + PILL_DOT + arrow
+}
+
+/// Bandeau sous le titre de la page.
+pub(crate) fn banner_panel(ui: &mut egui::Ui, name: &'static str, add: impl FnOnce(&mut egui::Ui)) {
+    let side = page_margin(ui.ctx()).x as i8;
+    let frame = egui::Frame::new()
+        .fill(ui.visuals().panel_fill)
+        .inner_margin(egui::Margin {
+            left: side,
+            right: side,
+            top: 0,
+            bottom: GAP as i8,
+        });
+    egui::Panel::top(name)
+        .show_separator_line(false)
+        .frame(frame)
+        .show(ui, add);
+}
+
+/// Bandeau d'information ou de mise à jour, sur fond bleu pâle.
+pub(crate) fn news(palette: &Palette) -> egui::Frame {
+    egui::Frame::new()
+        .fill(palette.accent_soft)
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(14, 8))
 }
 
 /// Pastille « 3 éléments inaccessibles », et leur liste quand on la choisit.
@@ -2991,16 +3139,35 @@ fn errors_button(
     } else {
         egui::Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(egui::Vec2::new(width, 20.0), sense);
-    let tone = crate::view::Tone::Warning;
-    crate::view::wide_badge(ui.painter(), rect, &label, tone, ui.visuals());
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::new(width, PILL_HEIGHT), sense);
+    let tint = &Palette::of(ui).warning;
+    let stroke = egui::Stroke::new(1.0, tint.line);
+    let middle = rect.center().y;
+    let galley = crate::view::pill_galley(ui.painter(), &label, tint.ink);
+    let text_at = egui::pos2(
+        rect.left() + PILL_MARGIN + PILL_DOT,
+        middle - galley.size().y / 2.0,
+    );
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        PILL_HEIGHT / 2.0,
+        tint.background,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    let dot = egui::pos2(rect.left() + PILL_MARGIN + 3.0, middle);
+    painter.circle_filled(dot, 4.0, tint.strong);
+    painter.galley(text_at, galley, tint.ink);
     session.errors_rect = rect;
     if !listed {
         return;
     }
-    let center = egui::pos2(rect.right() - 12.0, rect.center().y);
-    let color = tone.ink(ui.visuals());
-    ui.painter().add(crate::view::triangle(center, true, color));
+    let x = rect.right() - 17.0;
+    let chevron =
+        [(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)].map(|(dx, dy)| egui::pos2(x + dx, middle + dy));
+    ui.painter()
+        .line(chevron.to_vec(), egui::Stroke::new(1.5, tint.ink));
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     // Ouverte à la souris aussi, la liste est la suite de Tab.
     if response.clicked() {
@@ -3015,7 +3182,7 @@ fn errors_button(
         .show(|ui| {
             ui.set_width(ERRORS_WIDTH);
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(&label).strong());
+                ui.label(egui::RichText::new(&label).semibold());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if icons::icon_button(ui, Icon::Close, text::GUI_DISMISS.get()).clicked() {
                         ui.close();
@@ -3246,7 +3413,7 @@ fn recheck_notice(ui: &mut egui::Ui, outcome: Option<Recheck>) -> bool {
         Some(Recheck::Unreadable) => text::DUP_RECHECK_UNREADABLE.get(),
     };
     let color = ui.visuals().error_fg_color;
-    ui.label(egui::RichText::new(warning).strong().color(color));
+    ui.label(egui::RichText::new(warning).medium().color(color));
     ui.add_space(6.0);
     true
 }
@@ -3308,6 +3475,8 @@ mod tests {
                 time: 0.0,
                 size: Vec2::new(1200.0, 800.0),
             };
+            // Les polices et les tailles du logiciel, comme dans la vraie fenêtre.
+            style::apply(&h.ctx);
             h.wait_idle();
             h
         }
@@ -5203,17 +5372,17 @@ mod tests {
     #[test]
     fn sidebar_names_follow_the_choice_made_with_its_button() {
         let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
-        assert_eq!(sidebar::width(1100.0, None), sidebar::WIDTH);
-        assert_eq!(sidebar::width(1099.0, None), sidebar::COMPACT_WIDTH);
+        assert_eq!(sidebar::width(1060.0, None), sidebar::WIDTH);
+        assert_eq!(sidebar::width(1059.0, None), sidebar::COMPACT_WIDTH);
         let dir = sample_dir("barre-choix");
         let mut h = Harness::new(&dir);
         h.size = Vec2::new(1100.0, 700.0);
         h.frame(vec![]);
         assert!(h.text_center("Âge des fichiers").is_some());
-        h.click(Pos2::new(202.0, 20.0), PointerButton::Primary);
+        h.click(Pos2::new(178.0, 35.0), PointerButton::Primary);
         assert_eq!(h.app.prefs.sidebar_names, Some(false));
         assert!(h.text_center("Âge des fichiers").is_none());
-        h.click(Pos2::new(26.0, 24.0), PointerButton::Primary);
+        h.click(Pos2::new(32.0, 74.0), PointerButton::Primary);
         assert_eq!(h.app.prefs.sidebar_names, Some(true));
         h.size = Vec2::new(900.0, 570.0);
         h.frame(vec![]);
@@ -5414,7 +5583,6 @@ mod tests {
         for language in scandisk_core::lang::Lang::ALL {
             let _lang = scandisk_core::lang::scoped(language);
             let mut h = Harness::new(&dir);
-            style::apply(&h.ctx);
             h.size = Vec2::new(900.0, 570.0);
             h.app.session.as_mut().expect("session").show_treemap = true;
             let long = {
@@ -5468,7 +5636,6 @@ mod tests {
         let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
         let dir = sample_dir("pourcentage");
         let mut h = Harness::new(&dir);
-        style::apply(&h.ctx);
         h.size = Vec2::new(760.0, 420.0);
         h.app.prefs.sidebar_names = Some(true);
         for _ in 0..4 {
@@ -5501,7 +5668,6 @@ mod tests {
         let dir = sample_dir("graphique-dessous");
         for names in [false, true] {
             let mut h = Harness::new(&dir);
-            style::apply(&h.ctx);
             h.size = Vec2::new(760.0, 420.0) / 1.5;
             h.app.prefs.sidebar_names = Some(names);
             assert!(h.session().show_chart);
@@ -5558,7 +5724,6 @@ mod tests {
         fs::create_dir_all(&deep).expect("création");
         fs::write(deep.join("fin.bin"), [1u8; 5000]).expect("écriture");
         let mut h = Harness::new(&dir);
-        style::apply(&h.ctx);
         h.size = Vec2::new(760.0, 700.0);
         h.app.prefs.sidebar_names = Some(true);
         let folder = h.id_of("niveau-11");
@@ -5785,7 +5950,6 @@ mod tests {
         let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
         let dir = sample_dir("petits-reglages");
         let mut h = Harness::new(&dir);
-        style::apply(&h.ctx);
         h.frame(vec![]);
         let settings = h.text_center(text::GUI_TB_SETTINGS.get()).expect("bouton");
         h.click(settings, PointerButton::Primary);

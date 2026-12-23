@@ -12,11 +12,15 @@ use scandisk_core::text::{self, COLON};
 use scandisk_core::{NodeFlags, NodeId, Tree, format_size};
 
 use super::{ExportKind, ScanDiskApp, chart_folder};
+use crate::fonts::Weighted;
 use crate::icons::{self, Icon};
+use crate::palette::Palette;
+use crate::widgets::{card, checkbox, field, gauge};
 use crate::{actions, format, style};
 
 /// Largeur du formulaire, et largeurs de l'aperçu placé à sa droite.
-const FORM_WIDTH: f32 = 520.0;
+const FORM_WIDTH: f32 = 540.0;
+const FORM_MIN_WIDTH: f32 = 440.0;
 const PREVIEW_MIN_WIDTH: f32 = 340.0;
 const PREVIEW_MAX_WIDTH: f32 = 520.0;
 /// Espace entre deux champs côte à côte, et entre deux groupes de champs.
@@ -83,16 +87,9 @@ fn left() -> Layout {
 /// Barre de proportion fine (aperçu).
 fn thin_bar(ui: &mut egui::Ui, width: f32, fraction: f32, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW), Sense::hover());
-    let bar = egui::Rect::from_center_size(rect.center(), Vec2::new(width, 4.0));
-    let painter = ui.painter();
-    painter.rect_filled(bar, 2.0, ui.visuals().faint_bg_color);
-    if fraction > 0.0 {
-        let filled = egui::Rect::from_min_size(
-            bar.min,
-            Vec2::new(bar.width() * fraction.clamp(0.02, 1.0), bar.height()),
-        );
-        painter.rect_filled(filled, 2.0, color);
-    }
+    let bar = egui::Rect::from_center_size(rect.center(), Vec2::new(width, 6.0));
+    let track = Palette::of(ui).gauge_track;
+    gauge(ui.painter(), bar, fraction, color, track);
 }
 
 fn fraction(part: u64, whole: u64) -> f32 {
@@ -151,33 +148,49 @@ impl ReportPreview {
 
 impl ScanDiskApp {
     pub(super) fn reports_screen(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(GAP);
-        let wide = ui.available_width() >= FORM_WIDTH + 3.0 * GAP + PREVIEW_MIN_WIDTH;
+        let inside = egui::Margin::same(18);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if wide {
-                    ui.horizontal_top(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(FORM_WIDTH);
-                            self.report_form(ui);
-                            self.recent_reports(ui);
+                // L'ombre des cartes n'est pas coupée.
+                egui::Frame::new().inner_margin(2).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    let width = ui.available_width();
+                    let form = |ui: &mut egui::Ui, app: &mut ScanDiskApp| {
+                        card(ui).inner_margin(inside).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            app.report_form(ui);
                         });
-                        ui.add_space(2.0 * GAP);
-                        ui.vertical(|ui| {
-                            ui.set_width((ui.available_width() - GAP).min(PREVIEW_MAX_WIDTH));
-                            self.report_preview(ui);
+                    };
+                    let recent = |ui: &mut egui::Ui, app: &mut ScanDiskApp| {
+                        ui.add_space(GAP - ui.spacing().item_spacing.y);
+                        card(ui).inner_margin(inside).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            app.recent_reports(ui);
                         });
-                    });
-                } else {
-                    ui.vertical(|ui| {
-                        ui.set_width((ui.available_width() - GAP).min(FORM_WIDTH));
-                        self.report_form(ui);
-                        ui.add_space(2.0 * GAP);
+                    };
+                    if width >= FORM_MIN_WIDTH + GAP + PREVIEW_MIN_WIDTH {
+                        let left = (width - GAP - PREVIEW_MIN_WIDTH)
+                            .max((width - GAP) * 0.56)
+                            .min(FORM_WIDTH);
+                        ui.horizontal_top(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(left);
+                                form(ui, self);
+                                recent(ui, self);
+                            });
+                            ui.vertical(|ui| {
+                                ui.set_width(ui.available_width().min(PREVIEW_MAX_WIDTH));
+                                self.report_preview(ui);
+                            });
+                        });
+                    } else {
+                        form(ui, self);
+                        ui.add_space(GAP - ui.spacing().item_spacing.y);
                         self.report_preview(ui);
-                        self.recent_reports(ui);
-                    });
-                }
+                        recent(ui, self);
+                    }
+                });
             });
     }
 
@@ -202,11 +215,10 @@ impl ScanDiskApp {
             ui.vertical(|ui| {
                 ui.set_width(half);
                 field_label(ui, text::GUI_REPORT_CLIENT.get());
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.report_client)
-                        .hint_text(text::GUI_REPORT_CLIENT_HINT.get())
-                        .desired_width(half),
-                );
+                let client = egui::TextEdit::singleline(&mut self.report_client)
+                    .hint_text(text::GUI_REPORT_CLIENT_HINT.get())
+                    .desired_width(half);
+                ui.add(field(client));
             });
             ui.vertical(|ui| {
                 ui.set_width(half);
@@ -215,13 +227,17 @@ impl ScanDiskApp {
                     .as_ref()
                     .map(|m| format!("{} · {}", m.computer_label(), m.session_label()))
                     .unwrap_or_default();
+                let size = Vec2::new(half, 34.0);
                 let field = egui::Frame::new()
-                    .fill(ui.visuals().faint_bg_color)
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .fill(Palette::of(ui).hover)
+                    .corner_radius(7)
+                    .inner_margin(egui::Margin::symmetric(10, 0))
                     .show(ui, |ui| {
-                        ui.set_width(half - 12.0);
-                        ui.add(egui::Label::new(shown).truncate());
+                        let inside = size - Vec2::new(20.0, 0.0);
+                        ui.allocate_ui_with_layout(inside, left(), |ui| {
+                            ui.set_min_size(inside);
+                            ui.add(egui::Label::new(shown).truncate());
+                        });
                     })
                     .response;
                 if let Some(machine) = &machine {
@@ -237,18 +253,21 @@ impl ScanDiskApp {
 
         ui.add_space(GAP);
         field_label(ui, text::GUI_REPORT_FORMAT.get());
-        egui::Frame::new()
-            .fill(ui.visuals().faint_bg_color)
-            .corner_radius(6)
-            .inner_margin(egui::Margin::same(2))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    for (kind, label) in FORMATS {
-                        ui.selectable_value(&mut self.report_format, kind, label.get());
-                    }
-                });
-            });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (kind, label) in FORMATS {
+                let icon = match kind {
+                    ExportKind::Html => Icon::Globe,
+                    ExportKind::Csv => Icon::Table,
+                    ExportKind::Json => Icon::Code,
+                    ExportKind::Pdf | ExportKind::Snapshot => Icon::Report,
+                };
+                let chosen = self.report_format == kind;
+                if icons::selectable(ui, chosen, icon, label.get()).clicked() {
+                    self.report_format = kind;
+                }
+            }
+        });
 
         ui.add_space(GAP);
         ui.horizontal_top(|ui| {
@@ -304,13 +323,11 @@ impl ScanDiskApp {
                     })
                     .response
                     .on_hover_text(text::GUI_EXPORT_LEVELS_HINT.get());
-                ui.add_enabled(
-                    self.export_listing.full,
-                    egui::Checkbox::new(
-                        &mut self.export_listing.files,
-                        text::GUI_EXPORT_WITH_FILES.get(),
-                    ),
-                );
+                ui.add_space(4.0);
+                ui.add_enabled_ui(self.export_listing.full, |ui| {
+                    let label = text::GUI_EXPORT_WITH_FILES.get();
+                    checkbox(ui, &mut self.export_listing.files, label);
+                });
             });
         });
 
@@ -321,11 +338,12 @@ impl ScanDiskApp {
         } else {
             text::GUI_REPORT_GENERATE.get()
         };
-        let button =
-            egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(style::ACCENT);
         let mut generate = false;
         ui.horizontal(|ui| {
-            generate = ui.add_enabled(enabled, button).clicked();
+            generate = ui
+                .add_enabled_ui(enabled, |ui| icons::primary(ui, None, label))
+                .inner
+                .clicked();
             if let Some(dir) = self.prefs.recent_reports.first().and_then(|p| p.parent()) {
                 ui.add(
                     egui::Label::new(
@@ -350,8 +368,8 @@ impl ScanDiskApp {
     /// Rapports produits récemment (ceux qui existent encore) : ouvrir, ou afficher dans
     /// le gestionnaire de fichiers.
     fn recent_reports(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(2.0 * GAP);
-        ui.label(RichText::new(text::GUI_REPORT_RECENT.get()).strong());
+        let title = RichText::new(text::GUI_REPORT_RECENT.get());
+        ui.label(title.size(style::SECTION_SIZE).semibold());
         ui.add_space(4.0);
         let reports: Vec<(PathBuf, Option<i64>)> = self
             .prefs
@@ -372,7 +390,7 @@ impl ScanDiskApp {
         let width = ui.available_width();
         let name_w = (width * 0.48).floor();
         let date_w = 96.0;
-        let reveal_w = icons::SIZE + 12.0;
+        let reveal_w = icons::BUTTON;
         let folder_w = (width - name_w - date_w - reveal_w - 3.0 * 8.0).max(40.0);
         ui.horizontal(|ui| {
             for (title, w) in [
@@ -444,12 +462,9 @@ impl ScanDiskApp {
         let client = self.report_client.trim().to_string();
         let scope = self.export_scope().unwrap_or(NodeId::ROOT);
         let busy = self.busy();
-        let visuals = ui.visuals().clone();
-        egui::Frame::new()
-            .fill(visuals.extreme_bg_color)
-            .stroke(visuals.widgets.noninteractive.bg_stroke)
-            .corner_radius(8)
-            .inner_margin(egui::Margin::same(16))
+        let palette = Palette::of(ui);
+        card(ui)
+            .inner_margin(egui::Margin::same(18))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let Some(session) = self.session.as_mut() else {
@@ -496,7 +511,7 @@ impl ScanDiskApp {
                 ui.label(
                     RichText::new(text::REPORT_TITLE.get())
                         .size(style::KEY_SIZE - 3.0)
-                        .strong(),
+                        .semibold(),
                 );
                 ui.add(egui::Label::new(RichText::new(&preview.path).strong()).truncate());
                 let line = format!(
@@ -514,11 +529,11 @@ impl ScanDiskApp {
                     let bar =
                         egui::Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 6.0));
                     let painter = ui.painter();
-                    painter.rect_filled(bar, 3.0, visuals.faint_bg_color);
+                    painter.rect_filled(bar, 3.0, palette.gauge_track);
                     let used = space.total.saturating_sub(space.free);
                     let used_w = bar.width() * fraction(used, space.total);
                     let analysed_w = bar.width() * fraction(preview.total.min(used), space.total);
-                    let color = style::usage_color(fraction(used, space.total));
+                    let color = palette.usage(fraction(used, space.total));
                     painter.rect_filled(
                         egui::Rect::from_min_size(bar.min, Vec2::new(used_w, bar.height())),
                         3.0,
@@ -564,7 +579,7 @@ impl ScanDiskApp {
                 }
                 section(ui, text::GUI_REPORT_PREVIEW_FOLDERS.get());
                 for (name, part) in &preview.folders {
-                    row(ui, name, *part, style::ACCENT);
+                    row(ui, name, *part, palette.gauge);
                 }
                 if matches!(format, ExportKind::Pdf | ExportKind::Html) {
                     if !preview.types.is_empty() {

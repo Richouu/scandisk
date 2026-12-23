@@ -11,7 +11,8 @@ Summary(fr):    Analyse de l'occupation disque : arborescence, carte, types, dou
 
 # ScanDisk est sous GPL-3.0-or-later. Licences des crates embarquées (détail par crate dans
 # LICENSE.dependencies) : quand une crate offre un choix « A OR B », MIT ou Apache-2.0 sont
-# retenus. Polices d'egui embarquées : Ubuntu Font Licence, OFL-1.1 (emoji), MIT (Hack).
+# retenus. Polices embarquées : Inter (OFL-1.1) et Phosphor (MIT) ; celles d'egui : Ubuntu Font
+# Licence, OFL-1.1 (emoji), MIT (Hack).
 # rpmlint signale Ubuntu-font-1.0 (identifiant SPDX exact) comme absent de la liste Fedora :
 # gardé, puisque la police est bien embarquée.
 License:        GPL-3.0-or-later AND Apache-2.0 AND MIT AND Unicode-3.0 AND BSD-3-Clause AND BSD-2-Clause AND Zlib AND ISC AND BSL-1.0 AND MPL-2.0 AND OFL-1.1 AND Ubuntu-font-1.0 AND CC0-1.0

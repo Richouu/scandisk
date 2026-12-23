@@ -15,28 +15,35 @@ use scandisk_core::units::format_percent;
 use scandisk_core::{NodeFlags, NodeId, Tree, UnitSystem, format_size, text};
 
 use crate::file_list::row_background;
+use crate::fonts::Weight;
 use crate::format;
 use crate::icons::{self, Icon};
+use crate::palette::Palette;
 use crate::style;
-use crate::widgets::{elide, item_menu};
+use crate::widgets::{elide, gauge, item_menu};
 use scandisk_core::categories::category_of;
 
 /// Hauteur d'une ligne, en points.
-pub(crate) const ROW_HEIGHT: f32 = 24.0;
+pub(crate) const ROW_HEIGHT: f32 = 27.0;
+/// Hauteur de l'en-tête d'un tableau.
+pub(crate) const HEADER_HEIGHT: f32 = 35.0;
 /// Décalage par niveau de profondeur.
 pub(crate) const INDENT: f32 = 16.0;
 /// Pendant un scan, fréquence de reconstruction des lignes (les tailles changent).
 const LIVE_REBUILD: Duration = Duration::from_millis(400);
 /// Largeur minimale de la colonne « Nom ».
 const NAME_MIN_WIDTH: f32 = 160.0;
+/// Largeur du nom en dessous de laquelle la barre du pourcentage raccourcit : « Téléchargements »
+/// reste entier.
+const NAME_WHOLE: f32 = 180.0;
 /// Colonne du pourcentage quand la place manque : sa barre est plus courte.
-const PERCENT_NARROW: f32 = 98.0;
+const PERCENT_NARROW: f32 = 112.0;
 /// La même sans sa barre : la valeur et le tri restent là dans la plus petite fenêtre.
 const PERCENT_LEAST: f32 = 64.0;
 /// Largeur du tableau réduit à un nom court, à la taille et au pourcentage.
 pub(crate) const TABLE_MIN: f32 = 120.0 + 92.0 + PERCENT_LEAST;
 /// Largeur du nom quand même `TABLE_MIN` ne tient pas.
-const NAME_LEAST: f32 = 60.0;
+const NAME_LEAST: f32 = 38.0;
 
 /// Colonnes du tableau, dans l'ordre d'affichage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +63,7 @@ const COLUMNS: [(Column, &text::Tr, f32); 8] = [
     (Column::Size, &text::GUI_COL_SIZE, 92.0),
     (Column::Allocated, &text::GUI_COL_ALLOCATED, 92.0),
     (Column::Online, &text::GUI_COL_ONLINE, 92.0),
-    (Column::Percent, &text::GUI_COL_PERCENT, 130.0),
+    (Column::Percent, &text::GUI_COL_PERCENT, 136.0),
     (Column::Files, &text::GUI_COL_FILES, 82.0),
     (Column::Dirs, &text::GUI_COL_DIRS, 76.0),
     (Column::Modified, &text::GUI_COL_MODIFIED, 112.0),
@@ -526,9 +533,10 @@ impl TreeView {
 
     fn header(&mut self, ui: &mut egui::Ui, widths: &[f32; 8]) {
         let (rect, _) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width(), ROW_HEIGHT + 2.0),
+            Vec2::new(ui.available_width(), HEADER_HEIGHT),
             Sense::hover(),
         );
+        ui.add_space(4.0);
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals().clone();
         painter.hline(
@@ -536,7 +544,6 @@ impl TreeView {
             rect.bottom() - 0.5,
             visuals.widgets.noninteractive.bg_stroke,
         );
-        let font = FontId::proportional(style::BODY_SIZE);
         let mut x = rect.left();
         for (i, (column, label, _)) in COLUMNS.iter().enumerate() {
             if widths[i] == 0.0 {
@@ -554,7 +561,8 @@ impl TreeView {
                 label = "%";
             }
             if response.hovered() {
-                painter.rect_filled(cell, 0.0, visuals.widgets.hovered.weak_bg_fill);
+                let lit = cell.shrink2(Vec2::new(0.0, 4.0));
+                painter.rect_filled(lit, 6.0, visuals.widgets.hovered.weak_bg_fill);
             }
             if response.clicked() {
                 self.set_sort(*column);
@@ -574,15 +582,15 @@ impl TreeView {
                     Align2::RIGHT_CENTER,
                 )
             };
-            let color = if sorted {
-                visuals.strong_text_color()
+            let (color, weight) = if sorted {
+                (visuals.text_color(), Weight::SemiBold)
             } else {
-                visuals.weak_text_color()
+                (visuals.weak_text_color(), Weight::Medium)
             };
-            let text_rect =
-                painter
-                    .with_clip_rect(cell)
-                    .text(pos, align, label, font.clone(), color);
+            let font = weight.font(style::SMALL_SIZE);
+            let text_rect = painter
+                .with_clip_rect(cell)
+                .text(pos, align, label, font, color);
             if sorted {
                 let x = if *column == Column::Name {
                     text_rect.right() + 10.0
@@ -618,14 +626,19 @@ impl TreeView {
         let painter = ui.painter_at(rect);
         let selected = self.selected == Some(row.id);
         row_background(&painter, rect, selected, response.hovered(), &visuals);
-        let color = if selected {
-            visuals.selection.stroke.color
-        } else if left_out(node.flags) {
-            visuals.weak_text_color()
+        let palette = Palette::from(&visuals);
+        let muted = visuals.weak_text_color();
+        let color = if left_out(node.flags) && !selected {
+            muted
         } else {
             visuals.text_color()
         };
         let font = FontId::proportional(style::BODY_SIZE);
+        let name_font = if selected {
+            Weight::Medium.font(style::BODY_SIZE)
+        } else {
+            font.clone()
+        };
 
         // Colonne « Nom » : indentation, triangle, icône, nom et pastilles.
         let name_cell = Rect::from_min_size(rect.min, Vec2::new(widths[0], rect.height()));
@@ -646,7 +659,7 @@ impl TreeView {
         let (icon, icon_color) = if node.flags.contains(NodeFlags::LINK) {
             (Icon::Link, ui.visuals().weak_text_color())
         } else if node.is_dir() {
-            (Icon::Folder, style::ACCENT)
+            (Icon::Folder, palette.accent_ink)
         } else {
             (
                 icons::category(category_of(tree, row.id)),
@@ -685,8 +698,8 @@ impl TreeView {
         let name_rect = name_painter.text(
             Pos2::new(text_x + 22.0, rect.center().y),
             Align2::LEFT_CENTER,
-            elide(&name_painter, &name, &font, room),
-            font.clone(),
+            elide(&name_painter, &name, &name_font, room),
+            name_font,
             color,
         );
         let mut badge_x = name_rect.right() + 8.0;
@@ -739,8 +752,8 @@ impl TreeView {
                         cell,
                         opts.basis.of(node),
                         parent_size,
-                        &visuals,
-                        style::ACCENT,
+                        palette,
+                        palette.gauge,
                     );
                     format_percent(opts.basis.of(node), parent_size)
                 }
@@ -761,8 +774,10 @@ impl TreeView {
                 Column::Online => online_of(&self.online, row.id) == 0,
                 _ => unread,
             };
-            let cell_color = if empty && !selected {
-                visuals.weak_text_color()
+            // La taille d'abord : les autres valeurs sont plus discrètes.
+            let quiet = !matches!(column, Column::Size | Column::Allocated);
+            let cell_color = if (empty || quiet) && !selected {
+                muted
             } else {
                 color
             };
@@ -925,7 +940,7 @@ fn uninstall_menu(ui: &mut egui::Ui, programs: &[(usize, String)], actions: &mut
     ui.separator();
     if let [(index, name)] = programs {
         let label = text::UNINSTALL_NAMED.fill(name);
-        if icons::button(ui, Icon::Blocks, label).clicked() {
+        if icons::button(ui, Icon::Package, label).clicked() {
             actions.push(ViewAction::Uninstall(*index));
             ui.close();
         }
@@ -979,13 +994,13 @@ pub(crate) fn column_widths(available: f32, online: bool) -> [f32; 8] {
     }
     // Place insuffisante : barre du pourcentage plus courte, puis dates et « En ligne »
     // masquées, puis pourcentage sans barre.
-    for (column, width) in [
-        (Column::Percent, PERCENT_NARROW),
-        (Column::Modified, 0.0),
-        (Column::Online, 0.0),
-        (Column::Percent, PERCENT_LEAST),
+    for (column, width, name) in [
+        (Column::Percent, PERCENT_NARROW, NAME_WHOLE),
+        (Column::Modified, 0.0, NAME_MIN_WIDTH),
+        (Column::Online, 0.0, NAME_MIN_WIDTH),
+        (Column::Percent, PERCENT_LEAST, NAME_MIN_WIDTH),
     ] {
-        if available - widths.iter().sum::<f32>() < NAME_MIN_WIDTH {
+        if available - widths.iter().sum::<f32>() < name {
             widths[column as usize] = width;
         }
     }
@@ -1043,28 +1058,24 @@ pub(crate) fn percent_bar(
     cell: Rect,
     part: u64,
     whole: u64,
-    visuals: &egui::Visuals,
+    palette: &Palette,
     fill: Color32,
 ) {
-    // Barre fine à gauche, texte du pourcentage à droite (voir `PERCENT_TEXT_WIDTH`) :
-    // le texte ne se superpose jamais à la barre.
+    // Barre à gauche, texte du pourcentage à droite (voir `PERCENT_TEXT_WIDTH`) : ils ne se
+    // superposent jamais.
     let bar = Rect::from_min_max(
-        Pos2::new(cell.left() + 8.0, cell.center().y - 2.0),
-        Pos2::new(cell.right() - PERCENT_TEXT_WIDTH, cell.center().y + 2.0),
+        Pos2::new(cell.left() + 3.0, cell.center().y - 3.0),
+        Pos2::new(cell.right() - PERCENT_TEXT_WIDTH, cell.center().y + 3.0),
     );
     if bar.width() <= 0.0 {
         return;
     }
-    painter.rect_filled(bar, 2.0, visuals.extreme_bg_color);
     let fraction = if whole == 0 {
         0.0
     } else {
         (part as f64 / whole as f64).clamp(0.0, 1.0) as f32
     };
-    if fraction > 0.0 {
-        let filled = Rect::from_min_size(bar.min, Vec2::new(bar.width() * fraction, bar.height()));
-        painter.rect_filled(filled, 2.0, fill);
-    }
+    gauge(painter, bar, fraction, fill, palette.gauge_track);
 }
 
 /// Teinte d'une pastille : neutre, information ou alerte modérée.
@@ -1076,22 +1087,24 @@ pub(crate) enum Tone {
 }
 
 impl Tone {
-    fn color(self, visuals: &egui::Visuals) -> Color32 {
+    /// Fond, trait, point et texte de la pastille.
+    fn colors(self, visuals: &egui::Visuals) -> [Color32; 4] {
+        let palette = Palette::from(visuals);
         match self {
-            Tone::Neutral => visuals.weak_text_color(),
-            Tone::Info => style::ACCENT,
-            Tone::Warning => style::WARNING,
+            Tone::Neutral => [palette.hover, palette.line, palette.neutral, palette.muted],
+            Tone::Info => {
+                let soft = palette.accent_soft;
+                [soft, soft, palette.accent, palette.accent_ink]
+            }
+            Tone::Warning => {
+                let tint = &palette.warning;
+                [tint.background, tint.line, tint.strong, tint.ink]
+            }
         }
     }
 
-    /// Texte un peu plus foncé (clair) ou plus clair (sombre) que la teinte, pour le contraste.
     pub(crate) fn ink(self, visuals: &egui::Visuals) -> Color32 {
-        let color = self.color(visuals);
-        if visuals.dark_mode {
-            color.lerp_to_gamma(Color32::WHITE, 0.35)
-        } else {
-            color.lerp_to_gamma(Color32::BLACK, 0.3)
-        }
+        self.colors(visuals)[3]
     }
 }
 
@@ -1174,15 +1187,29 @@ pub(crate) fn wide_badge(
     tone: Tone,
     visuals: &egui::Visuals,
 ) {
-    let (color, ink) = (tone.color(visuals), tone.ink(visuals));
+    let [fill, line, color, ink] = tone.colors(visuals);
     let galley = badge_galley(painter, label, ink);
-    painter.rect_filled(rect, 10.0, style::translucent(color, 36));
+    let stroke = Stroke::new(1.0, line);
+    painter.rect(rect, 10.0, fill, stroke, egui::StrokeKind::Inside);
     painter.circle_filled(Pos2::new(rect.left() + 9.0, rect.center().y), 3.0, color);
     painter.galley(
         Pos2::new(rect.left() + 16.0, rect.center().y - galley.size().y / 2.0),
         galley,
         ink,
     );
+}
+
+/// Texte de la pastille « 3 éléments inaccessibles ».
+pub(crate) fn pill_galley(
+    painter: &egui::Painter,
+    label: &str,
+    ink: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    painter.layout_no_wrap(
+        label.to_owned(),
+        Weight::Medium.font(style::SMALL_SIZE),
+        ink,
+    )
 }
 
 /// Largeur d'une pastille en plus de son texte (point coloré et marges).
@@ -1208,7 +1235,7 @@ pub(crate) fn badge_width(painter: &egui::Painter, label: &str) -> f32 {
 }
 
 /// Place réservée au texte du pourcentage, à droite de sa barre.
-pub(crate) const PERCENT_TEXT_WIDTH: f32 = 62.0;
+pub(crate) const PERCENT_TEXT_WIDTH: f32 = 72.0;
 
 /// États vides : taille de l'icône, largeur maximale du texte, hauteur minimale et
 /// maximale de la zone.
@@ -1246,12 +1273,13 @@ pub(crate) fn paint_empty(
 ) {
     let width = (rect.width() - 16.0).clamp(0.0, EMPTY_TEXT_WIDTH);
     let centered = |text: &str, size: f32, color: Color32| {
-        let mut job = egui::text::LayoutJob::simple(
-            text.to_owned(),
-            FontId::proportional(size),
-            color,
-            width,
-        );
+        let weight = if size > style::BODY_SIZE {
+            Weight::Medium
+        } else {
+            Weight::Regular
+        };
+        let mut job =
+            egui::text::LayoutJob::simple(text.to_owned(), weight.font(size), color, width);
         job.halign = egui::Align::Center;
         painter.layout_job(job)
     };
@@ -1553,7 +1581,10 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| match &clipped.shape {
-                    Shape::Text(text) => Some(text.galley.rect.translate(text.pos.to_vec2())),
+                    // L'icône est un caractère seul.
+                    Shape::Text(text) if text.galley.text().chars().count() > 1 => {
+                        Some(text.galley.rect.translate(text.pos.to_vec2()))
+                    }
                     _ => None,
                 })
                 .collect();

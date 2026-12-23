@@ -596,6 +596,13 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 - **Dossier et disque** : le résumé distingue le dossier analysé et l'espace du lecteur. Dans la barre du disque, un dossier non vide garde au moins 4 points de large.
 - **Âge des fichiers** : la tranche datée la plus ancienne qui contient des fichiers est choisie à l'ouverture, tant que personne n'en a choisi une autre.
 
+## 2026-12-23 — 0.6.0, présentation commune
+
+- **Même présentation que les autres logiciels de la suite** (choix de l'auteur) : barre latérale bleu nuit en clair comme en sombre, police Inter, contenu dans des cartes arrondies, un seul bouton bleu plein par zone. L'organisation des écrans, les fonctions et les raccourcis ne changent pas.
+- **Couleurs** (`palette.rs`) : le même bleu pour les boutons, la sélection et les graphiques. Le rose de ScanDisk ne sert qu'au logo et à l'icône de la page ouverte. L'orange et le rouge restent réservés aux alertes. Les couleurs des types de fichiers ne changent pas : elles servent aussi dans les rapports.
+- **Polices embarquées** (`fonts/`) : Inter (OFL-1.1), en trois graisses tirées d'un seul fichier variable, et les icônes Phosphor (MIT), qui remplacent celles tracées au `Painter`. Les fichiers sont réduits aux caractères utiles. Les chiffres d'Inter y ont tous la même largeur. Les polices d'egui prennent le relais pour les caractères absents d'Inter. Les textes des licences sont dans `LICENSE.dependencies` ou à côté de la licence de ScanDisk.
+- **Boutons du haut** : quand la place manque, les noms disparaissent un par un (graphique, réglages, rapport, administrateur, analyse) ; l'icône reste, avec le nom au survol. Aucun bouton n'est retiré.
+
 ## Pistes pour une prochaine version
 
 - **Parcours Windows sans droits administrateur plus rapide** (demandé le 2026-11-16, reporté par l'utilisateur). Aujourd'hui, chaque fichier est ouvert (`CreateFileW`) pour lire son identité (liens durs) et sa taille compressée (WOF) : c'est l'essentiel du temps, environ 60 000 éléments/s dans la VM. Piste : énumérer chaque dossier par `GetFileInformationByHandleEx(FileIdExtdDirectoryInfo)` ou `NtQueryDirectoryFile`. On obtient en une fois l'identité (dédoublonnage des liens durs par un ensemble d'identifiants, sans nombre de liens), la taille logique, la taille allouée et les attributs. Il ne faudrait ouvrir un fichier qu'en cas de doute (compressé, creux, point d'analyse, taille allouée nulle pour une taille logique non nulle). Risque : le pilote WOF masque les fichiers compressés dans l'énumération. À valider fichier par fichier contre `GetCompressedFileSizeW` sur System32 et les cas de test (`run-tests.ps1`, section « Cohérence de la taille allouée ») avant de l'activer.

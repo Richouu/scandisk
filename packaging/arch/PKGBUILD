@@ -57,4 +57,5 @@ package() {
     install -Dm644 packaging/linux/$id.xml "$pkgdir/usr/share/mime/packages/$id.xml"
     install -Dm644 packaging/linux/$id.metainfo.xml "$pkgdir/usr/share/metainfo/$id.metainfo.xml"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 crates/scandisk-gui/fonts/*-LICENSE.txt -t "$pkgdir/usr/share/licenses/$pkgname/"
 }

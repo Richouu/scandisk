@@ -292,6 +292,11 @@ pub static GUI_WHOLE_SYSTEM_HINT: Tr = Tr::new(
     "Cette analyse n'inclut pas les autres disques, les autres partitions ni les emplacements réseau.",
     "This scan does not include other disks, other partitions, or network locations.",
 );
+/// La même, quand l'analyse traverse les points de montage.
+pub static GUI_WHOLE_SYSTEM_CROSS_HINT: Tr = Tr::new(
+    "Cette analyse inclut les autres disques et partitions montés, sauf dans /run (clés USB, par exemple). Elle n'inclut pas les emplacements réseau.",
+    "This scan includes other mounted disks and partitions, except under /run (USB drives, for example). It does not include network locations.",
+);
 pub static GUI_HOME_REFRESH: Tr = Tr::new("Actualiser", "Refresh");
 pub static GUI_HOME_LOADING: Tr = Tr::new("Recherche des lecteurs…", "Looking for drives…");
 pub static GUI_HOME_NONE: Tr = Tr::new(

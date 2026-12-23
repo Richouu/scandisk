@@ -92,6 +92,8 @@ for package in sorted(packages, key=lambda p: p["name"]):
     if package["source"]:
         print(package["name"], package["version"] + ":", package["license"])
 ' > "$work/vendor/LICENSE.dependencies"
+    # Et celles des polices embarquées.
+    cat "$root"/crates/scandisk-gui/fonts/*-LICENSE.txt >> "$work/vendor/LICENSE.dependencies"
     tar -C "$work" -czf "$dist/$name-vendor.tar.gz" vendor
     echo "$dist/$name-vendor.tar.gz"
 fi

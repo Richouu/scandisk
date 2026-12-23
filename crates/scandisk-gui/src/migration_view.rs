@@ -21,11 +21,12 @@ use scandisk_core::{
 };
 
 use crate::file_list::{FileList, header, row_background};
+use crate::fonts::Weighted;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
 use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, empty_state};
-use crate::widgets::{elide, elided_label, whole_on_hover};
+use crate::widgets::{checkbox, elide, elided_label, whole_on_hover};
 
 /// Colonne du nombre d'éléments.
 const COLUMNS: [f32; 1] = [90.0];
@@ -271,11 +272,11 @@ impl MigrationView {
             return;
         }
         ui.horizontal(|ui| {
-            for (pane, label) in [
-                (Pane::Before, text::GUI_MIGRATION_BEFORE.get()),
-                (Pane::After, text::GUI_MIGRATION_AFTER.get()),
+            for (pane, icon, label) in [
+                (Pane::Before, Icon::Move, text::GUI_MIGRATION_BEFORE.get()),
+                (Pane::After, Icon::Check, text::GUI_MIGRATION_AFTER.get()),
             ] {
-                if ui.selectable_label(self.pane == pane, label).clicked() {
+                if icons::selectable(ui, self.pane == pane, icon, label).clicked() {
                     self.pane = pane;
                 }
             }
@@ -288,7 +289,7 @@ impl MigrationView {
         self.estimate(ui, tree, opts, settings.rates);
         ui.add_space(6.0);
         ui.separator();
-        ui.label(egui::RichText::new(text::GUI_COPY_TITLE.get()).strong());
+        ui.label(egui::RichText::new(text::GUI_COPY_TITLE.get()).semibold());
         ui.add_space(4.0);
         let issues = self
             .issues
@@ -338,7 +339,7 @@ impl MigrationView {
                             issue.label(),
                             format::count(items.len() as u64)
                         ))
-                        .strong(),
+                        .semibold(),
                     );
                     ui.label(egui::RichText::new(issue.hint()).weak());
                     ui.add_space(6.0);
@@ -360,7 +361,7 @@ impl MigrationView {
     ) {
         let children = sorted_children(tree, NodeId::ROOT, SizeKind::Logical);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(text::GUI_ESTIMATE_TITLE.get()).strong());
+            ui.label(egui::RichText::new(text::GUI_ESTIMATE_TITLE.get()).semibold());
             if ui.small_button(text::GUI_ESTIMATE_ALL.get()).clicked() {
                 self.excluded.clear();
             }
@@ -378,7 +379,8 @@ impl MigrationView {
                     let mut checked = !self.excluded.contains(&id);
                     let response = ui
                         .horizontal(|ui| {
-                            let response = ui.checkbox(&mut checked, node.name().to_string_lossy());
+                            let response =
+                                checkbox(ui, &mut checked, node.name().to_string_lossy());
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -428,7 +430,7 @@ impl MigrationView {
                 ));
                 ui.label(
                     egui::RichText::new(copy_estimate::format_copy_time(rate.duration(chosen)))
-                        .strong(),
+                        .semibold(),
                 );
             });
         }
@@ -468,24 +470,22 @@ impl MigrationView {
             let color = ui.visuals().text_color();
             elided_label(ui, &shown, color, ui.available_width());
         });
-        ui.add_enabled(
-            !running,
-            egui::Checkbox::new(&mut self.verify_content, text::GUI_CHECK_CONTENT.get()),
-        );
+        ui.add_enabled_ui(!running, |ui| {
+            let label = text::GUI_CHECK_CONTENT.get();
+            checkbox(ui, &mut self.verify_content, label);
+        });
         ui.horizontal(|ui| {
             if running {
                 if icons::button(ui, Icon::Stop, text::GUI_CHECK_STOP.get()).clicked() {
                     self.stop_check();
                 }
-            } else if icons::button_enabled(
-                ui,
-                self.copy_root.is_some(),
-                Icon::Check,
-                text::GUI_CHECK_RUN.get(),
-            )
-            .clicked()
-            {
-                self.start_check(tree, scan_options.clone(), ui.ctx());
+            } else {
+                let run = ui.add_enabled_ui(self.copy_root.is_some(), |ui| {
+                    icons::primary(ui, Some(Icon::Check), text::GUI_CHECK_RUN.get())
+                });
+                if run.inner.clicked() {
+                    self.start_check(tree, scan_options.clone(), ui.ctx());
+                }
             }
         });
         ui.add_space(6.0);
@@ -548,7 +548,7 @@ impl MigrationView {
                     &text::GUI_CHECK_COMPARED
                 ),
             ))
-            .strong(),
+            .semibold(),
         );
         ui.label(
             egui::RichText::new(copy_root.display().to_string())
@@ -700,7 +700,7 @@ fn entries(ui: &mut egui::Ui, kind: Mismatch, items: &[Entry], opts: DisplayOpti
             kind.label(),
             format::count(items.len() as u64)
         ))
-        .strong(),
+        .semibold(),
     );
     ui.label(egui::RichText::new(kind.hint()).weak());
     ui.add_space(6.0);

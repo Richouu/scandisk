@@ -18,12 +18,15 @@ use scandisk_core::uninstall::{self, Outcome, Prepared, Refusal, Rights, System}
 use scandisk_core::{CancelToken, Tree, UnitSystem, format_size};
 
 use crate::file_list::row_background;
+use crate::fonts::{Weight, Weighted};
 use crate::icons::{self, Icon};
-use crate::view::{empty_state, sort_arrow};
+use crate::palette::Palette;
+use crate::view::{HEADER_HEIGHT, empty_state, sort_arrow};
+use crate::widgets::{FIELD, card, card_rest, dialog_buttons, field, modal, row};
 use crate::{actions, format, style};
 
 /// Hauteur d'une ligne : elle contient un bouton.
-const ROW: f32 = 30.0;
+const ROW: f32 = 36.0;
 /// Largeur du bouton « Désinstaller… ».
 const ACTION_WIDTH: f32 = 124.0;
 /// Largeur minimale du nom.
@@ -476,7 +479,7 @@ impl ProgramsView {
             self.start_measure(tree, &ctx);
         }
         self.controls(ui, &ctx);
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         self.follow_panel(ui, &ctx, units);
         let Some(list) = self.list.clone() else {
             empty_state(ui, Icon::Clock, text::PROGRAMS_LOADING.get(), None);
@@ -501,36 +504,41 @@ impl ProgramsView {
             empty_state(ui, Icon::Search, title.get(), None);
             return;
         }
-        let widths = column_widths(ui.available_width());
-        self.header(ui, &widths);
-        ui.spacing_mut().item_spacing.y = 0.0;
         let mut requested = None;
-        egui::ScrollArea::vertical()
-            .id_salt("programs")
-            .auto_shrink([false, false])
-            .show_rows(ui, ROW, shown.len(), |ui, range| {
-                for program in shown.get(range).unwrap_or_default() {
-                    if self.row(ui, program, &widths, busy, units) {
-                        requested = Some((*program).clone());
+        let inside = egui::Margin {
+            left: 6,
+            right: 6,
+            top: 0,
+            bottom: 6,
+        };
+        card_rest(ui, inside, |ui| {
+            let widths = column_widths(ui.available_width());
+            self.header(ui, &widths);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            egui::ScrollArea::vertical()
+                .id_salt("programs")
+                .auto_shrink([false, false])
+                .show_rows(ui, ROW, shown.len(), |ui, range| {
+                    for program in shown.get(range).unwrap_or_default() {
+                        if self.row(ui, program, &widths, busy, units) {
+                            requested = Some((*program).clone());
+                        }
                     }
-                }
-            });
+                });
+        });
         if let Some(program) = requested {
             self.request(program, &ctx);
         }
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label(RichText::new(text::PROGRAMS_INTRO.get()).weak());
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .hint_text(text::PROGRAMS_SEARCH.get())
-                    .desired_width(260.0),
-            );
+        row(ui, FIELD, |ui| {
+            let search = egui::TextEdit::singleline(&mut self.query)
+                .hint_text(text::PROGRAMS_SEARCH.get())
+                .desired_width(260.0);
+            let search = ui.add(field(search));
             if std::mem::take(&mut self.focus_search) {
-                field.request_focus();
+                search.request_focus();
             }
             let reading = self.reading.is_some();
             if icons::button_enabled(ui, !reading, Icon::Refresh, text::GUI_HOME_REFRESH.get())
@@ -594,8 +602,10 @@ impl ProgramsView {
     }
 
     fn header(&mut self, ui: &mut egui::Ui, widths: &[f32; 5]) {
-        let (rect, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW - 4.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), HEADER_HEIGHT),
+            Sense::hover(),
+        );
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
         painter.hline(
@@ -610,7 +620,8 @@ impl ProgramsView {
             let id = ui.scope_id().with(("programs-header", *column as usize));
             let response = ui.interact(cell, id, Sense::click());
             if response.hovered() {
-                painter.rect_filled(cell, 0.0, visuals.widgets.hovered.weak_bg_fill);
+                let lit = cell.shrink2(Vec2::new(0.0, 4.0));
+                painter.rect_filled(lit, 6.0, visuals.widgets.hovered.weak_bg_fill);
             }
             if response.clicked() {
                 if self.sort == *column {
@@ -621,13 +632,14 @@ impl ProgramsView {
                 }
             }
             let sorted = self.sort == *column;
-            let color = if sorted {
-                visuals.strong_text_color()
+            let (color, weight) = if sorted {
+                (visuals.text_color(), Weight::SemiBold)
             } else {
-                visuals.weak_text_color()
+                (visuals.weak_text_color(), Weight::Medium)
             };
+            let font = weight.font(style::SMALL_SIZE);
             let right = *column == Column::Size;
-            let shown = cell_text(&painter, cell, label.get(), color, right, sorted);
+            let shown = cell_text(&painter, cell, label.get(), font, color, right, sorted);
             if sorted {
                 let x = if right {
                     cell.right() - 12.0
@@ -657,13 +669,14 @@ impl ProgramsView {
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
         let selected = self.selected.as_ref() == Some(&program.id);
+        painter.hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            egui::Stroke::new(1.0, Palette::of(ui).hover),
+        );
         row_background(&painter, rect, selected, response.hovered(), &visuals);
-        let (color, weak) = if selected {
-            let color = visuals.selection.stroke.color;
-            (color, color)
-        } else {
-            (visuals.text_color(), visuals.weak_text_color())
-        };
+        let (color, weak) = (visuals.text_color(), visuals.weak_text_color());
+        let font = FontId::proportional(style::BODY_SIZE);
         let size = self.size(program);
         let (size_text, size_hint) = match size {
             ProgramSize::Measured(bytes) => (
@@ -686,19 +699,31 @@ impl ProgramsView {
             let publisher = program.publisher.as_deref().unwrap_or_default();
             let version = program.version.as_deref().unwrap_or_default();
             match column {
-                Column::Name => cell_text(&painter, cell, &program.name, color, false, false),
-                Column::Publisher => cell_text(&painter, cell, publisher, weak, false, false),
-                Column::Version => cell_text(&painter, cell, version, weak, false, false),
+                Column::Name => cell_text(
+                    &painter,
+                    cell,
+                    &program.name,
+                    Weight::Medium.font(style::BODY_SIZE),
+                    color,
+                    false,
+                    false,
+                ),
+                Column::Publisher => {
+                    cell_text(&painter, cell, publisher, font.clone(), weak, false, false)
+                }
+                Column::Version => {
+                    cell_text(&painter, cell, version, font.clone(), weak, false, false)
+                }
                 Column::Installed => {
                     let date = program.installed.map(format::day).unwrap_or_default();
-                    cell_text(&painter, cell, &date, weak, false, false)
+                    cell_text(&painter, cell, &date, font.clone(), weak, false, false)
                 }
                 Column::Size => {
                     let color = match size {
                         ProgramSize::Measured(_) => color,
                         _ => weak,
                     };
-                    cell_text(&painter, cell, &size_text, color, true, false)
+                    cell_text(&painter, cell, &size_text, font.clone(), color, true, false)
                 }
             };
         }
@@ -708,11 +733,12 @@ impl ProgramsView {
             .filter(|followed| followed.id != program.id)
             .map(|followed| text::UNINSTALL_ONE_AT_A_TIME.fill(&followed.name));
         let action = Rect::from_min_max(
-            Pos2::new(rect.right() - ACTION_WIDTH + 8.0, rect.top() + 3.0),
-            Pos2::new(rect.right() - 4.0, rect.bottom() - 3.0),
+            Pos2::new(rect.right() - ACTION_WIDTH + 8.0, rect.top() + 4.0),
+            Pos2::new(rect.right() - 8.0, rect.bottom() - 5.0),
         );
         let mut requested = ui
             .add_enabled_ui(enabled, |ui| {
+                ui.spacing_mut().button_padding.y = 4.0;
                 let button = ui.put(action, egui::Button::new(text::UNINSTALL_BUTTON.get()));
                 match blocked {
                     Some(reason) => button.on_disabled_hover_text(reason),
@@ -736,7 +762,7 @@ impl ProgramsView {
                 actions::reveal(folder);
                 ui.close();
             }
-            if icons::button_enabled(ui, enabled, Icon::Blocks, text::UNINSTALL_BUTTON.get())
+            if icons::button_enabled(ui, enabled, Icon::Package, text::UNINSTALL_BUTTON.get())
                 .clicked()
             {
                 requested = true;
@@ -753,7 +779,7 @@ impl ProgramsView {
         };
         let name = &follow.program.name;
         let (mut close, mut again) = (false, false);
-        egui::Frame::group(ui.style()).show(ui, |ui| {
+        card(ui).inner_margin(14).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -782,7 +808,7 @@ impl ProgramsView {
                 Some(Found::Unreadable) => &text::UNINSTALL_UNREADABLE,
                 Some(Found::Gone { .. }) => &text::UNINSTALL_GONE,
             };
-            ui.label(RichText::new(state.fill(name)).strong());
+            ui.label(RichText::new(state.fill(name)).semibold());
             if let Some(Found::Gone {
                 remaining,
                 leftovers,
@@ -813,20 +839,17 @@ impl ProgramsView {
         match &self.step {
             Step::Refused(name, refusal) => {
                 let mut close = false;
-                egui::Modal::new(egui::Id::unique("uninstall-refused")).show(ctx, |ui| {
-                    ui.set_max_width(520.0);
+                modal(ctx, "uninstall-refused", 480.0, |ui| {
                     ui.heading(name);
                     ui.add_space(6.0);
                     ui.label(refusal.label());
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if icons::button(ui, Icon::Settings, text::UNINSTALL_OPEN_SETTINGS.get())
-                            .clicked()
-                        {
+                    dialog_buttons(ui, |ui| {
+                        let label = text::UNINSTALL_OPEN_SETTINGS.get();
+                        if icons::primary(ui, Some(Icon::Settings), label).clicked() {
                             actions::open_apps_settings();
                             close = true;
                         }
-                        close |= ui.button(text::GUI_NEWS_CLOSE.get()).clicked()
+                        close |= icons::wide(ui, text::GUI_NEWS_CLOSE.get()).clicked()
                             || ui.input(|i| i.key_pressed(egui::Key::Escape));
                     });
                 });
@@ -884,8 +907,7 @@ fn confirmation(
     fresh: bool,
 ) -> Option<bool> {
     let mut decision = None;
-    egui::Modal::new(egui::Id::unique("uninstall-confirm")).show(ctx, |ui| {
-        ui.set_max_width(560.0);
+    modal(ctx, "uninstall-confirm", 520.0, |ui| {
         ui.heading(text::UNINSTALL_TITLE.fill(&prepared.program.name));
         ui.add_space(6.0);
         let size = match size {
@@ -902,7 +924,7 @@ fn confirmation(
         // Les boutons restent visibles, même avec beaucoup de texte dans une petite fenêtre.
         egui::ScrollArea::vertical()
             .id_salt("uninstall-details")
-            .max_height(ctx.content_rect().height() * 0.6)
+            .max_height((ctx.content_rect().height() - 170.0).max(40.0))
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 if !details.is_empty() {
@@ -927,12 +949,11 @@ fn confirmation(
                 ui.label(text::UNINSTALL_COMMAND.get());
                 ui.add(egui::Label::new(RichText::new(prepared.command()).monospace()).wrap());
             });
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            if icons::button(ui, Icon::Blocks, text::UNINSTALL_RUN.get()).clicked() {
+        dialog_buttons(ui, |ui| {
+            if icons::danger(ui, Icon::Package, text::UNINSTALL_RUN.get()).clicked() {
                 decision = Some(true);
             }
-            let cancel = ui.button(text::GUI_CANCEL.get());
+            let cancel = icons::wide(ui, text::GUI_CANCEL.get());
             if fresh || ui.memory(|m| m.focused().is_none()) {
                 cancel.request_focus();
             }
@@ -956,7 +977,7 @@ fn suggestions(
         ui.label(RichText::new(text::LEFTOVERS_NONE.get()).weak());
         return;
     }
-    ui.label(RichText::new(text::LEFTOVERS_TITLE.fill(name)).strong());
+    ui.label(RichText::new(text::LEFTOVERS_TITLE.fill(name)).semibold());
     ui.label(RichText::new(text::LEFTOVERS_NOTE.get()).weak());
     egui::ScrollArea::vertical()
         .id_salt("leftovers")
@@ -1040,11 +1061,11 @@ fn cell_text(
     painter: &egui::Painter,
     cell: Rect,
     label: &str,
+    font: FontId,
     color: Color32,
     right: bool,
     arrow: bool,
 ) -> Rect {
-    let font = FontId::proportional(style::BODY_SIZE);
     let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width((cell.width() - 14.0).max(0.0));
     let galley = painter.layout_job(job);

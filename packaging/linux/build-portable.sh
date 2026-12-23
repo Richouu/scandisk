@@ -40,6 +40,8 @@ for p in sorted(m[\"packages\"], key=lambda p: p[\"name\"]):
     if p[\"source\"] and p[\"id\"] in used:
         print(p[\"name\"], p[\"version\"] + \":\", p[\"license\"])
 " > "$stage/LICENSE.dependencies.txt"
+# Polices embarquées.
+cat crates/scandisk-gui/fonts/*-LICENSE.txt >> "$stage/LICENSE.dependencies.txt"
 echo "glibc demandée : $(objdump -T "$stage/scandisk" 2>/dev/null | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -n 1)"
 cd /out && tar czf '"$name"'.tar.gz '"$name"'
 '

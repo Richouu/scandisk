@@ -1,39 +1,52 @@
-//! Thème de l'application : une seule couleur d'accent (bleu) et des gris neutres, trois
-//! tailles de texte, espacements de 4, 8 et 16 px, et palette des types de fichiers (une
-//! couleur fixe par catégorie, la même partout). Les couleurs vives sont réservées aux
-//! données ; l'orange et le rouge, aux alertes.
+//! Thème de l'application : tailles de texte, espacements et couleurs de `palette.rs`, et palette
+//! des types de fichiers (une couleur fixe par catégorie, la même partout). Les couleurs vives
+//! sont réservées aux données ; l'orange et le rouge, aux alertes.
 
-use eframe::egui::{self, Color32, FontId, TextStyle, Theme, Vec2};
+use eframe::egui::{self, Color32, FontId, Margin, Shadow, Stroke, TextStyle, Theme, Vec2};
 use scandisk_core::categories::Category;
 
-/// Couleur d'accent de ScanDisk, proche du bleu de Windows 11.
-pub const ACCENT: Color32 = Color32::from_rgb(0x3b, 0x5b, 0xdb);
-/// Cadre de l'élément atteint au clavier, en thème sombre (l'accent en thème clair).
-pub const FOCUS_DARK: Color32 = Color32::from_rgb(0x8c, 0xa4, 0xf5);
-/// Alerte modérée (disque presque plein) et alerte forte (plein, accès refusé).
-pub const WARNING: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x1e);
-pub const DANGER: Color32 = Color32::from_rgb(0xd6, 0x3a, 0x3a);
-/// Texte de la taille clé (« 382 Gio »), du texte courant et du texte secondaire.
+use crate::fonts::{self, Weight};
+use crate::palette::{DARK, LIGHT, NAV_VEIL};
+
+/// Titre d'une fenêtre ou chiffre important, texte courant, bouton et texte secondaire.
 pub const KEY_SIZE: f32 = 20.0;
-pub const BODY_SIZE: f32 = 13.0;
-pub const SMALL_SIZE: f32 = 12.0;
+pub const SECTION_SIZE: f32 = 14.0;
+pub const BODY_SIZE: f32 = 13.5;
+pub const BUTTON_SIZE: f32 = 13.0;
+pub const SMALL_SIZE: f32 = 12.5;
+/// Marges d'un bouton. Les menus d'egui les remettent presque à zéro.
+pub const BUTTON_PADDING: Vec2 = Vec2::new(13.0, 8.0);
 
 /// Applique le thème aux deux variantes (clair et sombre).
 pub fn apply(ctx: &egui::Context) {
+    fonts::install(ctx);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
-            (TextStyle::Heading, FontId::proportional(KEY_SIZE)),
+            (TextStyle::Heading, Weight::SemiBold.font(KEY_SIZE)),
             (TextStyle::Body, FontId::proportional(BODY_SIZE)),
-            (TextStyle::Button, FontId::proportional(BODY_SIZE)),
+            (TextStyle::Button, Weight::Medium.font(BUTTON_SIZE)),
             (TextStyle::Small, FontId::proportional(SMALL_SIZE)),
             (TextStyle::Monospace, FontId::monospace(BODY_SIZE)),
         ]
         .into();
-        style.spacing.item_spacing = Vec2::new(8.0, 4.0);
-        style.spacing.button_padding = Vec2::new(8.0, 4.0);
-        style.spacing.interact_size.y = 24.0;
-        let radius = egui::CornerRadius::same(6);
-        let widgets = &mut style.visuals.widgets;
+        let spacing = &mut style.spacing;
+        spacing.item_spacing = Vec2::new(8.0, 4.0);
+        spacing.button_padding = BUTTON_PADDING;
+        spacing.interact_size.y = 24.0;
+        spacing.icon_width = 18.0;
+        spacing.icon_width_inner = 10.0;
+        spacing.icon_spacing = 8.0;
+        spacing.menu_margin = Margin::same(6);
+        spacing.window_margin = Margin::same(24);
+        let scroll = &mut spacing.scroll;
+        scroll.dormant_handle_opacity = 0.2;
+        scroll.active_handle_opacity = 0.3;
+        scroll.interact_handle_opacity = 0.5;
+        let v = &mut style.visuals;
+        v.disabled_alpha = 0.45;
+        v.menu_corner_radius = 10.into();
+        v.window_corner_radius = 14.into();
+        let widgets = &mut v.widgets;
         for w in [
             &mut widgets.noninteractive,
             &mut widgets.inactive,
@@ -41,52 +54,55 @@ pub fn apply(ctx: &egui::Context) {
             &mut widgets.active,
             &mut widgets.open,
         ] {
-            w.corner_radius = radius;
+            w.corner_radius = 7.into();
+            w.expansion = 0.0;
         }
-        style.visuals.hyperlink_color = ACCENT;
     });
-    ctx.style_mut_of(Theme::Dark, |style| {
-        let v = &mut style.visuals;
-        v.panel_fill = Color32::from_rgb(0x1c, 0x1e, 0x22);
-        v.window_fill = Color32::from_rgb(0x24, 0x27, 0x2c);
-        v.faint_bg_color = Color32::from_rgb(0x22, 0x25, 0x2a);
-        v.extreme_bg_color = Color32::from_rgb(0x15, 0x17, 0x1a);
-        v.selection.bg_fill = Color32::from_rgb(0x27, 0x37, 0x66);
-        v.selection.stroke.color = Color32::WHITE;
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x2b, 0x2e, 0x34);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x31, 0x35, 0x3d);
-        v.widgets.active.weak_bg_fill = Color32::from_rgb(0x27, 0x37, 0x66);
-        v.window_stroke.color = Color32::from_rgb(0x34, 0x38, 0x40);
-        // Rouge clair : le rouge pur d'egui se lit mal sur fond sombre.
-        v.error_fg_color = Color32::from_rgb(0xff, 0x9a, 0x9a);
-        v.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(0x30, 0x34, 0x3b);
-        v.hyperlink_color = Color32::from_rgb(0x8c, 0xa4, 0xf5);
-        // Texte quasi blanc : le gris par défaut d'egui manque de contraste sur fond sombre.
-        v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(0xe6, 0xe9, 0xed);
-        v.widgets.inactive.fg_stroke.color = Color32::from_rgb(0xec, 0xef, 0xf2);
-        v.widgets.hovered.fg_stroke.color = Color32::WHITE;
-        v.weak_text_color = Some(Color32::from_rgb(0xa7, 0xb0, 0xba));
-    });
-    ctx.style_mut_of(Theme::Light, |style| {
-        let v = &mut style.visuals;
-        v.panel_fill = Color32::from_rgb(0xfa, 0xfa, 0xfb);
-        v.window_fill = Color32::WHITE;
-        v.faint_bg_color = Color32::from_rgb(0xf3, 0xf4, 0xf6);
-        v.extreme_bg_color = Color32::from_rgb(0xec, 0xee, 0xf1);
-        v.selection.bg_fill = Color32::from_rgb(0xe2, 0xe8, 0xfb);
-        v.selection.stroke.color = Color32::from_rgb(0x1b, 0x2a, 0x63);
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xf0, 0xf1, 0xf3);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0xe8, 0xeb, 0xf0);
-        v.widgets.active.weak_bg_fill = Color32::from_rgb(0xe2, 0xe8, 0xfb);
-        v.window_stroke.color = Color32::from_rgb(0xe1, 0xe4, 0xe8);
-        v.error_fg_color = Color32::from_rgb(0xb3, 0x26, 0x1e);
-        v.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(0xe4, 0xe7, 0xeb);
-        // Texte quasi noir, texte secondaire gris foncé (toujours lisible sur fond clair).
-        v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(0x1c, 0x21, 0x27);
-        v.widgets.inactive.fg_stroke.color = Color32::from_rgb(0x1c, 0x21, 0x27);
-        v.widgets.hovered.fg_stroke.color = Color32::BLACK;
-        v.weak_text_color = Some(Color32::from_rgb(0x5a, 0x65, 0x70));
-    });
+    for (theme, palette) in [(Theme::Light, &LIGHT), (Theme::Dark, &DARK)] {
+        ctx.style_mut_of(theme, |style| {
+            let v = &mut style.visuals;
+            v.panel_fill = palette.background;
+            v.window_fill = palette.card;
+            v.faint_bg_color = palette.background;
+            v.extreme_bg_color = palette.field;
+            v.selection.bg_fill = palette.accent_soft;
+            v.selection.stroke = Stroke::new(1.5, palette.accent_ink);
+            v.hyperlink_color = palette.accent_ink;
+            v.weak_text_color = Some(palette.muted);
+            v.warn_fg_color = palette.warning.ink;
+            v.error_fg_color = palette.danger.ink;
+            v.window_stroke = Stroke::new(1.0, palette.line);
+            v.popup_shadow = Shadow {
+                offset: [0, 4],
+                blur: 16,
+                spread: 0,
+                color: Color32::from_black_alpha(if palette.shadow { 28 } else { 90 }),
+            };
+            v.window_shadow = v.popup_shadow;
+            let line = Stroke::new(1.0, palette.line);
+            let widgets = &mut v.widgets;
+            for w in [
+                &mut widgets.noninteractive,
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+                &mut widgets.open,
+            ] {
+                w.bg_stroke = line;
+                w.fg_stroke.color = palette.ink;
+                w.bg_fill = palette.field;
+                w.weak_bg_fill = palette.hover;
+            }
+            widgets.inactive.weak_bg_fill = palette.card;
+            widgets.noninteractive.weak_bg_fill = palette.card;
+        });
+    }
+}
+
+/// Voile derrière une fenêtre interne.
+pub fn veil() -> Color32 {
+    let [r, g, b] = NAV_VEIL;
+    Color32::from_rgba_unmultiplied(r, g, b, 153)
 }
 
 /// Facteur de zoom minimal et maximal de l'interface (loupe, Ctrl + molette).
@@ -112,24 +128,12 @@ pub fn category_color(category: Category) -> Color32 {
 pub fn age_color(bucket: scandisk_core::filter::AgeBucket) -> Color32 {
     use scandisk_core::filter::AgeBucket;
     match bucket {
-        AgeBucket::LessThanMonth => ACCENT,
+        AgeBucket::LessThanMonth => Color32::from_rgb(0x3b, 0x5b, 0xdb),
         AgeBucket::OneToSixMonths => Color32::from_rgb(0x2f, 0x86, 0xe0),
         AgeBucket::SixToTwelveMonths => Color32::from_rgb(0x8a, 0x6c, 0xe8),
         AgeBucket::OneToThreeYears => Color32::from_rgb(0xf0, 0x9a, 0x2a),
         AgeBucket::MoreThanThreeYears => Color32::from_rgb(0xe0, 0x4b, 0x3c),
         AgeBucket::Unknown => Color32::from_rgb(0x9a, 0xa3, 0xad),
-    }
-}
-
-/// Couleur d'occupation d'un volume : l'accent tant que tout va bien, l'orange au-delà de
-/// 90 % et le rouge à 95 % (un disque rempli à 82 % n'est pas une alerte).
-pub fn usage_color(fraction: f32) -> Color32 {
-    if fraction >= 0.95 {
-        DANGER
-    } else if fraction >= 0.90 {
-        WARNING
-    } else {
-        ACCENT
     }
 }
 

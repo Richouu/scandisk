@@ -5,6 +5,8 @@ use eframe::egui;
 use scandisk_core::lang::{self, Lang};
 use scandisk_core::text;
 
+use crate::fonts::Weighted;
+
 const CHANGELOG_EN: &str = include_str!("../../../CHANGELOG.md");
 const CHANGELOG_FR: &str = include_str!("../../../CHANGELOG.fr.md");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -172,8 +174,7 @@ pub fn show(ctx: &egui::Context, news: &News) -> bool {
         .show(ctx, |ui| {
             let size = ctx.content_rect().size();
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::CLICK | egui::Sense::DRAG);
-            ui.painter()
-                .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(100));
+            ui.painter().rect_filled(rect, 0.0, crate::style::veil());
         });
     ctx.memory_mut(|memory| memory.set_modal_layer(behind.response.layer_id));
     egui::Window::new(format!("{} {VERSION}", text::GUI_NEWS_TITLE.get()))
@@ -186,7 +187,7 @@ pub fn show(ctx: &egui::Context, news: &News) -> bool {
         .open(&mut open)
         .show(ctx, |ui| {
             if let Some(intro) = &news.intro {
-                ui.label(egui::RichText::new(intro).strong());
+                ui.label(egui::RichText::new(intro).semibold());
                 ui.add_space(4.0);
             }
             egui::ScrollArea::vertical()
@@ -194,7 +195,7 @@ pub fn show(ctx: &egui::Context, news: &News) -> bool {
                 .show(ui, |ui| {
                     for release in &news.releases {
                         ui.add_space(6.0);
-                        ui.label(egui::RichText::new(&release.title).strong().size(15.0));
+                        ui.label(egui::RichText::new(&release.title).semibold().size(15.0));
                         for item in &release.items {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label("•");
@@ -205,7 +206,7 @@ pub fn show(ctx: &egui::Context, news: &News) -> bool {
                 });
             ui.add_space(6.0);
             ui.vertical_centered(|ui| {
-                close = ui.button(text::GUI_NEWS_CLOSE.get()).clicked();
+                close = crate::icons::plain(ui, text::GUI_NEWS_CLOSE.get()).clicked();
             });
         });
     close || !open || ctx.input(|input| input.key_pressed(egui::Key::Escape))

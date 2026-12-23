@@ -48,6 +48,8 @@ for package in sorted(metadata["packages"], key=lambda p: p["name"]):
     if package["source"] and package["id"] in used:
         print(package["name"], package["version"] + ":", package["license"], end="\r\n")
 ' > "$stage/LICENSE.dependencies.txt"
+# Polices embarquées.
+sed 's/$/\r/' "$root"/crates/scandisk-gui/fonts/*-LICENSE.txt >> "$stage/LICENSE.dependencies.txt"
 
 python3 -I - "$root/dist" "$name" << 'PY'
 import os, sys, zipfile

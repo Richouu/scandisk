@@ -6,17 +6,18 @@ use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
 use scandisk_core::filter::now_secs;
 use scandisk_core::{NodeId, SizeKind, Tree, format_size, text};
 
+use crate::fonts::Weight;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
-use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, context_menu};
+use crate::view::{DisplayOptions, HEADER_HEIGHT, MenuState, ROW_HEIGHT, ViewAction, context_menu};
 use crate::widgets::{elide, item_menu};
 
 /// Largeurs des colonnes : taille (ou taille allouée, selon le réglage) et date ; le nom
 /// prend le reste.
 const FILE_COLUMNS: [f32; 2] = [92.0, 112.0];
 /// Largeur minimale du nom.
-const NAME_MIN: f32 = 160.0;
+const NAME_MIN: f32 = 140.0;
 /// Place en dessous de laquelle le dossier n'est plus écrit après le nom (il est au survol).
 const FOLDER_MIN: f32 = 90.0;
 
@@ -95,11 +96,7 @@ impl FileList {
         let painter = ui.painter_at(rect);
         let selected = self.selected == Some(id);
         row_background(&painter, rect, selected, response.hovered(), &visuals);
-        let color = if selected {
-            visuals.selection.stroke.color
-        } else {
-            visuals.text_color()
-        };
+        let color = visuals.text_color();
         let font = FontId::proportional(style::BODY_SIZE);
         // Nom, puis son dossier relatif à l'analyse, en gris (chemin complet au survol).
         let name_cell = Rect::from_min_size(rect.min, Vec2::new(widths[0], rect.height()));
@@ -191,7 +188,7 @@ pub(crate) fn header(
     first: &str,
 ) {
     let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), ROW_HEIGHT + 2.0),
+        Vec2::new(ui.available_width(), HEADER_HEIGHT),
         Sense::hover(),
     );
     let visuals = ui.visuals().clone();
@@ -201,7 +198,7 @@ pub(crate) fn header(
         rect.bottom() - 0.5,
         visuals.widgets.noninteractive.bg_stroke,
     );
-    let font = FontId::proportional(style::BODY_SIZE);
+    let font = Weight::Medium.font(style::SMALL_SIZE);
     let color = visuals.weak_text_color();
     if first_width > 0.0 {
         painter.text(
@@ -253,5 +250,5 @@ pub(crate) fn row_background(
     } else {
         return;
     };
-    painter.rect_filled(rect.shrink2(Vec2::new(2.0, 1.0)), 4.0, fill);
+    painter.rect_filled(rect, 7.0, fill);
 }
