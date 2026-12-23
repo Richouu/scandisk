@@ -1851,7 +1851,7 @@ impl ScanDiskApp {
                     if !mounts.is_empty() {
                         let note = egui::RichText::new(text::GUI_TRASH_MOUNTS.get());
                         ui.label(note.medium().color(ui.visuals().warn_fg_color));
-                        for place in &mounts {
+                        for (place, _) in &mounts {
                             ui.label(egui::RichText::new(place.to_string_lossy()).weak());
                         }
                         ui.add_space(6.0);
@@ -6744,7 +6744,7 @@ mod tests {
         h.frame(vec![]);
         assert!(!shown(&mut h, text::GUI_TRASH_MOUNTS.get()));
         let target = h.app.trash_seen.as_mut().expect("cible");
-        target.mounts = vec![place.clone()];
+        target.mounts = vec![(place.clone(), Vec::new())];
         target.shared = Some(actions::Content {
             logical: 3072,
             files: 2,

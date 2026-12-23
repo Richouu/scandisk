@@ -42,8 +42,9 @@ use windows_sys::Win32::System::Ioctl::{
 };
 
 use super::{
-    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, NoRecycleBin, Place,
-    Places, ScreenRect, Space, TrashError, Volume, VolumeKind, no_recycle_reason, round_up,
+    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountPlace, MountTable,
+    NoRecycleBin, Place, Places, ScreenRect, Space, TrashError, Volume, VolumeKind,
+    no_recycle_reason, round_up,
 };
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
@@ -362,8 +363,8 @@ pub fn is_mounted(_path: &Path) -> bool {
 }
 
 /// Aucun, pour la même raison.
-pub fn mounts_inside(_path: &Path) -> Vec<PathBuf> {
-    Vec::new()
+pub fn mounts_inside(_path: &Path) -> std::io::Result<Vec<MountPlace>> {
+    Ok(Vec::new())
 }
 
 /// Pas de table de montage à lire : voir [`device_id`].

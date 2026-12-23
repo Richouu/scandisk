@@ -5,8 +5,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use scandisk_core::platform::FileId;
 pub use scandisk_core::platform::TrashError;
+use scandisk_core::platform::{FileId, MountPlace};
 use scandisk_core::{
     CancelToken, Node, NodeFlags, NodeId, Progress, ScanOptions, ScanOutcome, Tree, platform, scan,
     text,
@@ -167,7 +167,7 @@ pub struct TrashTarget {
     /// compté là-bas.
     pub shared: Option<Content>,
     /// Points de montage dans le dossier : ils partiraient avec lui.
-    pub mounts: Vec<PathBuf>,
+    pub mounts: Vec<MountPlace>,
 }
 
 /// Contenu d'un dossier lu à part.
@@ -312,7 +312,8 @@ pub fn open_target(
         if platform::is_mounted(&target.path) {
             return Err(text::GUI_TRASH_MOUNT.get());
         }
-        target.mounts = platform::mounts_inside(&target.path);
+        // Table illisible : la mise à la corbeille, qui la relit, s'arrêtera d'elle-même.
+        target.mounts = platform::mounts_inside(&target.path).unwrap_or_default();
     }
     Ok(target)
 }
@@ -346,7 +347,7 @@ pub fn trash(target: &TrashTarget) -> Result<(), TrashError> {
     }
     #[cfg(not(windows))]
     {
-        platform::trash_same_volume(&target.path, target.id)
+        platform::trash_same_volume(&target.path, target.id, &target.mounts)
     }
 }
 
@@ -764,7 +765,14 @@ SCANDISK_TEST_SHARED="$1/racine" exec setpriv --inh-caps=$no --bounding-set=$no 
         // Second chemin et autre disque.
         let seen = open_target(&tree, find("parent"), &options).expect("cible");
         let places = ["parent/alias", "parent/disque"].map(|place| root.join(place));
-        assert_eq!(seen.mounts, places);
+        let shown = |target: &super::TrashTarget| -> Vec<_> {
+            target
+                .mounts
+                .iter()
+                .map(|(place, _)| place.clone())
+                .collect()
+        };
+        assert_eq!(shown(&seen), places);
         let clicked = confirm_target(&tree, find("parent"), &seen, &options);
         assert_eq!(clicked, Ok(seen));
 
@@ -778,7 +786,7 @@ SCANDISK_TEST_SHARED="$1/racine" exec setpriv --inh-caps=$no --bounding-set=$no 
             Err(text::GUI_TRASH_CHANGED.get())
         );
         let seen = open_target(&tree, alone, &options).expect("cible");
-        assert_eq!(seen.mounts, [root.join("seul/vide")]);
+        assert_eq!(shown(&seen), [root.join("seul/vide")]);
 
         // Devenu lui-même un point de montage depuis l'analyse.
         assert_eq!(
@@ -786,11 +794,36 @@ SCANDISK_TEST_SHARED="$1/racine" exec setpriv --inh-caps=$no --bounding-set=$no 
             Err(text::GUI_TRASH_MOUNT.get())
         );
 
-        // Dans la corbeille, avant de la vider.
-        let mounted = || platform::recycle_bin_contents(root).map(|bin| bin.mounted);
-        assert!(!mounted().expect("corbeille"));
-        mount(&bind, "donnees/Trash/files/ancien/alias");
-        assert!(mounted().expect("corbeille"));
+        // Dans la corbeille : vu avant de la vider, à tout niveau, et l'empreinte relue juste avant
+        // le vidage change avec lui.
+        let bin = || platform::recycle_bin_contents(root).expect("corbeille");
+        let listing = || platform::recycle_bin_listing(root).expect("corbeille");
+        let empty = bin();
+        assert!(!empty.mounted);
+        for (args, place) in [
+            (&bind[..], "donnees/Trash/files/ancien/alias"),
+            (&disk[..], "donnees/Trash/files"),
+        ] {
+            mount(args, place);
+            assert!(bin().mounted, "{place}");
+            assert_ne!(listing(), empty.listing, "{place}");
+            let status = std::process::Command::new("umount")
+                .arg(root.join(place))
+                .status();
+            assert!(status.expect("umount").success(), "{place}");
+            assert_eq!(listing(), empty.listing, "{place}");
+        }
+
+        // Un montage que la confirmation n'a pas annoncé arrête le déplacement ; annoncé, il part.
+        let unseen = super::TrashTarget {
+            mounts: Vec::new(),
+            ..seen.clone()
+        };
+        assert_eq!(super::trash(&unseen), Err(super::TrashError::Changed));
+        assert!(root.join("seul/a.bin").exists());
+        assert_eq!(super::trash(&seen), Ok(()));
+        assert!(root.join("donnees/Trash/files/seul/a.bin").exists());
+        assert!(bin().mounted);
     }
 
     #[cfg(target_os = "linux")]

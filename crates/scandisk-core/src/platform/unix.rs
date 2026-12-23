@@ -9,8 +9,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::{
-    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountTable, NoRecycleBin, Place,
-    Places, ScreenRect, Space, TrashError, Volume, VolumeKind,
+    BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountPlace, MountTable,
+    NoRecycleBin, Place, Places, ScreenRect, Space, TrashError, Volume, VolumeKind,
 };
 use crate::health::{self, Health, Unavailable};
 use crate::machine::Machine;
@@ -710,27 +710,33 @@ pub fn free_up_space(_path: &Path) -> std::io::Result<FreeUpCount> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
-/// Montages visibles, par leur chemin réel. Aucun si la table est illisible : la mise à la corbeille
-/// ([`trash_same_volume`]), qui la lit aussi, échoue alors d'elle-même.
-fn mounted_places() -> impl Iterator<Item = PathBuf> {
-    let content = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
-    visible_mounts(&content).into_keys()
+/// Points de montage visibles sur le dossier `real` (chemin réel) et dessous, en ce moment.
+fn mounts_from(real: &Path) -> std::io::Result<Vec<MountPlace>> {
+    let content = std::fs::read("/proc/self/mountinfo")?;
+    let mounts = visible_mounts(&content).into_iter();
+    Ok(mounts
+        .filter(|(place, _)| place.starts_with(real))
+        .map(|(place, mount)| {
+            let inside = mount.inside.into_os_string().into_encoded_bytes();
+            (place, [mount.id, mount.device, inside].join(&b' '))
+        })
+        .collect())
 }
 
 /// L'élément est-il, en ce moment, un point de montage ?
 pub fn is_mounted(path: &Path) -> bool {
-    std::fs::canonicalize(path).is_ok_and(|real| mounted_places().any(|place| place == real))
+    std::fs::canonicalize(path)
+        .and_then(|real| Ok(mounts_from(&real)?.iter().any(|(place, _)| *place == real)))
+        .unwrap_or(false)
 }
 
 /// Points de montage sous `path`, en ce moment : second chemin, autre disque ou partage. Renommé, le
 /// dossier les emporte dans la corbeille, et la vider efface ce qu'ils montrent.
-pub fn mounts_inside(path: &Path) -> Vec<PathBuf> {
-    let Ok(real) = std::fs::canonicalize(path) else {
-        return Vec::new();
-    };
-    mounted_places()
-        .filter(|place| place.starts_with(&real) && *place != real)
-        .collect()
+pub fn mounts_inside(path: &Path) -> std::io::Result<Vec<MountPlace>> {
+    let real = std::fs::canonicalize(path)?;
+    let mut mounts = mounts_from(&real)?;
+    mounts.retain(|(place, _)| *place != real);
+    Ok(mounts)
 }
 
 /// Sous Linux, la mise à la corbeille ([`trash_same_volume`]) refuse plutôt que de
@@ -745,7 +751,13 @@ pub fn recycle_check(_path: &Path, _size: u64) -> Result<(), NoRecycleBin> {
 /// est refusée, et l'élément reste à sa place. Corbeilles essayées, dans l'ordre : celle
 /// du dossier personnel (`$XDG_DATA_HOME/Trash`), puis sur le volume de l'élément
 /// `.Trash/UID` (si `.Trash` est un vrai dossier avec le bit collant) et `.Trash-UID`.
-pub fn trash_same_volume(path: &Path, expected: FileId) -> Result<(), TrashError> {
+/// `approved` : les points de montage annoncés ([`mounts_inside`]) ; s'ils ont changé, rien n'est
+/// fait.
+pub fn trash_same_volume(
+    path: &Path,
+    expected: FileId,
+    approved: &[MountPlace],
+) -> Result<(), TrashError> {
     let failed = |error: std::io::Error| TrashError::Failed(error.to_string());
     let mounts: Vec<PathBuf> =
         parse_mount_entries(&std::fs::read("/proc/self/mountinfo").map_err(failed)?)
@@ -753,7 +765,8 @@ pub fn trash_same_volume(path: &Path, expected: FileId) -> Result<(), TrashError
             .map(|entry| entry.mount_point)
             .collect();
     let uid = rustix::process::getuid().as_raw();
-    trash_into_volume(path, expected, &data_home().map_err(failed)?, &mounts, uid)
+    let data_home = data_home().map_err(failed)?;
+    trash_into_volume(path, expected, approved, &data_home, &mounts, uid)
 }
 
 /// `$XDG_DATA_HOME` (absolu), sinon `~/.local/share`.
@@ -768,6 +781,7 @@ fn data_home() -> std::io::Result<PathBuf> {
 fn trash_into_volume(
     path: &Path,
     expected: FileId,
+    approved: &[MountPlace],
     data_home: &Path,
     mounts: &[PathBuf],
     uid: u32,
@@ -811,7 +825,7 @@ fn trash_into_volume(
                 && same_volume(&dir.join("info"))
         })
         .ok_or_else(|| TrashError::Failed(crate::text::TRASH_OTHER_VOLUME.get().to_string()))?;
-    move_into_trash(&real, expected, &trash)
+    move_into_trash(&real, expected, approved, &trash)
 }
 
 /// Crée au besoin la corbeille `dir` (droits 0700) et ses dossiers `files` et `info`.
@@ -834,7 +848,12 @@ fn prepare_trash(dir: &Path, uid: u32) -> bool {
 /// Réserve un nom dans `info/` (`.trashinfo` créé en exclusif), puis renomme l'élément
 /// dans `files/` sans écraser (`RENAME_NOREPLACE`). Un renommage refusé (autre système
 /// de fichiers, droits…) retire la réservation : rien n'a bougé.
-fn move_into_trash(real: &Path, expected: FileId, trash: &Path) -> Result<(), TrashError> {
+fn move_into_trash(
+    real: &Path,
+    expected: FileId,
+    approved: &[MountPlace],
+    trash: &Path,
+) -> Result<(), TrashError> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -869,9 +888,10 @@ fn move_into_trash(real: &Path, expected: FileId, trash: &Path) -> Result<(), Tr
             let _ = std::fs::remove_file(&info);
             return Err(failed(error));
         }
-        // Identité relue juste avant l'action : un autre élément mis à la place depuis la
-        // confirmation n'est pas touché.
-        if std::fs::symlink_metadata(real).map(|m| id_of(&m)).ok() != Some(expected) {
+        // Identité et montages relus juste avant l'action : un autre élément mis à la place, ou un
+        // disque monté dans le dossier depuis la confirmation, et rien n'est touché.
+        let same = std::fs::symlink_metadata(real).map(|m| id_of(&m)).ok() == Some(expected);
+        if !same || !mounts_from(real).is_ok_and(|now| now == approved) {
             let _ = std::fs::remove_file(&info);
             return Err(TrashError::Changed);
         }
@@ -1015,9 +1035,8 @@ fn trash_contents(dirs: &[PathBuf]) -> std::io::Result<BinContents> {
     let mut seen = HashSet::new();
     let mut contents = BinContents {
         listing: top_level(dirs)?,
-        mounted: dirs
-            .iter()
-            .any(|dir| !mounts_inside(&dir.join("files")).is_empty()),
+        // Après l'empreinte, qui les compte aussi : un montage apparu entre les deux est dit.
+        mounted: !bin_mounts(dirs)?.is_empty(),
         ..BinContents::default()
     };
     for dir in dirs {
@@ -1036,8 +1055,17 @@ fn trash_contents(dirs: &[PathBuf]) -> std::io::Result<BinContents> {
     Ok(contents)
 }
 
+/// Points de montage sur `files/` de chaque corbeille, et dessous.
+fn bin_mounts(dirs: &[PathBuf]) -> std::io::Result<Vec<MountPlace>> {
+    let mut mounts = Vec::new();
+    for dir in dirs {
+        mounts.extend(mounts_from(&std::fs::canonicalize(dir.join("files"))?)?);
+    }
+    Ok(mounts)
+}
+
 /// Empreinte des éléments de premier niveau de `files/` de chaque corbeille : leurs noms
-/// et leurs identités (périphérique, inode), triés.
+/// et leurs identités (périphérique, inode), triés ; et des points de montage, à tout niveau.
 fn top_level(dirs: &[PathBuf]) -> std::io::Result<u64> {
     use std::hash::{Hash, Hasher};
     let mut entries = Vec::new();
@@ -1057,6 +1085,7 @@ fn top_level(dirs: &[PathBuf]) -> std::io::Result<u64> {
     entries.sort();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     entries.hash(&mut hasher);
+    bin_mounts(dirs)?.hash(&mut hasher);
     Ok(hasher.finish())
 }
 
@@ -1315,7 +1344,10 @@ mod tests {
         let item = base.join("analyse/photos");
         let id = entry(&item);
         let uid = rustix::process::getuid().as_raw();
-        assert_eq!(trash_into_volume(&item, id, &data_home, &[], uid), Ok(()));
+        assert_eq!(
+            trash_into_volume(&item, id, &[], &data_home, &[], uid),
+            Ok(())
+        );
         let moved = std::fs::read(data_home.join("Trash/files/photos/a b.jpg")).ok();
         let info = std::fs::read_to_string(data_home.join("Trash/info/photos.trashinfo")).unwrap();
         let real = std::fs::canonicalize(base.join("analyse"))
@@ -1347,8 +1379,14 @@ mod tests {
         let uid = rustix::process::getuid().as_raw();
         std::fs::write(base.join(format!(".Trash-{uid}")), b"pas un dossier").unwrap();
         let item = base.join("photos");
-        let refused =
-            trash_into_volume(&item, entry(&item), &shm, std::slice::from_ref(&base), uid);
+        let refused = trash_into_volume(
+            &item,
+            entry(&item),
+            &[],
+            &shm,
+            std::slice::from_ref(&base),
+            uid,
+        );
         let kept = std::fs::read(item.join("a.jpg")).ok();
         let copied = std::fs::read_dir(shm.join("Trash/files"))
             .map(|d| d.count())
@@ -1376,7 +1414,14 @@ mod tests {
         std::fs::write(base.join("g.new"), b"abc").unwrap();
         std::fs::rename(base.join("g.new"), base.join("g.txt")).unwrap();
         let uid = rustix::process::getuid().as_raw();
-        let result = trash_into_volume(&base.join("g.txt"), seen, &base.join("share"), &[], uid);
+        let result = trash_into_volume(
+            &base.join("g.txt"),
+            seen,
+            &[],
+            &base.join("share"),
+            &[],
+            uid,
+        );
         let kept = base.join("g.txt").exists();
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(result, Err(TrashError::Changed));

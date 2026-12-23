@@ -83,6 +83,10 @@ pub struct BinContents {
     pub mounted: bool,
 }
 
+/// Point de montage : chemin réel, et ce qui l'identifie (numéro, disque, dossier
+/// monté).
+pub type MountPlace = (PathBuf, Vec<u8>);
+
 /// Bilan de « Libérer de l'espace ».
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FreeUpCount {
