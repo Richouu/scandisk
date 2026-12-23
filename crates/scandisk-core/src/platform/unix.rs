@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use super::udisks::{Answer, Disk, Udisks};
 use super::{
     BinContents, FileId, FileInfo, FreeUpCount, FreeUpRefusal, MountPlace, MountTable,
     NoRecycleBin, Place, Places, ScreenRect, Space, TrashError, Volume, VolumeKind,
@@ -545,8 +546,9 @@ pub fn list_volumes() -> Vec<Volume> {
 /// jusqu'à ses propres délais (40 s observées).
 const SMARTCTL_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Santé du disque qui contient `path` : `smartctl -j -a -n standby` sur le disque entier
-/// (smartmontools, en root ; un disque en veille n'est pas réveillé).
+/// Santé du disque qui contient `path` : relevé gardé par UDisks2, sans droits root, puis
+/// smartctl en secours. Un volume réparti sur plusieurs disques (RAID, LVM, btrfs) prend la
+/// santé du moins bon.
 pub fn disk_health(path: &Path) -> Health {
     let content = std::fs::read("/proc/self/mountinfo").map_err(|_| Unavailable::Unsupported)?;
     let source = parse_mount_entries(&content)
@@ -560,7 +562,55 @@ pub fn disk_health(path: &Path) -> Health {
         .ok()
         .and_then(|dev| Some(dev.file_name()?.to_str()?.to_owned()))
         .ok_or(Unavailable::NotADisk)?;
-    let disk = whole_disk(Path::new("/sys/class/block"), &name).ok_or(Unavailable::NotADisk)?;
+    let sys = Path::new("/sys/class/block");
+    let mut disks = BTreeSet::new();
+    for member in btrfs_members(Path::new("/sys/fs/btrfs"), &name) {
+        physical_disks(sys, &member, 0, &mut disks);
+    }
+    if disks.is_empty() {
+        return Err(Unavailable::NotADisk);
+    }
+    let udisks = Udisks::open();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64);
+    health::worst(disks.into_iter().map(|name| {
+        let describe = |file: &str| {
+            std::fs::read_to_string(sys.join(&name).join("device").join(file)).unwrap_or_default()
+        };
+        let disk = Disk {
+            model: describe("model").trim().to_owned(),
+            serial: describe("serial").trim().to_owned(),
+            name,
+        };
+        let answer = match &udisks {
+            Ok(udisks) => udisks.health(&disk, now),
+            Err(Answer::Missing) => Answer::Missing,
+            Err(_) => Answer::NoSmart,
+        };
+        first_proof(answer, || smartctl_health(&disk.name))
+    }))
+}
+
+/// UDisks2 d'abord, smartctl s'il ne sait rien. Sans aucun des deux, la raison donnée est
+/// celle sur laquelle l'utilisateur peut agir.
+fn first_proof(udisks: Answer, smartctl: impl FnOnce() -> Health) -> Health {
+    let known = match udisks {
+        Answer::Read(Ok(health)) => return Ok(health),
+        Answer::Read(Err(reason)) => Some(reason),
+        Answer::Missing => None,
+        Answer::NoSmart => return smartctl(),
+    };
+    smartctl().map_err(|error| match (known, error) {
+        (Some(reason), _) => reason,
+        (None, Unavailable::NeedsAdmin | Unavailable::ToolMissing) => Unavailable::UdisksMissing,
+        (None, error) => error,
+    })
+}
+
+/// `smartctl -j -a -n standby` sur le disque entier (smartmontools, en root ; un disque en
+/// veille n'est pas réveillé).
+fn smartctl_health(disk: &str) -> Health {
     let mut smartctl = Command::new("smartctl");
     smartctl
         .args(["-j", "-a", "-n", "standby"])
@@ -599,6 +649,49 @@ fn output_within(mut command: Command, limit: Duration) -> std::io::Result<Optio
         std::thread::sleep(Duration::from_millis(20));
     }
     Ok(Some(reader.and_then(|r| r.join().ok()).unwrap_or_default()))
+}
+
+/// Périphériques d'un système de fichiers btrfs (`btrfs` : `/sys/fs/btrfs`) dont `name` fait
+/// partie ; `name` seul pour les autres systèmes de fichiers.
+fn btrfs_members(btrfs: &Path, name: &str) -> Vec<String> {
+    names_in(btrfs)
+        .into_iter()
+        .map(|id| names_in(&btrfs.join(id).join("devices")))
+        .find(|members| members.iter().any(|member| member == name))
+        .unwrap_or_else(|| vec![name.to_owned()])
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
+/// Tous les disques entiers sous un périphérique bloc : un RAID logiciel ou un volume LVM en
+/// a souvent plusieurs.
+fn physical_disks(sys: &Path, name: &str, depth: usize, found: &mut BTreeSet<String>) {
+    if depth > 8 {
+        return;
+    }
+    let entry = sys.join(name);
+    let slaves = names_in(&entry.join("slaves"));
+    if !slaves.is_empty() {
+        for slave in slaves {
+            physical_disks(sys, &slave, depth + 1, found);
+        }
+    } else if entry.join("partition").exists() {
+        let parent = std::fs::canonicalize(&entry)
+            .ok()
+            .and_then(|path| Some(path.parent()?.file_name()?.to_str()?.to_owned()));
+        if let Some(parent) = parent {
+            physical_disks(sys, &parent, depth + 1, found);
+        }
+    } else if let Some(disk) = whole_disk(sys, name) {
+        found.insert(disk);
+    }
 }
 
 /// Disque entier sous un périphérique bloc (`sys` : `/sys/class/block`) : on remonte d'une
@@ -1605,6 +1698,81 @@ mod tests {
         assert_eq!(whole_disk(&class, "sdz"), None);
         assert_eq!(whole_disk(&class, "loop0"), None, "pas un vrai disque");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Un RAID découpé en partitions, un LVM chiffré et un btrfs sur deux disques.
+    #[test]
+    fn every_disk_behind_a_volume_is_found() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("scandisk-disks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let class = root.join("class/block");
+        std::fs::create_dir_all(&class).unwrap();
+        let add = |path: &str, slaves: &[&str]| {
+            let dir = root.join("devices").join(path);
+            std::fs::create_dir_all(&dir).unwrap();
+            for slave in slaves {
+                std::fs::create_dir_all(dir.join("slaves").join(slave)).unwrap();
+            }
+            symlink(&dir, class.join(dir.file_name().unwrap())).unwrap();
+            dir
+        };
+        for disk in ["sda", "sdb"] {
+            std::fs::create_dir_all(add(disk, &[]).join("device")).unwrap();
+            let partition = add(&format!("{disk}/{disk}1"), &[]);
+            std::fs::write(partition.join("partition"), "1").unwrap();
+        }
+        add("md0", &["sda1", "sdb1"]);
+        std::fs::write(add("md0/md0p1", &[]).join("partition"), "1").unwrap();
+        add("dm-1", &["dm-0"]);
+        add("dm-0", &["sdb1"]);
+        add("loop0", &[]);
+        let disks = |name: &str| {
+            let mut found = BTreeSet::new();
+            physical_disks(&class, name, 0, &mut found);
+            found.into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(disks("sda1"), ["sda"]);
+        assert_eq!(disks("md0"), ["sda", "sdb"]);
+        assert_eq!(disks("md0p1"), ["sda", "sdb"]);
+        assert_eq!(disks("dm-1"), ["sdb"]);
+        assert!(disks("loop0").is_empty());
+        assert!(disks("sdz").is_empty());
+
+        let btrfs = root.join("btrfs");
+        for (id, devices) in [("un", vec!["sda1", "dm-1"]), ("deux", vec!["sdc1"])] {
+            for device in devices {
+                std::fs::create_dir_all(btrfs.join(id).join("devices").join(device)).unwrap();
+            }
+        }
+        std::fs::create_dir_all(btrfs.join("features")).unwrap();
+        let mut members = btrfs_members(&btrfs, "dm-1");
+        members.sort();
+        assert_eq!(members, ["dm-1", "sda1"]);
+        assert_eq!(btrfs_members(&btrfs, "sdd1"), ["sdd1"]);
+        assert_eq!(btrfs_members(&root.join("absent"), "sda1"), ["sda1"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn smartctl_only_helps_when_udisks_knows_nothing() {
+        let good = health::from_nvme_log("NVME", &[0; health::NVME_HEALTH_LOG_SIZE]);
+        let good = || good.clone().ok_or(Unavailable::Unsupported);
+        let root = || Err(Unavailable::NeedsAdmin);
+        let not_read = || Answer::Read(Err(Unavailable::NotReadYet));
+        let unused = || panic!("smartctl inutile");
+        assert_eq!(first_proof(Answer::Read(good()), unused), good());
+        assert_eq!(first_proof(Answer::Missing, good), good());
+        assert_eq!(first_proof(not_read(), good), good());
+        assert_eq!(first_proof(not_read(), root), Err(Unavailable::NotReadYet));
+        assert_eq!(first_proof(Answer::NoSmart, root), root());
+        for (error, reason) in [
+            (Unavailable::NeedsAdmin, Unavailable::UdisksMissing),
+            (Unavailable::ToolMissing, Unavailable::UdisksMissing),
+            (Unavailable::Asleep, Unavailable::Asleep),
+        ] {
+            assert_eq!(first_proof(Answer::Missing, || Err(error)), Err(reason));
+        }
     }
 
     #[test]

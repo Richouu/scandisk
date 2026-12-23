@@ -838,6 +838,8 @@ mod tests {
             wear: Some(93),
             bad_sectors: None,
             temperature: None,
+            read_at: None,
+            disks: 1,
         };
         assert_eq!(
             drive_tooltip(&volume, Some(&Ok(worn)), false),

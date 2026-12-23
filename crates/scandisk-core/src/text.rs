@@ -1863,13 +1863,29 @@ pub static HEALTH_NEEDS_ADMIN_WINDOWS: Tr = Tr::new(
     "run ScanDisk as administrator to read it",
 );
 pub static HEALTH_NEEDS_ROOT: Tr = Tr::new(
-    "smartctl demande les droits root (sudo smartctl -a)",
-    "smartctl needs root rights (sudo smartctl -a)",
+    "UDisks2 ne fournit pas de relevé pour ce disque ; smartctl nécessite les droits root",
+    "UDisks2 has no reading for this disk; smartctl requires root privileges",
 );
 pub static HEALTH_TOOL_MISSING: Tr = Tr::new(
-    "installer smartmontools (smartctl) pour la lire",
-    "install smartmontools (smartctl) to read it",
+    "UDisks2 ne la donne pas pour ce disque ; smartctl (smartmontools) n'est pas installé",
+    "UDisks2 does not provide it for this disk; smartctl (smartmontools) is not installed",
 );
+pub static HEALTH_UDISKS_MISSING: Tr = Tr::new(
+    "service UDisks2 indisponible ; vérifiez qu'udisks2 est installé et que le service fonctionne",
+    "UDisks2 service unavailable; check that udisks2 is installed and the service is running",
+);
+pub static HEALTH_SMART_OFF: Tr = Tr::new(
+    "SMART est désactivé sur ce disque",
+    "SMART is turned off on this disk",
+);
+pub static HEALTH_NOT_READ_YET: Tr = Tr::new(
+    "aucun relevé disponible pour l'instant ; le disque est peut-être en veille ou vient d'être branché",
+    "no reading available yet; the disk may be asleep or may have just been connected",
+);
+/// {} : date et heure.
+pub static HEALTH_READ_AT: Tr = Tr::new("relevé du {}", "read on {}");
+/// {} : nombre de disques, 2 au moins.
+pub static HEALTH_WORST_OF: Tr = Tr::new("le moins bon des {} disques", "worst of {} disks");
 pub static HEALTH_ASLEEP: Tr = Tr::new(
     "disque en veille, non réveillé pour la lire",
     "disk asleep, not woken up to read it",

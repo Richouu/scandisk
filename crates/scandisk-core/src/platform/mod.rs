@@ -22,6 +22,8 @@
 //! - `smb_share_path` : chemin local d'un partage `smb://serveur/partage`.
 
 #[cfg(unix)]
+mod udisks;
+#[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 pub use unix::*;

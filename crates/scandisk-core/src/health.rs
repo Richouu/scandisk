@@ -1,9 +1,10 @@
 //! Santé du disque (SMART) : verdict, usure, heures de fonctionnement, secteurs défectueux.
 //!
 //! La lecture est propre au système (`platform::disk_health`) : SMART des disques SATA
-//! sous Windows (en administrateur), `smartctl` de smartmontools sous Linux. Ce module
-//! interprète ce qu'elles renvoient.
+//! sous Windows (en administrateur), UDisks2 puis `smartctl` de smartmontools sous Linux. Ce
+//! module interprète ce qu'elles renvoient.
 
+use chrono::{DateTime, Local};
 use serde_json::Value;
 
 use crate::text;
@@ -42,6 +43,10 @@ pub struct DiskHealth {
     pub bad_sectors: Option<u64>,
     /// Température en degrés Celsius.
     pub temperature: Option<u8>,
+    /// Heure du relevé (secondes Unix), seulement s'il n'est pas récent.
+    pub read_at: Option<i64>,
+    /// Disques derrière le volume (RAID, LVM, btrfs) : celui-ci est le moins bon d'entre eux.
+    pub disks: usize,
 }
 
 impl DiskHealth {
@@ -69,7 +74,30 @@ impl DiskHealth {
         if let Some(temperature) = self.temperature {
             parts.push(format!("{temperature} °C"));
         }
+        if let Some(time) = self
+            .read_at
+            .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
+        {
+            let time = time
+                .with_timezone(&Local)
+                .format(text::DATE_TIME_FORMAT.get());
+            parts.push(text::HEALTH_READ_AT.fill(time));
+        }
+        if self.disks > 1 {
+            parts.push(text::HEALTH_WORST_OF.fill(self.disks));
+        }
         parts.join(" · ")
+    }
+
+    /// Compteur de secteurs défectueux lu à part : le plus élevé des deux est gardé.
+    pub fn with_bad_sectors(mut self, counted: Option<u64>) -> DiskHealth {
+        self.bad_sectors = self.bad_sectors.max(counted);
+        self.verdict = verdict(
+            self.verdict == Verdict::Failing,
+            self.bad_sectors,
+            self.wear,
+        );
+        self
     }
 }
 
@@ -78,8 +106,14 @@ impl DiskHealth {
 pub enum Unavailable {
     /// Lecture réservée à l'administrateur (Windows) ou à root (Linux).
     NeedsAdmin,
-    /// smartctl (smartmontools) n'est pas installé.
+    /// UDisks2 ne suit pas ce disque, et smartctl (smartmontools) n'est pas installé.
     ToolMissing,
+    /// UDisks2 absent, et smartctl absent ou refusé sans les droits root (Linux).
+    UdisksMissing,
+    /// SMART désactivé sur le disque.
+    SmartOff,
+    /// UDisks2 n'a encore fait aucun relevé (disque en veille ou tout juste branché).
+    NotReadYet,
     /// Disque en veille : on ne le réveille pas pour si peu.
     Asleep,
     /// Le disque ou son raccordement ne la donne pas (USB, disque virtuel…).
@@ -97,6 +131,9 @@ impl Unavailable {
             Unavailable::NeedsAdmin if cfg!(windows) => text::HEALTH_NEEDS_ADMIN_WINDOWS.get(),
             Unavailable::NeedsAdmin => text::HEALTH_NEEDS_ROOT.get(),
             Unavailable::ToolMissing => text::HEALTH_TOOL_MISSING.get(),
+            Unavailable::UdisksMissing => text::HEALTH_UDISKS_MISSING.get(),
+            Unavailable::SmartOff => text::HEALTH_SMART_OFF.get(),
+            Unavailable::NotReadYet => text::HEALTH_NOT_READ_YET.get(),
             Unavailable::Asleep => text::HEALTH_ASLEEP.get(),
             Unavailable::Unsupported => text::HEALTH_UNSUPPORTED.get(),
             Unavailable::NoAnswer => text::HEALTH_NO_ANSWER.get(),
@@ -106,6 +143,30 @@ impl Unavailable {
 }
 
 pub type Health = Result<DiskHealth, Unavailable>;
+
+/// Santé d'un volume réparti sur plusieurs disques : celle du moins bon. Un disque illisible
+/// passe avant un disque en bon état, pour ne jamais dire « bonne » sans preuve.
+pub fn worst(all: impl IntoIterator<Item = Health>) -> Health {
+    let rank = |health: &Health| match health {
+        Ok(h) if h.verdict == Verdict::Failing => (3, 0, 0),
+        Ok(h) if h.verdict == Verdict::Watch => {
+            (2, h.bad_sectors.unwrap_or(0), h.wear.unwrap_or(0))
+        }
+        Err(_) => (1, 0, 0),
+        Ok(h) => (0, 0, h.wear.unwrap_or(0)),
+    };
+    let mut disks = 0;
+    let mut worst: Option<Health> = None;
+    for health in all {
+        disks += 1;
+        if worst.as_ref().is_none_or(|w| rank(&health) > rank(w)) {
+            worst = Some(health);
+        }
+    }
+    let mut health = worst.unwrap_or(Err(Unavailable::NotADisk))?;
+    health.disks = disks;
+    Ok(health)
+}
 
 /// Usure à partir de laquelle un SSD est « à surveiller ».
 const WEAR_WATCH: u8 = 90;
@@ -176,6 +237,8 @@ pub fn from_ata(model: &str, attributes: &[AtaAttribute], failing: bool) -> Disk
         wear,
         bad_sectors,
         temperature,
+        read_at: None,
+        disks: 1,
     }
 }
 
@@ -205,7 +268,7 @@ pub fn from_nvme_log(model: &str, log: &[u8]) -> Option<DiskHealth> {
     ))
 }
 
-fn nvme(
+pub(crate) fn nvme(
     model: &str,
     failing: bool,
     wear: Option<u8>,
@@ -220,6 +283,8 @@ fn nvme(
         wear,
         bad_sectors,
         temperature,
+        read_at: None,
+        disks: 1,
     }
 }
 
@@ -344,6 +409,8 @@ mod tests {
                 wear: Some(12),
                 bad_sectors: Some(0),
                 temperature: Some(35),
+                read_at: None,
+                disks: 1,
             }
         );
         assert_eq!(
@@ -446,6 +513,8 @@ mod tests {
                 wear: Some(7),
                 bad_sectors: Some(0),
                 temperature: Some(38),
+                read_at: None,
+                disks: 1,
             }
         );
         log[160..176].copy_from_slice(&3u128.to_le_bytes());
@@ -466,6 +535,39 @@ mod tests {
         log[128..144].copy_from_slice(&u128::MAX.to_le_bytes());
         assert_eq!(from_nvme_log("", &log).unwrap().hours, Some(u64::MAX));
         assert!(from_nvme_log("", &log[..100]).is_none());
+    }
+
+    #[test]
+    fn the_worst_disk_speaks_for_the_volume() {
+        let good = |wear| Ok(nvme("BON", false, Some(wear), Some(0), None, None));
+        let watch = Ok(nvme("USÉ", false, Some(95), Some(0), None, None));
+        let failing = Ok(nvme("MORT", true, None, None, None, None));
+        let unread: Health = Err(Unavailable::NotReadYet);
+        let model = |all: &[&Health]| worst(all.iter().map(|&h| h.clone())).map(|h| h.model);
+        assert_eq!(worst([good(1)]), good(1));
+        assert_eq!(
+            model(&[&good(1), &watch, &unread, &failing, &good(2)]).as_deref(),
+            Ok("MORT")
+        );
+        assert_eq!(model(&[&good(1), &unread, &watch]).as_deref(), Ok("USÉ"));
+        assert_eq!(model(&[&good(1), &unread]), Err(Unavailable::NotReadYet));
+        let both = worst([good(1), good(4)]).unwrap();
+        assert_eq!((both.wear, both.disks), (Some(4), 2));
+        assert!(both.summary().ends_with("le moins bon des 2 disques"));
+        assert_eq!(worst([]), Err(Unavailable::NotADisk));
+    }
+
+    #[test]
+    fn an_old_reading_shows_its_time() {
+        let health = DiskHealth {
+            read_at: Some(1_800_000_000),
+            ..nvme("", false, None, None, None, None)
+        };
+        let time = DateTime::from_timestamp(1_800_000_000, 0)
+            .unwrap()
+            .with_timezone(&Local)
+            .format("%d/%m/%Y %H:%M");
+        assert_eq!(health.summary(), format!("bonne · relevé du {time}"));
     }
 
     #[test]
