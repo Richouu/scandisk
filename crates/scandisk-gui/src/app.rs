@@ -316,11 +316,17 @@ fn failure_card(ui: &mut egui::Ui, text: &str, path: &Path) -> Option<FailureCho
         if !beside {
             ui.add_space(10.0 - ui.spacing().item_spacing.y);
             // Au même bord gauche que la phrase, après l'icône.
-            let indent = 20.0 + ui.spacing().item_spacing.x;
-            ui.horizontal_wrapped(|ui| {
-                ui.add_space(indent);
-                ui.spacing_mut().item_spacing = egui::Vec2::splat(10.0);
-                choice = choice.take().or(copy(ui)).or(pick(ui));
+            let left = (20.0 + ui.spacing().item_spacing.x) as i8;
+            let margin = egui::Margin {
+                left,
+                ..egui::Margin::ZERO
+            };
+            egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+                ui.spacing_mut().interact_size.y = icons::PRIMARY;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::Vec2::splat(10.0);
+                    choice = choice.take().or(copy(ui)).or(pick(ui));
+                });
             });
         }
     });
@@ -6285,6 +6291,19 @@ mod tests {
                     let covered = shown[..index].iter().find(|other| other.intersects(*rect));
                     assert_eq!(covered, None, "{language:?} {width} : {rect:?}");
                 }
+                let [.., copy, pick] = shown;
+                let below = copy.top() > shown[4].bottom();
+                if width != 760.0 {
+                    assert_eq!(below, width < 760.0, "{language:?} {width} : {copy:?}");
+                }
+                let aligned = if pick.top() > copy.bottom() {
+                    // L'un sous l'autre : la marge de « Choisir » est plus grande de 6 points,
+                    // et « Copier » a une icône.
+                    pick.left() < copy.left() && pick.left() > shown[3].left()
+                } else {
+                    (pick.center().y - copy.center().y).abs() < 1.0
+                };
+                assert!(aligned, "{language:?} {width} : {copy:?} {pick:?}");
             }
         }
         fs::remove_dir_all(&dir).expect("nettoyage");

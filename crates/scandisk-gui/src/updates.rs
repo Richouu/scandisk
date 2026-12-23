@@ -157,6 +157,7 @@ impl Updates {
             crate::app::news(palette).show(ui, |ui| {
                 let available = text::GUI_UPDATE_AVAILABLE.fill(version);
                 if ui.available_width() < BANNER_ROW {
+                    ui.set_width(ui.available_width());
                     ui.add(egui::Label::new(available).wrap());
                     ui.add_space(10.0 - ui.spacing().item_spacing.y);
                     ui.horizontal_wrapped(|ui| {
