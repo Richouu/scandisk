@@ -186,7 +186,10 @@ pub fn dialog_buttons(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(if tight(ui.ctx()) { 0.0 } else { 14.0 });
     let size = Vec2::new(ui.available_width(), 38.0);
     let layout = egui::Layout::right_to_left(egui::Align::Center);
-    ui.allocate_ui_with_layout(size, layout, add);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        add(ui);
+    });
 }
 
 /// Fin du nom toujours lisible, en plus de l'extension.

@@ -24,6 +24,9 @@ const PROGRAM: Program = Program {
 /// Rythme auquel une fenêtre restée ouverte regarde si la vérification du jour est à faire.
 const TICK: Duration = Duration::from_secs(15 * 60);
 
+/// Largeur à partir de laquelle les boutons du bandeau tiennent à droite de l'annonce.
+const BANNER_ROW: f32 = 540.0;
+
 /// Réponse au bandeau.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -152,8 +155,23 @@ impl Updates {
         crate::app::banner_panel(ui, "update", |ui| {
             let palette = Palette::of(ui);
             crate::app::news(palette).show(ui, |ui| {
+                let available = text::GUI_UPDATE_AVAILABLE.fill(version);
+                if ui.available_width() < BANNER_ROW {
+                    ui.add(egui::Label::new(available).wrap());
+                    ui.add_space(10.0 - ui.spacing().item_spacing.y);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::Vec2::splat(10.0);
+                        if icons::plain(ui, text::GUI_UPDATE_OPEN.get()).clicked() {
+                            choice = Some(Choice::Open);
+                        }
+                        if icons::plain(ui, text::GUI_UPDATE_IGNORE.get()).clicked() {
+                            choice = Some(Choice::Ignore);
+                        }
+                    });
+                    return;
+                }
                 ui.horizontal(|ui| {
-                    ui.label(text::GUI_UPDATE_AVAILABLE.fill(version));
+                    ui.label(available);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if icons::plain(ui, text::GUI_UPDATE_IGNORE.get()).clicked() {
                             choice = Some(Choice::Ignore);
@@ -166,6 +184,14 @@ impl Updates {
             });
         });
         choice
+    }
+
+    #[cfg(test)]
+    pub fn announcing(version: &str) -> Updates {
+        Updates {
+            announced: Version::parse(version),
+            ..Updates::default()
+        }
     }
 
     /// Ouvre la page exacte de la version annoncée, dans un autre thread.

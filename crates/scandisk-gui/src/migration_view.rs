@@ -30,6 +30,8 @@ use crate::widgets::{
     FIELD, checkbox, elide_label, elided_label, follow_focus, row, whole_on_hover,
 };
 
+/// Place de la poignée de défilement de la page, à droite des tailles.
+const PAGE_SCROLL: f32 = 10.0;
 /// Colonne du nombre d'éléments.
 const COLUMNS: [f32; 1] = [90.0];
 /// Largeur minimale du libellé d'un problème.
@@ -300,6 +302,7 @@ impl MigrationView {
             .id_salt(("migration", self.pane == Pane::After))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.set_max_width(ui.available_width() - PAGE_SCROLL);
                 if self.pane == Pane::After {
                     self.verification(ui, view, tree, opts, settings.scan);
                 } else {
@@ -426,7 +429,6 @@ impl MigrationView {
                 .horizontal(|ui| {
                     let response = checkbox(ui, &mut checked, node.name().to_string_lossy());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(6.0);
                         ui.label(egui::RichText::new(format_size(node.logical, opts.units)).weak());
                     });
                     response

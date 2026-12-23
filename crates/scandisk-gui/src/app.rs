@@ -274,22 +274,33 @@ enum FailureChoice {
     Close,
 }
 
+/// Largeur à partir de laquelle les boutons tiennent à droite de la phrase, sinon dessous.
+const FAILURE_ROW: f32 = 640.0;
+
 /// Analyse impossible : la phrase, le dossier, et ce qu'on peut faire.
 fn failure_card(ui: &mut egui::Ui, text: &str, path: &Path) -> Option<FailureChoice> {
     let mut choice = None;
     let red = ui.visuals().error_fg_color;
     notice(&Palette::of(ui).danger).show(ui, |ui| {
+        let beside = ui.available_width() >= FAILURE_ROW;
+        let pick = |ui: &mut egui::Ui| {
+            icons::primary(ui, None, text::GUI_FAIL_PICK.get())
+                .clicked()
+                .then_some(FailureChoice::PickFolder)
+        };
+        let copy = |ui: &mut egui::Ui| {
+            icons::button(ui, Icon::Copy, text::GUI_FAIL_COPY.get())
+                .clicked()
+                .then_some(FailureChoice::Copy)
+        };
         let size = egui::Vec2::new(ui.available_width(), 38.0);
         let layout = egui::Layout::right_to_left(egui::Align::Center);
         ui.allocate_ui_with_layout(size, layout, |ui| {
             if icons::icon_button(ui, Icon::Close, text::GUI_DISMISS.get()).clicked() {
                 choice = Some(FailureChoice::Close);
             }
-            if icons::primary(ui, None, text::GUI_FAIL_PICK.get()).clicked() {
-                choice = Some(FailureChoice::PickFolder);
-            }
-            if icons::button(ui, Icon::Copy, text::GUI_FAIL_COPY.get()).clicked() {
-                choice = Some(FailureChoice::Copy);
+            if beside {
+                choice = choice.take().or(pick(ui)).or(copy(ui));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let (icon, _) =
@@ -302,6 +313,16 @@ fn failure_card(ui: &mut egui::Ui, text: &str, path: &Path) -> Option<FailureCho
                 });
             });
         });
+        if !beside {
+            ui.add_space(10.0 - ui.spacing().item_spacing.y);
+            // Au même bord gauche que la phrase, après l'icône.
+            let indent = 20.0 + ui.spacing().item_spacing.x;
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(indent);
+                ui.spacing_mut().item_spacing = egui::Vec2::splat(10.0);
+                choice = choice.take().or(copy(ui)).or(pick(ui));
+            });
+        }
     });
     choice
 }
@@ -6227,6 +6248,45 @@ mod tests {
             scan_problem(&root(denied)).get(),
             text::GUI_FAIL_DENIED.get()
         );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Petite fenêtre et fort zoom : le message d'une analyse impossible et l'annonce d'une
+    /// version passent leurs boutons dessous, sans rien couper ni recouvrir.
+    #[test]
+    fn banners_stay_readable_in_a_very_narrow_window() {
+        let dir = sample_dir("bandeaux");
+        for language in scandisk_core::lang::Lang::ALL {
+            let _lang = scandisk_core::lang::scoped(language);
+            let mut h = Harness::new(&dir);
+            h.app.session = None;
+            h.app.updates = Updates::announcing("0.7.0");
+            h.app.message = Some(Message {
+                text: text::GUI_FAIL_DRIVE.get().to_owned(),
+                error: true,
+                failure: Some((PathBuf::from("\\\\localhost\\absent"), "détail".into())),
+            });
+            for width in [507.0, 604.0, 700.0, 760.0, 900.0, 1100.0] {
+                h.size = Vec2::new(width, 420.0);
+                h.settle();
+                assert_eq!(h.cut_texts(), Vec::<String>::new(), "{language:?} {width}");
+                let shown = [
+                    text::GUI_UPDATE_AVAILABLE.fill("0.7.0"),
+                    text::GUI_UPDATE_OPEN.get().to_owned(),
+                    text::GUI_UPDATE_IGNORE.get().to_owned(),
+                    text::GUI_FAIL_DRIVE.get().to_owned(),
+                    "\\\\localhost\\absent".to_owned(),
+                    text::GUI_FAIL_COPY.get().to_owned(),
+                    text::GUI_FAIL_PICK.get().to_owned(),
+                ]
+                .map(|label| h.text_rect(&label).expect("texte affiché"));
+                for (index, rect) in shown.iter().enumerate() {
+                    assert!(rect.height() < 40.0, "{language:?} {width} : {rect:?}");
+                    let covered = shown[..index].iter().find(|other| other.intersects(*rect));
+                    assert_eq!(covered, None, "{language:?} {width} : {rect:?}");
+                }
+            }
+        }
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
