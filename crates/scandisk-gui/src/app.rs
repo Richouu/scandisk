@@ -4290,6 +4290,9 @@ mod tests {
         let title = h.text_rect(text::GUI_COPY_TITLE.get()).expect("titre");
         assert!((all.y - title.center().y).abs() < 2.0, "{all:?} {title:?}");
         assert!(all.x > title.right(), "{all:?} {title:?}");
+        // La pastille du nombre garde sa hauteur, centrée elle aussi.
+        let count = h.text_rect("1\u{a0}élément").expect("pastille");
+        assert!((all.y - count.center().y).abs() < 2.0, "{all:?} {count:?}");
         h.click(all, PointerButton::Primary);
         h.settle();
         assert_eq!(listed(&h), 2);

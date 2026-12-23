@@ -598,10 +598,12 @@ impl MigrationView {
         ui.add_space(4.0);
         ui.scope(|ui| {
             let hidden = all.count > checked.count;
+            let height = ui.spacing().interact_size.y;
             if hidden {
                 ui.spacing_mut().interact_size.y = icons::BUTTON;
             }
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().interact_size.y = height;
                 ui.label(egui::RichText::new(text::GUI_COPY_TITLE.get()).semibold());
                 if shown.count > 0 {
                     count_pill(ui, shown.count as u64);
