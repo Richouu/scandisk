@@ -385,6 +385,14 @@ fn drive(
         state.inks(palette).1,
     );
     let small = FontId::proportional(SUB_SIZE);
+    // Un peu plus petit plutôt que coupé.
+    let fitted = |text: &str, room: f32| {
+        if elide(&painter, text, &small, room) == text {
+            small.clone()
+        } else {
+            FontId::proportional(SUB_LEAST)
+        }
+    };
     if let Some((used, total, fraction)) = used {
         let bar = Rect::from_min_max(pos2(left, top + 13.0), pos2(rect.right() - 4.0, top + 17.0));
         gauge(&painter, bar, fraction, usage_color(fraction), NAV_TRACK);
@@ -394,14 +402,8 @@ fn drive(
             text::GUI_SIDE_OF.get(),
             format_size(total, units)
         );
-        // Un peu plus petit plutôt que coupé.
         let room = rect.right() - left;
-        let whole = |font: &FontId| elide(&painter, &amount, font, room) == amount;
-        let font = if whole(&small) {
-            small.clone()
-        } else {
-            FontId::proportional(SUB_LEAST)
-        };
+        let font = fitted(&amount, room);
         painter.text(
             pos2(left, top + 29.0),
             Align2::LEFT_CENTER,
@@ -423,11 +425,13 @@ fn drive(
             painter.circle_stroke(dot, 3.5, Stroke::new(1.0, color));
         }
         let label = format!("{}{COLON}{label}", text::GUI_SIDE_HEALTH.get());
+        let room = rect.right() - left - 13.0;
+        let font = fitted(&label, room);
         painter.text(
             pos2(left + 13.0, y),
             Align2::LEFT_CENTER,
-            elide(&painter, &label, &small, rect.right() - left - 13.0),
-            small,
+            elide(&painter, &label, &font, room),
+            font,
             NAV_MUTED,
         );
     }
