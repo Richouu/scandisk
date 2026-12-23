@@ -17,7 +17,7 @@ use crate::widgets::{elide, item_menu};
 /// prend le reste.
 const FILE_COLUMNS: [f32; 2] = [92.0, 112.0];
 /// Largeur minimale du nom.
-const NAME_MIN: f32 = 140.0;
+const NAME_MIN: f32 = 124.0;
 /// Place en dessous de laquelle le dossier n'est plus écrit après le nom (il est au survol).
 const FOLDER_MIN: f32 = 90.0;
 

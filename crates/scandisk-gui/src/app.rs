@@ -5575,6 +5575,10 @@ mod tests {
     #[test]
     fn nothing_is_cut_in_a_small_window() {
         let dir = sample_dir("petite-fenetre");
+        // Une taille à trois chiffres et une décimale, la plus courante ; rien n'est écrit.
+        let big = fs::File::create(dir.join("sauvegarde.iso")).expect("création");
+        big.set_len(1_019_000_000).expect("taille");
+        drop(big);
         let album = dir.join("Album de famille");
         fs::create_dir_all(&album).expect("création");
         let name = "Album de famille version définitive des vacances d'été 42.jpg";

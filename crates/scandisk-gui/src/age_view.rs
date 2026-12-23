@@ -22,7 +22,7 @@ const FILES_SHOWN: usize = 200;
 /// Colonnes numériques : taille, allouée, %, fichiers.
 const COLUMNS: [f32; 4] = [86.0, 86.0, 130.0, 84.0];
 /// Les mêmes, resserrées, quand la liste des fichiers manque de place.
-const NARROW_COLUMNS: [f32; 4] = [70.0, 70.0, 64.0, 58.0];
+const NARROW_COLUMNS: [f32; 4] = [78.0, 78.0, 64.0, 58.0];
 /// En dessous, l'en-tête du pourcentage se réduit à « % ».
 const PERCENT_WHOLE: f32 = 80.0;
 /// Largeur minimale du libellé de tranche, et sa largeur resserrée.
