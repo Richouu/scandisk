@@ -409,7 +409,7 @@ pub fn extension_of(name: &OsStr) -> Option<String> {
 
 /// Catégorie imposée par un dossier nommé `name` (minuscules), dont le parent s'appelle
 /// `parent` ; `at_root` : le dossier est à la racine d'un disque.
-fn dir_category(name: &str, parent: Option<&str>, at_root: bool) -> Option<Category> {
+pub(crate) fn dir_category(name: &str, parent: Option<&str>, at_root: bool) -> Option<Category> {
     if TRASH_DIRS.contains(&name)
         || name.starts_with(".trash-")
         || (name == "trash" && parent == Some("share"))
@@ -433,7 +433,7 @@ fn dir_category(name: &str, parent: Option<&str>, at_root: bool) -> Option<Categ
 }
 
 /// Catégorie donnée par le seul nom de fichier (minuscules), avant l'extension.
-fn name_category(name: &str) -> Option<Category> {
+pub(crate) fn name_category(name: &str) -> Option<Category> {
     if SYSTEM_FILES.contains(&name) {
         return Some(Category::System);
     }

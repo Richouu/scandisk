@@ -276,10 +276,6 @@ pub static GUI_HOME_TITLE: Tr = Tr::new(
     "Analyser un lecteur ou un dossier",
     "Scan a drive or a folder",
 );
-pub static GUI_HOME_HINT: Tr = Tr::new(
-    "Vous pouvez aussi ouvrir une analyse enregistrée.",
-    "You can also open a saved scan.",
-);
 pub static GUI_HOME_CHOOSE: Tr = Tr::new("Choisir un dossier…", "Choose a folder…");
 pub static GUI_HOME_PERSONAL: Tr = Tr::new("Dossier personnel", "Home folder");
 pub static GUI_HOME_PERSONAL_DETAIL: Tr = Tr::new(
@@ -949,7 +945,7 @@ pub static GUI_DUP_NONE_DETAIL: Tr = Tr::new(
     "Aucun fichier d'au moins la taille minimale n'existe en plusieurs exemplaires.",
     "No file of at least the minimum size exists in several copies.",
 );
-pub static GUI_DUP_READY: Tr = Tr::new("Aucune recherche lancée", "No search started");
+pub static GUI_DUP_READY: Tr = Tr::new("Trouvez les copies en trop", "Find extra copies");
 pub static GUI_DUP_CANCELLED: Tr = Tr::new(
     "Recherche interrompue : résultats incomplets.",
     "Search interrupted: incomplete results.",
@@ -960,6 +956,7 @@ pub static DUP_OUTDATED: Tr = Tr::new(
 );
 pub static DUP_UP_TO: Tr = Tr::new("jusqu'à", "up to");
 pub static DUP_OTHER_COPY: Tr = Tr::new("Autre exemplaire :", "Other copy:");
+pub static DUP_CHECKED_COPY: Tr = Tr::new("Autre exemplaire vérifié :", "Verified identical copy:");
 pub static DUP_RECHECK_RUNNING: Tr = Tr::new(
     "Comparaison avec l'autre exemplaire…",
     "Comparing with the other copy…",
@@ -976,6 +973,80 @@ pub static DUP_RECHECK_UNREADABLE: Tr = Tr::new(
     "Attention : impossible de lire l'un des deux fichiers pour les comparer.",
     "Warning: one of the files couldn't be read for comparison.",
 );
+/// Dossiers personnels sous leur nom sur le disque, en minuscules : Windows garde les noms
+/// anglais. Sous Linux, ils ne servent que si le compte n'a pas déclaré les siens.
+pub(crate) const PERSONAL_FOLDERS: &[&str] = &[
+    "desktop",
+    "documents",
+    "downloads",
+    "music",
+    "pictures",
+    "videos",
+    "bureau",
+    "images",
+    "musique",
+    "téléchargements",
+    "vidéos",
+];
+pub static DUP_PERSONAL: Tr = Tr::new("Fichiers personnels", "Personal files");
+pub static DUP_PROGRAMS: Tr = Tr::new("Programmes et autres", "Programs and other files");
+/// Après une taille : « 4,7 Gio de copies en trop ».
+pub static DUP_EXTRA: Tr = Tr::new("de copies en trop", "in extra copies");
+/// Du côté des programmes, une copie n'est pas « en trop » : « 2,1 Gio de copies ».
+pub static DUP_EXTRA_PROGRAMS: Tr = Tr::new("de copies", "in copies");
+pub static GUI_DUP_PROGRAMS_NOTE: Tr = Tr::new(
+    "Ces copies sont souvent utiles : chaque programme garde les siennes. En retirer une peut l'empêcher de fonctionner. ScanDisk range aussi ici les fichiers dont il n'est pas sûr.",
+    "A program may need its own copy in a specific location. Removing that copy can stop the program from working. ScanDisk also lists files here when it can't confidently classify them.",
+);
+pub static GUI_DUP_NEEDED: Tr = Tr::new(
+    "Un programme peut avoir besoin de ce fichier à cet endroit. Sans lui, il peut ne plus fonctionner.",
+    "A program may need this file in this location. Without it, the program may stop working.",
+);
+pub static GUI_DUP_NONE_PERSONAL: Tr = Tr::new(
+    "Aucun doublon parmi vos fichiers personnels",
+    "No duplicates among your personal files",
+);
+pub static GUI_DUP_NONE_PROGRAMS: Tr = Tr::new(
+    "Aucun doublon parmi les programmes et autres fichiers",
+    "No duplicates among programs and other files",
+);
+pub static GUI_DUP_OTHER_SIDE: Tr = Tr::new(
+    "Les doublons trouvés sont tous dans « {} ».",
+    "All the duplicates found are in “{}”.",
+);
+pub static GUI_DUP_RESTART_SHORT: Tr = Tr::new("Relancer", "Search again");
+pub static GUI_DUP_METHOD: Tr = Tr::new(
+    "Comment se fait la recherche ?",
+    "How does the search work?",
+);
+pub static GUI_DUP_READY_DETAIL: Tr = Tr::new(
+    "ScanDisk compare le contenu des fichiers, pas seulement leur nom. Il ne supprime rien : c'est vous qui choisissez.",
+    if cfg!(windows) {
+        "ScanDisk compares file contents, not just names. Searching doesn't delete any files. You then choose which copies to move to the Recycle Bin."
+    } else {
+        "ScanDisk compares file contents, not just names. Searching doesn't delete any files. You then choose which copies to move to the trash."
+    },
+);
+pub static GUI_DUP_MORE_ACTIONS: Tr = Tr::new("Autres actions", "More actions");
+pub static WHY_TRASH: Tr = Tr::new(
+    "Dans la corbeille",
+    if cfg!(windows) {
+        "In the Recycle Bin"
+    } else {
+        "In the trash"
+    },
+);
+pub static WHY_STEAM: Tr = Tr::new("Dossier Steam", "Steam folder");
+pub static WHY_GAMES: Tr = Tr::new("Dossier de jeux", "Games folder");
+pub static WHY_SYSTEM: Tr = Tr::new("Dossier du système", "System folder");
+pub static WHY_PROGRAMS: Tr = Tr::new("Dossier d'un programme", "Program folder");
+pub static WHY_DEVELOPMENT: Tr = Tr::new("Dossier de développement", "Development folder");
+pub static WHY_CACHE: Tr = Tr::new("Fichiers temporaires", "Temporary files");
+pub static WHY_WINE: Tr = Tr::new("Dossier Wine", "Wine folder");
+pub static WHY_APP_DATA: Tr = Tr::new("Données d'un programme", "Program data");
+pub static WHY_HIDDEN: Tr = Tr::new("Dossier caché", "Hidden folder");
+pub static WHY_LIBRARY: Tr = Tr::new("Bibliothèque ou pilote", "Library or driver");
+pub static WHY_UNSURE: Tr = Tr::new("Catégorie incertaine", "Uncertain category");
 pub static GUI_DUP_COPIES: Tr = Tr::new("exemplaires de", "copies of");
 pub static GUI_DUP_READ: Tr = Tr::new(
     "fichiers comparés sur leurs 64 premiers Kio",
@@ -1076,8 +1147,12 @@ pub static REPORT_AGES: Tr = Tr::new(
 );
 pub static REPORT_LARGEST: Tr = Tr::new("Plus gros fichiers", "Largest files");
 pub static REPORT_DUPLICATES: Tr = Tr::new("Fichiers en double", "Duplicate files");
-pub static REPORT_DUP_RECOVERABLE: Tr =
-    Tr::new("Récupérable (doublons)", "Recoverable (duplicates)");
+/// Chiffre du haut du rapport : les seules copies à trier avec l'utilisateur.
+pub static REPORT_DUP_PERSONAL: Tr = Tr::new("Doublons personnels", "Personal duplicates");
+pub static REPORT_DUP_EXTRA: Tr = Tr::new(
+    "Taille des copies supplémentaires",
+    "Size of additional copies",
+);
 pub static REPORT_DUP_COPIES: Tr = Tr::new("Exemplaires", "Copies");
 pub static REPORT_ERRORS: Tr =
     Tr::new("Éléments inaccessibles", "Items that could not be accessed");
@@ -1244,9 +1319,60 @@ pub static GUI_NAV_CHANGES: Tr = Tr::new("Évolution", "Changes");
 pub static GUI_NAV_REPORTS: Tr = Tr::new("Rapports", "Reports");
 pub static GUI_NAV_MIGRATION: Tr = Tr::new("Migration", "Migration");
 
+// --- À quoi sert chaque page : sous son titre, et au survol dans la barre de gauche --------
+
+pub static PAGE_HOME: Tr = Tr::new(
+    "Choisissez un lecteur ou un dossier pour voir ce qui prend de la place.",
+    "Choose a drive or folder to see what's taking up space.",
+);
+pub static PAGE_OVERVIEW: Tr = Tr::new(
+    "Ce qui prend de la place, dossier par dossier.",
+    "See what's taking up space, folder by folder.",
+);
+pub static PAGE_TYPES: Tr = Tr::new(
+    "Voyez la place prise par chaque type de fichier : vidéos, photos, documents, etc.",
+    "See how much space each file type uses, from videos and photos to documents.",
+);
+pub static PAGE_AGES: Tr = Tr::new(
+    "Regroupez les fichiers par date de dernière modification, pas de dernière ouverture.",
+    "See files grouped by when they were last modified, not when they were last opened.",
+);
+pub static PAGE_SEARCH: Tr = Tr::new(
+    "Retrouvez un fichier par son nom, sa taille, sa date ou son type.",
+    "Find a file by name, size, date, or type.",
+);
+pub static PAGE_DUPLICATES: Tr = Tr::new(
+    "Les mêmes fichiers rangés à plusieurs endroits. Comparez les emplacements avant de retirer une copie.",
+    "Find files with identical contents and compare their locations before removing a copy.",
+);
+pub static PAGE_MIGRATION: Tr = Tr::new(
+    "Vous changez de disque ou de PC ? ScanDisk vous aide à préparer la copie, puis à la vérifier. Il ne copie pas les fichiers.",
+    "Prepare a copy to another drive or PC, then check the result. ScanDisk doesn't copy the files.",
+);
+pub static PAGE_CLEANUP: Tr = Tr::new(
+    "Repérez ce qui pourrait libérer de la place et vérifiez avant de supprimer.",
+    "See what could free up space and check it before deleting anything.",
+);
+pub static PAGE_CHANGES: Tr = Tr::new(
+    "Comparez deux analyses pour voir quels dossiers ont grossi ou diminué.",
+    "Compare two scans to see which folders grew or shrank.",
+);
+pub static PAGE_REPORTS: Tr = Tr::new(
+    "Créez un rapport de l'analyse à conserver ou à remettre à un client.",
+    "Create a scan report to keep or share with a client.",
+);
+pub static PAGE_PROGRAMS: Tr = Tr::new(
+    "Voyez combien de place prennent les programmes détectés.",
+    "See how much space the detected programs use.",
+);
+pub static PAGE_SIZE_MAP: Tr = Tr::new(
+    "Repérez les gros fichiers : les plus volumineux occupent les plus grands rectangles.",
+    "Spot large files: the largest ones take up the biggest rectangles.",
+);
+
 // --- Migration : problèmes de copie ------------------------------------------------------
 
-pub static GUI_COPY_TITLE: Tr = Tr::new("Problèmes de copie", "Copy problems");
+pub static GUI_COPY_TITLE: Tr = Tr::new("À vérifier selon la destination", "Potential copy issues");
 pub static GUI_COPY_WAIT: Tr = Tr::new(
     "Les problèmes de copie seront cherchés à la fin de l'analyse.",
     "Copy problems will be checked when the scan finishes.",
@@ -1256,11 +1382,33 @@ pub static GUI_COPY_NONE_DETAIL: Tr = Tr::new(
     "Aucun problème trouvé par les contrôles des chemins pour Windows, des tailles pour une clé en FAT32 et des noms pour OneDrive.",
     "No issues found in the checks for Windows paths, FAT32 file sizes and OneDrive names.",
 );
-pub static GUI_ESTIMATE_TITLE: Tr = Tr::new("Durée de la copie", "Copy time");
+/// Sous « Aucun problème », quand un élément décoché en a.
+pub static GUI_COPY_NONE_CHECKED: Tr = Tr::new(
+    "Aucun problème dans les éléments cochés",
+    "No problems in the checked items",
+);
+pub static GUI_COPY_SEE_ALL: Tr = Tr::new("Voir tous les problèmes ({})", "See all problems ({})");
+pub static GUI_COPY_SEE_CHECKED: Tr = Tr::new(
+    "Voir seulement les éléments cochés",
+    "See checked items only",
+);
+/// Sens de « FAT32 », au survol du mot.
+pub static GUI_COPY_FAT32: Tr = Tr::new(
+    "Format courant des clés USB et des cartes mémoire. Un fichier doit y faire moins de 4 Gio.",
+    "A common format for USB drives and memory cards. Each file must be smaller than 4 GiB.",
+);
+pub static GUI_ESTIMATE_TITLE: Tr =
+    Tr::new("Que voulez-vous copier ?", "What do you want to copy?");
 pub static GUI_ESTIMATE_ALL: Tr = Tr::new("Tout cocher", "Check all");
 pub static GUI_ESTIMATE_NONE: Tr = Tr::new("Tout décocher", "Uncheck all");
 pub static GUI_ESTIMATE_MORE: Tr = Tr::new("Afficher les {} autres éléments", "Show {} more items");
-pub static GUI_ESTIMATE_SELECTION: Tr = Tr::new("Sélection", "Selection");
+pub static GUI_ESTIMATE_SELECTION: Tr = Tr::new("À copier", "To copy");
+/// Entre deux nombres : « 340 fichiers et 86 dossiers ».
+pub static GUI_ESTIMATE_AND: Tr = Tr::new("et", "and");
+pub static GUI_ESTIMATE_NOTE: Tr = Tr::new(
+    "Durées estimées, à ajuster dans Réglages.",
+    "Estimated times, adjustable in Settings.",
+);
 pub static GUI_ESTIMATE_FILES: Tr = Tr::new("fichiers", "files");
 pub static GUI_ESTIMATE_DIRS: Tr = Tr::new("dossiers", "folders");
 pub static GUI_ESTIMATE_USB: Tr = Tr::new("Clé USB 3", "USB 3 drive");
@@ -1275,31 +1423,56 @@ pub static GUI_GROUP_MIGRATION: Tr = Tr::new(
     "Migration : débits de la durée estimée",
     "Migration: speeds for the estimated time",
 );
-pub static GUI_COPY_PICK: Tr = Tr::new(
-    "Sélectionnez un problème pour voir les éléments concernés.",
-    "Select a problem to see the items involved.",
-);
 pub static GUI_COL_PROBLEM: Tr = Tr::new("Problème", "Problem");
 pub static GUI_COL_ITEMS: Tr = Tr::new("Éléments", "Items");
 pub static COPY_LONG_PATHS: Tr = Tr::new(
     "Chemins de plus de 259 caractères",
     "Paths longer than 259 characters",
 );
+pub static COPY_LONG_PATHS_SHORT: Tr = Tr::new(
+    "L'Explorateur Windows peut échouer. Raccourcissez-les.",
+    "Windows File Explorer may fail. Shorten them.",
+);
+pub static COPY_LONG_PATHS_NONE: Tr = Tr::new(
+    "Aucun chemin de plus de 259 caractères",
+    "No paths longer than 259 characters",
+);
 pub static COPY_LONG_PATHS_HINT: Tr = Tr::new(
-    "L'Explorateur et certains outils de copie peuvent échouer sur ces chemins (tout le contenu des dossiers listés est concerné). Raccourcir le chemin, ou copier avec un outil qui gère les chemins longs, comme Robocopy.",
-    "File Explorer and some copy tools may fail on these paths (everything in the listed folders is affected). Shorten the path or use a tool that supports long paths, such as Robocopy.",
+    "Tout le contenu des dossiers listés est concerné. Vous pouvez aussi copier avec un outil qui gère les chemins longs, comme Robocopy.",
+    "Everything in the listed folders is affected. You can also use a copy tool that supports long paths, such as Robocopy.",
 );
 pub static COPY_LARGE_FILES: Tr = Tr::new("Fichiers de 4 Gio ou plus", "Files of 4 GiB or more");
+pub static COPY_LARGE_FILES_SHORT: Tr = Tr::new(
+    "Une clé formatée en FAT32 les refuse. Aucun souci en exFAT ou NTFS.",
+    "These files are too large for FAT32. This limit doesn't apply to exFAT or NTFS.",
+);
+pub static COPY_LARGE_FILES_NONE: Tr = Tr::new(
+    "Aucun fichier de 4 Gio ou plus",
+    "No files of 4 GiB or more",
+);
 pub static COPY_LARGE_FILES_HINT: Tr = Tr::new(
-    "Une clé ou un disque en FAT32 refuse ces fichiers : utiliser un support formaté en exFAT ou en NTFS. Formater un support efface son contenu : sauvegarder d'abord les fichiers qu'il contient.",
-    "A FAT32 drive refuses these files. Use a drive formatted as exFAT or NTFS. Back up any files on the drive before reformatting it: formatting erases its contents.",
+    "Avant de formater une clé ou un disque en exFAT ou en NTFS, sauvegardez ses fichiers : le formatage efface tout.",
+    "Before formatting a drive as exFAT or NTFS, back up its files: formatting erases everything.",
 );
 pub static COPY_BAD_NAMES: Tr = Tr::new("Noms refusés par OneDrive", "Names refused by OneDrive");
+pub static COPY_BAD_NAMES_SHORT: Tr = Tr::new(
+    "Renommez-les si vous copiez vers OneDrive.",
+    "Rename them if you're copying to OneDrive.",
+);
+pub static COPY_BAD_NAMES_NONE: Tr = Tr::new(
+    "Aucun nom refusé par OneDrive",
+    "No names refused by OneDrive",
+);
 pub static COPY_BAD_NAMES_HINT: Tr = Tr::new(
     "OneDrive et SharePoint refusent ces noms : caractères \" * : < > ? / \\ |, espace au début ou à la fin, point à la fin, noms réservés (CON, NUL, COM1…), fichiers temporaires d'Office (~$).",
     "OneDrive and SharePoint refuse these names: characters \" * : < > ? / \\ |, a space at the start or end, a period at the end, reserved names (CON, NUL, COM1…), Office temporary files (~$).",
 );
 pub static COPY_UNREADABLE: Tr = Tr::new("Éléments illisibles", "Unreadable items");
+pub static COPY_UNREADABLE_SHORT: Tr = Tr::new(
+    "Ces éléments peuvent ne pas être copiés. Vérifiez que vous pouvez les ouvrir.",
+    "These items might not be copied. Check that you can open them.",
+);
+pub static COPY_UNREADABLE_NONE: Tr = Tr::new("Aucun élément illisible", "No unreadable items");
 pub static COPY_TIME_UNDER_A_MINUTE: Tr = Tr::new("moins d'une minute", "less than a minute");
 
 // --- Nettoyage : ce qui peut partir (D1) ---------------------------------------------------
@@ -1442,6 +1615,19 @@ pub static REPORT_RECO_DUPLICATES: Tr = Tr::new(
     "Doublons à trier avec l'utilisateur",
     "Duplicates to sort out with the user",
 );
+pub static REPORT_RECO_PROGRAMS: Tr = Tr::new(
+    "À laisser en place : des programmes peuvent avoir besoin de ces copies",
+    "Leave in place: programs may need these copies",
+);
+/// Doublons d'un côté dans un tableau : « Doublons : fichiers personnels ».
+pub static REPORT_RECO_DUP_PERSONAL: Tr = Tr::new(
+    "Doublons : fichiers personnels",
+    "Duplicates: personal files",
+);
+pub static REPORT_RECO_DUP_PROGRAMS: Tr = Tr::new(
+    "Doublons : programmes et autres",
+    "Duplicates: programs and other files",
+);
 pub static GUI_NAV_CLEANUP: Tr = Tr::new("Nettoyage", "Cleanup");
 pub static GUI_CLEAN_WAIT: Tr = Tr::new(
     "Ce qui peut partir sera chiffré à la fin de l'analyse.",
@@ -1460,12 +1646,13 @@ pub static GUI_CLEAN_TOTAL: Tr = Tr::new(
     "peuvent être libérés : des pistes à vérifier",
     "can be freed: leads to check",
 );
-pub static GUI_CLEAN_INTRO: Tr = Tr::new(
-    "ScanDisk montre ce qui pourrait libérer de la place. Il ne supprime définitivement des fichiers que si vous confirmez le vidage de la corbeille. Suivez l'action indiquée pour chaque piste.",
+/// Sous la phrase de la page.
+pub static GUI_CLEAN_NOTE: Tr = Tr::new(
+    "ScanDisk ne supprime définitivement les fichiers de la corbeille que si vous confirmez son vidage.",
     if cfg!(windows) {
-        "ScanDisk shows what could free up space. It only deletes files when you explicitly confirm emptying the Recycle Bin. Follow the suggested action for each item."
+        "ScanDisk permanently deletes files from the Recycle Bin only if you confirm that you want to empty it."
     } else {
-        "ScanDisk shows what could free up space. It only deletes files when you explicitly confirm emptying the trash. Follow the suggested action for each item."
+        "ScanDisk permanently deletes files from the trash only if you confirm that you want to empty it."
     },
 );
 pub static GUI_CLEAN_OPEN_CLEANMGR: Tr =
@@ -1662,15 +1849,25 @@ pub static CHECK_TOO_DEEP_HINT: Tr = Tr::new(
 );
 pub static GUI_MIGRATION_BEFORE: Tr = Tr::new("Avant la copie", "Before the copy");
 pub static GUI_MIGRATION_AFTER: Tr = Tr::new("Après la copie", "After the copy");
-pub static GUI_CHECK_INTRO: Tr = Tr::new(
-    "Comparez la source analysée à sa copie (nouveau serveur, disque, clé) : ce qui manque, ce qui diffère, ce qui est en plus.",
-    "Compare the scanned source with its copy (new server, disk, USB drive): what is missing, what differs, what is extra.",
+/// Entre les deux boutons : l'étape que ScanDisk ne fait pas.
+pub static GUI_MIGRATION_COPY: Tr = Tr::new(
+    "Vous copiez avec votre outil habituel",
+    "You copy with your usual tool",
 );
+pub static GUI_MIGRATION_COPY_SHORT: Tr = Tr::new("Vous copiez", "You copy");
+pub static GUI_CHECK_TITLE: Tr = Tr::new("Tout est-il bien arrivé ?", "Check the copy");
+/// « {} » : `GUI_CHECK_WHOLE`, en gras.
+pub static GUI_CHECK_INTRO: Tr = Tr::new(
+    "Montrez à ScanDisk où se trouve la copie. Il la compare à {}, même aux éléments que vous avez décochés, et montre ce qui manque, ce qui diffère ou ce qui est en plus.",
+    "Choose where the copy is stored. ScanDisk compares it with {}, including unchecked items, and lists anything missing, different, or extra.",
+);
+pub static GUI_CHECK_WHOLE: Tr = Tr::new("toute l'analyse", "all items from the original scan");
 pub static GUI_CHECK_PICK: Tr = Tr::new("Choisir la copie…", "Choose the copy…");
 pub static GUI_CHECK_NO_COPY: Tr = Tr::new("Aucune copie choisie", "No copy chosen");
-pub static GUI_CHECK_CONTENT: Tr = Tr::new(
-    "Vérifier aussi le contenu (plus lent : chaque fichier est relu des deux côtés)",
-    "Also check the content (slower: every file is read again on both sides)",
+pub static GUI_CHECK_CONTENT: Tr = Tr::new("Vérifier aussi le contenu", "Also check the content");
+pub static GUI_CHECK_CONTENT_HINT: Tr = Tr::new(
+    "Plus sûr mais plus lent : chaque fichier est relu des deux côtés.",
+    "ScanDisk also compares the contents of files found on both sides. This check takes longer.",
 );
 pub static GUI_CHECK_RUN: Tr = Tr::new("Vérifier", "Check");
 pub static GUI_CHECK_STOP: Tr = Tr::new("Arrêter", "Stop");
@@ -1885,7 +2082,8 @@ pub static HEALTH_NOT_READ_YET: Tr = Tr::new(
 /// {} : date et heure.
 pub static HEALTH_READ_AT: Tr = Tr::new("relevé du {}", "read on {}");
 /// {} : nombre de disques, 2 au moins.
-pub static HEALTH_WORST_OF: Tr = Tr::new("le moins bon des {} disques", "worst of {} disks");
+pub static HEALTH_WORST_OF: Tr =
+    Tr::new("le moins bon des {}\u{a0}disques", "worst of {}\u{a0}disks");
 pub static HEALTH_ASLEEP: Tr = Tr::new(
     "disque en veille, non réveillé pour la lire",
     "disk asleep, not woken up to read it",
@@ -1939,6 +2137,8 @@ pub static DUP_ERR_SIZE_CHANGED: Tr = Tr::new(
 );
 /// Date et heure dans les rapports (format de chrono).
 pub static REPORT_DATE_FORMAT: Tr = Tr::new("%d/%m/%Y à %H:%M", "%d %b %Y, %H:%M");
+/// Jour seul (format de chrono).
+pub static DATE_FORMAT: Tr = Tr::new("%d/%m/%Y", "%d %b %Y");
 /// Date et heure dans les listes et les comparaisons (format de chrono).
 pub static DATE_TIME_FORMAT: Tr = Tr::new("%d/%m/%Y %H:%M", "%d %b %Y %H:%M");
 pub static GUI_MB_PER_S_SUFFIX: Tr = Tr::new(" Mo/s", " MB/s");
@@ -1955,10 +2155,6 @@ pub static GUI_MS_PER_FILE_SUFFIX: Tr = Tr::new(" ms/fichier", " ms/file");
 // --- Programmes installés ------------------------------------------------------------------
 
 pub static GUI_NAV_PROGRAMS: Tr = Tr::new("Programmes", "Programs");
-pub static PROGRAMS_INTRO: Tr = Tr::new(
-    "Programmes détectés sur cet ordinateur et place qu'ils occupent.",
-    "Programs detected on this computer and the space they use.",
-);
 pub static PROGRAMS_SEARCH: Tr = Tr::new("Rechercher un programme", "Search programs");
 pub static PROGRAMS_LOADING: Tr = Tr::new(
     "Recherche des programmes installés…",

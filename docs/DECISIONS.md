@@ -615,6 +615,17 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 - **Plusieurs disques derrière un volume** : RAID logiciel, LVM (`slaves`) et Btrfs (`/sys/fs/btrfs/<id>/devices`) sont suivis jusqu'à chaque disque. La santé affichée est celle du moins bon ; un disque illisible passe avant un disque en bon état.
 - **Icône du menu Linux** : le SVG était resté à l'ancien dessin. Un test le compare maintenant au dessin de `icon.rs`, dont viennent déjà l'icône de la fenêtre et le `.ico` de Windows.
 
+## 2026-12-23 — 0.7.0, doublons, migration et une phrase par page
+
+- **Doublons en deux listes** (choix de l'auteur) : « Fichiers personnels » d'abord, « Programmes et autres » à part, avec leur nombre et leur taille. Les copies d'un programme sont souvent utiles : mêlées aux photos, elles poussaient à supprimer des DLL. Rien n'est caché, tout est dans l'une des deux listes.
+- **Règles du tri** (`sides.rs`), la première qui convient, d'après le chemin complet : dossier de programme, de jeu ou du système ; bibliothèque ou pilote ; dossier personnel du compte (emplacement réel, pas son nom français) ; ailleurs, type clair seulement ; le reste va avec les programmes. Pas d'appel à pacman, dpkg ou rpm.
+- **Groupe des deux côtés** : personnel seulement avec deux copies personnelles au moins. Seules celles-ci comptent, « À garder » est la plus ancienne d'entre elles, et la relecture avant suppression compare avec une autre copie personnelle.
+- **Côté programmes** : pas de « À garder », la raison du classement après chaque chemin, un avertissement dans la confirmation sous Linux aussi. La confirmation nomme toujours la copie relue.
+- **Migration en étapes** (choix de l'auteur) : avant la copie, la copie faite ailleurs, après la copie. Volume, durées et problèmes sont visibles sans défiler à 1100 × 700. Les problèmes suivent les cases cochées ; un bouton montre ceux de toute l'analyse sans rien recocher. Un élément qui a deux problèmes compte une fois.
+- **Une phrase par page** (choix de l'auteur, commun à la suite) : sous le titre, et à droite de la barre latérale au survol ou au clavier. Elle remplace les introductions ; la précision sur le vidage de la corbeille reste dans « Nettoyage ».
+- **Rapports HTML et PDF** : la recommandation « doublons » ne compte que les fichiers personnels ; les programmes ont leur propre ligne, « à laisser en place ».
+- **Santé du disque** : un nombre et son unité ne sont plus séparés par un retour à la ligne.
+
 ## Pistes pour une prochaine version
 
 - **Parcours Windows sans droits administrateur plus rapide** (demandé le 2026-11-16, reporté par l'utilisateur). Aujourd'hui, chaque fichier est ouvert (`CreateFileW`) pour lire son identité (liens durs) et sa taille compressée (WOF) : c'est l'essentiel du temps, environ 60 000 éléments/s dans la VM. Piste : énumérer chaque dossier par `GetFileInformationByHandleEx(FileIdExtdDirectoryInfo)` ou `NtQueryDirectoryFile`. On obtient en une fois l'identité (dédoublonnage des liens durs par un ensemble d'identifiants, sans nombre de liens), la taille logique, la taille allouée et les attributs. Il ne faudrait ouvrir un fichier qu'en cas de doute (compressé, creux, point d'analyse, taille allouée nulle pour une taille logique non nulle). Risque : le pilote WOF masque les fichiers compressés dans l'énumération. À valider fichier par fichier contre `GetCompressedFileSizeW` sur System32 et les cas de test (`run-tests.ps1`, section « Cohérence de la taille allouée ») avant de l'activer.

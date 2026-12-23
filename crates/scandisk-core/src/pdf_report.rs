@@ -7,11 +7,12 @@ use std::io::{self, Write};
 use crate::analysis::{error_nodes, largest_files};
 use crate::categories::type_stats;
 use crate::cleanup;
-use crate::duplicates::DuplicateReport;
+use crate::duplicates::{DuplicateGroup, DuplicateReport};
 use crate::filter::{age_stats, now_secs};
 use crate::model::NodeId;
 use crate::pdf::{Document, Font, PAGE_HEIGHT, PAGE_WIDTH, Rgb, fit, text_width};
-use crate::report::{ReportInput, age_rgb, listing_rows, local_date};
+use crate::report::{ReportInput, age_rgb, duplicates_to_sort, listing_rows, local_date};
+use crate::sides::Side;
 use crate::text::{self, COLON};
 use crate::units::{format_count, format_percent, format_size};
 
@@ -87,6 +88,15 @@ impl Layout {
         self.doc
             .text(LEFT, self.y, SMALL, Font::Regular, WEAK, note);
         self.y += 3.0;
+    }
+
+    /// Texte discret sur plusieurs lignes.
+    fn paragraph(&mut self, text: &str) {
+        for line in wrap(text, RIGHT - LEFT, SMALL, Font::Regular) {
+            self.next_row(&[]);
+            self.doc
+                .text(LEFT, self.y, SMALL, Font::Regular, WEAK, &line);
+        }
     }
 
     /// Barre horizontale proportionnelle (fond gris, part colorée).
@@ -224,8 +234,8 @@ fn summary(layout: &mut Layout, input: &ReportInput<'_>, path: &str) {
     ];
     if let Some(dups) = input.duplicates {
         cards.push((
-            dups.space(format_size(dups.wasted(), input.units)),
-            text::REPORT_DUP_RECOVERABLE.get(),
+            dups.space(format_size(dups.total(Side::Personal).1, input.units)),
+            text::REPORT_DUP_PERSONAL.get(),
             false,
         ));
     }
@@ -489,8 +499,8 @@ fn wrap(text: &str, max: f32, size: f32, font: Font) -> Vec<String> {
 /// Recommandations chiffrées (D3) : ce qui peut libérer de la place, et les doublons.
 fn recommendations_section(layout: &mut Layout, input: &ReportInput<'_>) {
     let found = cleanup::find(input.tree);
-    let wasted = input.duplicates.map_or(0, DuplicateReport::wasted);
-    if found.is_empty() && wasted == 0 {
+    let duplicates = duplicates_to_sort(input);
+    if found.is_empty() && duplicates.is_empty() {
         return;
     }
     layout.heading(text::REPORT_RECO.get());
@@ -513,13 +523,7 @@ fn recommendations_section(layout: &mut Layout, input: &ReportInput<'_>) {
             let size = format_size(f.allocated, input.units);
             (f.category.label(), size, f.category.action())
         })
-        .chain(input.duplicates.filter(|_| wasted > 0).map(|dups| {
-            (
-                text::REPORT_DUPLICATES.get(),
-                dups.space(format_size(wasted, input.units)),
-                text::REPORT_RECO_DUPLICATES.get(),
-            )
-        }));
+        .chain(duplicates);
     for (index, (label, size, how)) in rows.enumerate() {
         layout.next_row(&columns);
         layout.stripe(index);
@@ -589,66 +593,60 @@ fn duplicates_section(layout: &mut Layout, input: &ReportInput<'_>) {
     let Some(dups) = input.duplicates else {
         return;
     };
-    let tree = input.tree;
+
     layout.heading(text::REPORT_DUPLICATES.get());
-    layout.y += 11.0;
-    let line = format!(
-        "{} {} · {} {}",
-        format_count(dups.groups.len() as u64),
-        text::plural(
-            dups.groups.len() as u64,
-            &text::GUI_DUP_GROUP,
-            &text::GUI_DUP_GROUPS
-        ),
-        dups.space(format_size(dups.wasted(), input.units)),
-        text::GUI_DUP_RECOVERABLE.get()
+    if dups.outdated {
+        layout.paragraph(text::DUP_OUTDATED.get());
+    }
+    for side in Side::ALL {
+        layout.ensure(ROW * 4.0);
+        layout.y += ROW + 3.0;
+        let summary = dups.summary(side, input.units);
+        layout
+            .doc
+            .text(LEFT, layout.y, 8.5, Font::Bold, INK, &summary);
+        if side == Side::Programs && dups.on(side).next().is_some() {
+            layout.paragraph(text::GUI_DUP_PROGRAMS_NOTE.get());
+        }
+        for group in dups.on(side).take(TOP_DUPLICATES) {
+            duplicate_group(layout, input, dups, group);
+        }
+    }
+}
+
+fn duplicate_group(
+    layout: &mut Layout,
+    input: &ReportInput<'_>,
+    dups: &DuplicateReport,
+    group: &DuplicateGroup,
+) {
+    let tree = input.tree;
+    let present = dups.present(tree, group);
+    if present.len() < 2 {
+        return;
+    }
+    layout.ensure(ROW * (present.len() as f32 + 1.5));
+    layout.y += ROW + 3.0;
+    let title = format!(
+        "{} {} {} — {}",
+        dups.copies(group),
+        text::GUI_DUP_COPIES.get(),
+        format_size(group.size, input.units),
+        dups.space(format_size(dups.extra(group), input.units)),
     );
     layout
         .doc
-        .text(LEFT, layout.y, 8.5, Font::Regular, INK, &line);
-    if dups.outdated {
-        let notice = text::DUP_OUTDATED.get();
-        for line in wrap(notice, RIGHT - LEFT, SMALL, Font::Regular) {
-            layout.next_row(&[]);
-            layout
-                .doc
-                .text(LEFT, layout.y, SMALL, Font::Regular, WEAK, &line);
-        }
-    }
-    for group in dups.groups.iter().take(TOP_DUPLICATES) {
-        let present: Vec<NodeId> = group
-            .files
-            .iter()
-            .copied()
-            .filter(|&id| tree.is_attached(id))
-            .collect();
-        if present.len() < 2 {
-            continue;
-        }
-        layout.ensure(ROW * (present.len() as f32 + 1.5));
-        layout.y += ROW + 3.0;
-        let title = format!(
-            "{} {} {} — {} {}",
-            present.len(),
-            text::GUI_DUP_COPIES.get(),
-            format_size(group.size, input.units),
-            dups.space(format_size(
-                group.size * (present.len() as u64 - 1),
-                input.units
-            )),
-            text::GUI_DUP_RECOVERABLE.get()
-        );
+        .text(LEFT, layout.y, SMALL, Font::Bold, INK, &title);
+    for id in present {
+        layout.next_row(&[]);
+        let why = dups.why(id).map(|why| format!(" ({})", why.label()));
+        let why = why.unwrap_or_default();
+        let room = RIGHT - LEFT - 12.0 - text_width(&why, SMALL, Font::Regular);
+        let path = tree.path(id).to_string_lossy().into_owned();
+        let line = fit(&path, room, SMALL, Font::Regular) + &why;
         layout
             .doc
-            .text(LEFT, layout.y, SMALL, Font::Bold, INK, &title);
-        for id in present {
-            layout.next_row(&[]);
-            let path = tree.path(id).to_string_lossy().into_owned();
-            let path = fit(&path, RIGHT - LEFT - 12.0, SMALL, Font::Regular);
-            layout
-                .doc
-                .text(LEFT + 12.0, layout.y, SMALL, Font::Regular, WEAK, &path);
-        }
+            .text(LEFT + 12.0, layout.y, SMALL, Font::Regular, WEAK, &line);
     }
 }
 

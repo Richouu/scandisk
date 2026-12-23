@@ -1,6 +1,7 @@
 //! Onglet « Doublons » : lance la recherche en arrière-plan (la lecture des fichiers ne
-//! tient jamais le verrou de l'arbre), affiche la progression, puis les groupes triés
-//! par espace récupérable, dépliables, avec les actions habituelles sur chaque fichier.
+//! tient jamais le verrou de l'arbre), affiche la progression, puis les groupes triés par
+//! place prise, dépliables, avec les actions habituelles sur chaque fichier. Les fichiers
+//! personnels d'abord ; les copies des programmes ont leur propre liste.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -9,9 +10,9 @@ use std::time::Instant;
 use crossbeam_channel::Receiver;
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
 use scandisk_core::duplicates::{
-    DuplicateGroup, DuplicateOptions, DuplicateProgress, DuplicateReport, collect_candidates,
-    find_duplicates,
+    DuplicateOptions, DuplicateProgress, DuplicateReport, collect_candidates, find_duplicates,
 };
+use scandisk_core::sides::{Places, Side, Why};
 use scandisk_core::units::parse_size;
 use scandisk_core::{CancelToken, NodeId, Tree, format_size, text};
 
@@ -25,18 +26,22 @@ use crate::types_view::{CHIP, category_chip};
 use crate::view::{
     DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, context_menu, triangle,
 };
-use crate::widgets::{elide, field, item_menu, row, whole_on_hover};
+use crate::widgets::{self, elide, field, item_menu, row, whole_on_hover};
 use scandisk_core::categories::category_of;
 
 /// Largeur de la date et de l'action (« À garder » ou « Corbeille ») d'un fichier.
 const DATE_WIDTH: f32 = 130.0;
 const ACTION_WIDTH: f32 = 110.0;
+/// Sous cette largeur, « Relancer » remplace « Relancer la recherche ».
+const SHORT_BELOW: f32 = 640.0;
+/// Largeur du texte et des explications avant la première recherche.
+const INTRO_WIDTH: f32 = 420.0;
 
 /// Recherche en cours.
 struct Job {
     progress: Arc<DuplicateProgress>,
     cancel: CancelToken,
-    result: Receiver<DuplicateReport>,
+    result: Receiver<(DuplicateReport, Places)>,
     started: Instant,
 }
 
@@ -54,10 +59,18 @@ pub struct DuplicatesView {
     job: Option<Job>,
     report: Option<DuplicateReport>,
     elapsed: f64,
+    /// Liste affichée ; « Fichiers personnels » après chaque recherche.
+    pub(crate) side: Side,
+    /// Emplacements qui servent au tri ; `None` : ceux de ce PC, relus à chaque recherche.
+    pub(crate) places: Option<Places>,
+    /// « Comment se fait la recherche ? » est déplié.
+    method: bool,
     expanded: HashSet<usize>,
     pub selected: Option<NodeId>,
     /// Rectangles des lignes visibles au dernier affichage (tests).
     pub(crate) row_rects: Vec<(DupRow, Rect)>,
+    /// Boutons des deux listes au dernier affichage (tests).
+    pub(crate) side_rects: Vec<Rect>,
 }
 
 impl Default for DuplicatesView {
@@ -67,19 +80,15 @@ impl Default for DuplicatesView {
             job: None,
             report: None,
             elapsed: 0.0,
+            side: Side::Personal,
+            places: None,
+            method: false,
             expanded: HashSet::new(),
             selected: None,
             row_rects: Vec::new(),
+            side_rects: Vec::new(),
         }
     }
-}
-
-/// Fichiers d'un groupe encore dans l'arbre, du plus ancien au plus récent.
-fn present(tree: &Tree, group: &DuplicateGroup) -> Vec<NodeId> {
-    let files = group.files.iter().copied();
-    let mut present: Vec<NodeId> = files.filter(|&id| tree.is_attached(id)).collect();
-    present.sort_by_key(|&id| tree.get(id).modified_secs().unwrap_or(i64::MAX));
-    present
 }
 
 impl DuplicatesView {
@@ -135,11 +144,22 @@ impl DuplicatesView {
     }
 
     /// Exemplaire qui resterait si `id` était supprimé : celui à garder, ou le suivant si
-    /// c'est lui qu'on supprime.
+    /// c'est lui qu'on supprime. Une copie personnelle passe avant celle d'un programme.
     pub fn other_copy(&self, tree: &Tree, id: NodeId) -> Option<NodeId> {
-        let mut groups = self.report.as_ref()?.groups.iter();
-        let group = groups.find(|group| group.files.contains(&id))?;
-        present(tree, group).into_iter().find(|&other| other != id)
+        let report = self.report.as_ref()?;
+        let group = report
+            .groups
+            .iter()
+            .find(|group| group.files.contains(&id))?;
+        let present = report.present(tree, group);
+        present.into_iter().find(|&other| other != id)
+    }
+
+    /// Un programme peut avoir besoin de ce doublon à sa place. Ce qui est déjà dans la
+    /// corbeille ne sert plus à rien.
+    pub fn needed(&self, id: NodeId) -> bool {
+        let why = self.report.as_ref().and_then(|report| report.why(id));
+        why.is_some_and(|why| why != Why::Trash)
     }
 
     /// Démarre la recherche : relève les candidats (rapide, sous le verrou déjà pris
@@ -157,9 +177,10 @@ impl DuplicatesView {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let (worker_progress, worker_cancel, ctx) =
             (Arc::clone(&progress), cancel.clone(), ctx.clone());
+        let places = self.places.clone();
         std::thread::spawn(move || {
             let report = find_duplicates(candidates, &worker_cancel, &worker_progress);
-            let _ = tx.send(report);
+            let _ = tx.send((report, places.unwrap_or_else(Places::read)));
             ctx.request_repaint();
         });
         self.job = Some(Job {
@@ -169,6 +190,7 @@ impl DuplicatesView {
             started: Instant::now(),
         });
         self.report = None;
+        self.side = Side::Personal;
         self.expanded.clear();
         self.selected = None;
     }
@@ -177,8 +199,9 @@ impl DuplicatesView {
     /// pendant la lecture des fichiers.
     fn poll(&mut self, tree: &Tree) {
         let Some(job) = &self.job else { return };
-        if let Ok(mut report) = job.result.try_recv() {
+        if let Ok((mut report, places)) = job.result.try_recv() {
             report.refresh(tree);
+            report.arrange(tree, &places);
             self.elapsed = job.started.elapsed().as_secs_f64();
             self.report = Some(report);
             self.job = None;
@@ -200,6 +223,7 @@ impl DuplicatesView {
         actions: &mut Vec<ViewAction>,
     ) {
         self.row_rects.clear();
+        self.side_rects.clear();
         self.poll(tree);
         if menu.busy() {
             crate::view::empty_state(
@@ -210,24 +234,14 @@ impl DuplicatesView {
             );
             return;
         }
-        self.controls(ui, tree, opts);
-        ui.add_space(8.0);
         // Avant la première recherche : ce qu'elle fait. Ensuite, ces explications et
         // le détail des lectures passent dans l'infobulle du résumé.
         if self.report.is_none() && self.job.is_none() {
-            let detail = format!(
-                "{}\n\n{}",
-                text::GUI_DUP_INTRO.get(),
-                text::GUI_DUP_NOTE.get()
-            );
-            crate::view::empty_state(
-                ui,
-                Icon::Duplicates,
-                text::GUI_DUP_READY.get(),
-                Some(&detail),
-            );
+            self.opening(ui, tree);
             return;
         }
+        self.controls(ui, opts, tree);
+        ui.add_space(8.0);
         if let Some(job) = &self.job {
             let p = job.progress.snapshot();
             let fraction = if p.total == 0 {
@@ -253,54 +267,146 @@ impl DuplicatesView {
         }
     }
 
-    /// Résumé (groupes et place à gagner, détails au survol), taille minimale et bouton.
-    fn controls(&mut self, ui: &mut egui::Ui, tree: &Tree, opts: DisplayOptions) {
-        let summary = self
-            .report
-            .as_ref()
-            .filter(|_| self.job.is_none())
-            .map(|report| {
-                let (_, groups, wasted, _) = self.rows(tree, report);
-                let mut detail = format!(
-                    "{}\n{}\n\n{} {}, {} {} · {}",
-                    text::GUI_DUP_INTRO.get(),
-                    text::GUI_DUP_NOTE.get(),
-                    format::count(report.read_partial),
-                    text::plural(
-                        report.read_partial,
-                        &text::GUI_DUP_READ_ONE,
-                        &text::GUI_DUP_READ
-                    ),
-                    format::count(report.read_full),
-                    text::GUI_DUP_READ_FULL.get(),
-                    format::duration(std::time::Duration::from_secs_f64(self.elapsed))
-                );
-                if report.errors > 0 {
-                    detail.push_str(&format!(
-                        " · {} {}",
-                        format::count(report.errors),
-                        text::plural(
-                            report.errors,
-                            &text::GUI_DUP_SKIPPED_ONE,
-                            &text::GUI_DUP_SKIPPED
-                        )
-                    ));
-                }
-                let space = report.space(format_size(wasted, opts.units));
-                (groups, space, detail)
+    /// Avant la première recherche : ce qu'elle fait, la taille minimale et le bouton.
+    fn opening(&mut self, ui: &mut egui::Ui, tree: &Tree) {
+        let known = ui.scope_id().with("hauteur");
+        let height: f32 = ui.data(|data| data.get_temp(known)).unwrap_or_default();
+        let above = ((ui.available_height() - height) / 2.0).max(8.0);
+        egui::ScrollArea::vertical()
+            .id_salt("duplicates-opening")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(above);
+                let content = ui.vertical_centered(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::splat(widgets::BADGE), Sense::hover());
+                    widgets::badge(
+                        ui.painter(),
+                        rect.center(),
+                        Icon::Duplicates,
+                        Palette::of(ui),
+                    );
+                    ui.add_space(8.0);
+                    let title = egui::RichText::new(text::GUI_DUP_READY.get());
+                    ui.label(title.size(style::BODY_SIZE + 2.0).semibold());
+                    ui.add_space(4.0);
+                    let intro = |ui: &mut egui::Ui, text: &str| {
+                        ui.scope(|ui| {
+                            ui.set_max_width(INTRO_WIDTH);
+                            ui.label(egui::RichText::new(text).weak());
+                        });
+                    };
+                    intro(ui, text::GUI_DUP_READY_DETAIL.get());
+                    ui.add_space(12.0);
+                    aligned(ui, "chercher", icons::PRIMARY, 0.5, |ui| {
+                        self.search(ui, tree, text::GUI_DUP_START.get());
+                    });
+                    ui.add_space(12.0);
+                    aligned(ui, "methode", 24.0, 0.5, |ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        let ink = Palette::of(ui).accent_ink;
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(icons::SIZE), Sense::hover());
+                        ui.painter().add(triangle(rect.center(), self.method, ink));
+                        let label = egui::RichText::new(text::GUI_DUP_METHOD.get()).medium();
+                        let button = egui::Button::new(label.color(ink)).frame(false);
+                        if ui.add(button).clicked() {
+                            self.method = !self.method;
+                        }
+                    });
+                    if self.method {
+                        ui.add_space(4.0);
+                        intro(ui, text::GUI_DUP_INTRO.get());
+                        ui.add_space(6.0);
+                        intro(ui, text::GUI_DUP_NOTE.get());
+                    }
+                });
+                let height = content.response.rect.height();
+                ui.data_mut(|data| data.insert_temp(known, height));
             });
+    }
+
+    /// Taille minimale et bouton de recherche.
+    fn search(&mut self, ui: &mut egui::Ui, tree: &Tree, label: &str) {
+        ui.label(text::GUI_DUP_MIN.get());
+        let invalid = parse_size(&self.min_size).is_none();
+        let mut edit = egui::TextEdit::singleline(&mut self.min_size).desired_width(70.0);
+        if invalid {
+            edit = edit.text_color(ui.visuals().error_fg_color);
+        }
+        let response = ui.add(field(edit));
+        if invalid {
+            response.on_hover_text(text::GUI_SEARCH_SIZE_INVALID.get());
+        }
+        if self.job.is_some() {
+            if icons::button(ui, Icon::Stop, text::GUI_DUP_STOP.get()).clicked() {
+                self.stop();
+            }
+            return;
+        }
+        let start = ui.add_enabled_ui(!invalid, |ui| icons::primary(ui, Some(Icon::Search), label));
+        if start.inner.clicked() {
+            let ctx = ui.ctx().clone();
+            self.start(tree, &ctx);
+        }
+    }
+
+    /// Place prise par la liste affichée (détails au survol), nouvelle recherche, puis le
+    /// choix de la liste.
+    fn controls(&mut self, ui: &mut egui::Ui, opts: DisplayOptions, tree: &Tree) {
+        let report = self.report.as_ref().filter(|_| self.job.is_none());
+        let found = report.filter(|report| !report.groups.is_empty());
+        let size = |report: &DuplicateReport, bytes| report.space(format_size(bytes, opts.units));
+        let summary = found.map(|report| {
+            let mut detail = format!(
+                "{}\n{}\n\n{} {}, {} {} · {}",
+                text::GUI_DUP_INTRO.get(),
+                text::GUI_DUP_NOTE.get(),
+                format::count(report.read_partial),
+                text::plural(
+                    report.read_partial,
+                    &text::GUI_DUP_READ_ONE,
+                    &text::GUI_DUP_READ
+                ),
+                format::count(report.read_full),
+                text::GUI_DUP_READ_FULL.get(),
+                format::duration(std::time::Duration::from_secs_f64(self.elapsed))
+            );
+            if report.errors > 0 {
+                detail.push_str(&format!(
+                    " · {} {}",
+                    format::count(report.errors),
+                    text::plural(
+                        report.errors,
+                        &text::GUI_DUP_SKIPPED_ONE,
+                        &text::GUI_DUP_SKIPPED
+                    )
+                ));
+            }
+            let (_, bytes) = report.total(self.side);
+            let space = format!("{} {}", size(report, bytes), self.side.copies());
+            (space, detail)
+        });
+        let sides = found.map(|report| {
+            [
+                (Side::Personal, Icon::User),
+                (Side::Programs, Icon::Package),
+            ]
+            .map(|(side, icon)| {
+                let (groups, bytes) = report.total(side);
+                let content = format!("{} · {}", format::count(groups as u64), size(report, bytes));
+                (side, icon, content)
+            })
+        });
+        let again = match (&self.report, ui.available_width() < SHORT_BELOW) {
+            (None, _) => text::GUI_DUP_START.get(),
+            (Some(_), true) => text::GUI_DUP_RESTART_SHORT.get(),
+            (Some(_), false) => text::GUI_DUP_RESTART.get(),
+        };
         row(ui, icons::PRIMARY, |ui| {
-            if let Some((groups, space, detail)) = summary.filter(|s| s.0 > 0) {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} {} · {} {}",
-                        format::count(groups as u64),
-                        text::plural(groups as u64, &text::GUI_DUP_GROUP, &text::GUI_DUP_GROUPS),
-                        space,
-                        text::GUI_DUP_RECOVERABLE.get()
-                    ))
-                    .semibold(),
-                );
+            let mut place = 0.0;
+            if let Some((space, detail)) = summary {
+                ui.label(egui::RichText::new(space).semibold());
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::splat(icons::SIZE), Sense::hover());
                 icons::paint(
@@ -310,64 +416,48 @@ impl DuplicatesView {
                     ui.visuals().weak_text_color(),
                 );
                 response.on_hover_text(detail);
-                ui.add_space(16.0);
+                place = 1.0;
             }
-            ui.label(text::GUI_DUP_MIN.get());
-            let invalid = parse_size(&self.min_size).is_none();
-            let mut edit = egui::TextEdit::singleline(&mut self.min_size).desired_width(90.0);
-            if invalid {
-                edit = edit.text_color(ui.visuals().error_fg_color);
-            }
-            let response = ui.add(field(edit));
-            if invalid {
-                response.on_hover_text(text::GUI_SEARCH_SIZE_INVALID.get());
-            }
-            if self.job.is_some() {
-                if icons::button(ui, Icon::Stop, text::GUI_DUP_STOP.get()).clicked() {
-                    self.stop();
-                }
-            } else {
-                let label = if self.report.is_some() {
-                    text::GUI_DUP_RESTART.get()
-                } else {
-                    text::GUI_DUP_START.get()
-                };
-                let start =
-                    ui.add_enabled_ui(!invalid, |ui| icons::primary(ui, Some(Icon::Search), label));
-                if start.inner.clicked() {
-                    let ctx = ui.ctx().clone();
-                    self.start(tree, &ctx);
-                }
-            }
+            aligned(ui, "relancer", icons::PRIMARY, place, |ui| {
+                self.search(ui, tree, again)
+            });
         });
+        if let Some(sides) = sides {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                for (side, icon, content) in sides {
+                    let chosen = self.side == side;
+                    let choice = icons::choice(ui, chosen, icon, side.label(), content);
+                    self.side_rects.push(choice.rect);
+                    if choice.clicked() {
+                        self.side = side;
+                        self.selected = None;
+                    }
+                }
+            });
+        }
     }
 
-    /// Lignes visibles : groupes encore valides (au moins deux fichiers présents dans
-    /// l'arbre), et fichiers des groupes dépliés.
-    /// Les fichiers d'un groupe vont du plus ancien au plus récent : le premier, sans
-    /// doute l'original, est celui à garder (renvoyés à part).
-    fn rows(
-        &self,
-        tree: &Tree,
-        report: &DuplicateReport,
-    ) -> (Vec<DupRow>, usize, u64, HashSet<NodeId>) {
+    /// Lignes de la liste affichée : ses groupes, et les fichiers des groupes dépliés.
+    /// Du côté personnel, la copie la plus ancienne, sans doute l'original, est celle à
+    /// garder (renvoyées à part). Aucun conseil pour les programmes : chacun garde les siennes.
+    fn rows(&self, tree: &Tree, report: &DuplicateReport) -> (Vec<DupRow>, HashSet<NodeId>) {
         let mut rows = Vec::new();
         let mut keep = HashSet::new();
-        let (mut groups, mut wasted) = (0, 0);
         for (index, group) in report.groups.iter().enumerate() {
-            let present = present(tree, group);
-            if present.len() < 2 {
+            if report.side(group) != self.side {
                 continue;
             }
-            groups += 1;
-            wasted += group.size * (present.len() as u64 - 1);
-            keep.insert(present[0]);
-            rows.push(DupRow::Group(index, present.len()));
+            rows.push(DupRow::Group(index, report.copies(group)));
             if self.expanded.contains(&index) {
+                let present = report.present(tree, group);
+                if self.side == Side::Personal {
+                    keep.extend(present.first());
+                }
                 rows.extend(present.into_iter().map(DupRow::File));
             }
         }
-        (rows, groups, wasted, keep)
+        (rows, keep)
     }
 
     fn results(
@@ -379,24 +469,42 @@ impl DuplicatesView {
         menu: MenuState,
         actions: &mut Vec<ViewAction>,
     ) {
-        let (rows, groups, _, keep) = self.rows(tree, report);
         if report.cancelled {
             ui.colored_label(ui.visuals().warn_fg_color, text::GUI_DUP_CANCELLED.get());
         }
         if report.outdated {
             ui.colored_label(ui.visuals().warn_fg_color, text::DUP_OUTDATED.get());
         }
-        if groups == 0 && report.outdated {
+        if report.groups.is_empty() {
+            if !report.outdated {
+                crate::view::empty_state(
+                    ui,
+                    Icon::Check,
+                    text::GUI_DUP_NONE.get(),
+                    Some(text::GUI_DUP_NONE_DETAIL.get()),
+                );
+            }
             return;
         }
-        if groups == 0 {
-            crate::view::empty_state(
-                ui,
-                Icon::Check,
-                text::GUI_DUP_NONE.get(),
-                Some(text::GUI_DUP_NONE_DETAIL.get()),
-            );
+        let (rows, keep) = self.rows(tree, report);
+        if rows.is_empty() {
+            let (none, other) = match self.side {
+                Side::Personal => (&text::GUI_DUP_NONE_PERSONAL, Side::Programs),
+                Side::Programs => (&text::GUI_DUP_NONE_PROGRAMS, Side::Personal),
+            };
+            let detail = text::GUI_DUP_OTHER_SIDE.fill(other.label());
+            crate::view::empty_state(ui, Icon::Check, none.get(), Some(&detail));
             return;
+        }
+        if self.side == Side::Programs {
+            let palette = Palette::of(ui);
+            let frame = egui::Frame::new()
+                .fill(palette.accent_soft)
+                .corner_radius(8)
+                .inner_margin(egui::Margin::symmetric(12, 8));
+            let text = text::GUI_DUP_PROGRAMS_NOTE.get();
+            widgets::message(ui, frame, Icon::Info, palette.accent_ink, palette.ink, text);
+            ui.add_space(6.0);
         }
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::vertical()
@@ -445,12 +553,11 @@ impl DuplicatesView {
                     expanded,
                     color,
                 ));
-                let first = group.files.iter().copied().find(|&id| tree.is_attached(id));
+                let first = report.present(tree, group).first().copied();
                 let name = first
                     .map(|id| tree.get(id).name().to_string_lossy().into_owned())
                     .unwrap_or_default();
                 let category = first.map(|id| category_of(tree, id));
-                let wasted = group.size * (present as u64 - 1);
                 let summary = format!(
                     "{present} {} {}",
                     text::GUI_DUP_COPIES.get(),
@@ -486,7 +593,7 @@ impl DuplicatesView {
                 painter.text(
                     right,
                     Align2::RIGHT_CENTER,
-                    report.space(format_size(wasted, opts.units)),
+                    report.space(format_size(report.extra(group), opts.units)),
                     FontId::proportional(14.0),
                     visuals.strong_text_color(),
                 );
@@ -516,13 +623,27 @@ impl DuplicatesView {
                     Pos2::new(rect.right() - ACTION_WIDTH - DATE_WIDTH, rect.bottom()),
                 );
                 let shown = shown.to_string_lossy();
-                painter.with_clip_rect(path_clip).text(
+                // Pourquoi ce fichier est du côté des programmes, à la suite de son chemin.
+                let why = report.why(id).map(|why| {
+                    painter.layout_no_wrap(
+                        why.label().to_owned(),
+                        FontId::proportional(style::SMALL_SIZE),
+                        visuals.weak_text_color(),
+                    )
+                });
+                let after = why.as_ref().map_or(0.0, |why| why.size().x + 8.0);
+                let room = path_clip.right() - left - 8.0 - after;
+                let end = painter.with_clip_rect(path_clip).text(
                     Pos2::new(left, rect.center().y),
                     Align2::LEFT_CENTER,
-                    elide(&painter, &shown, &font, path_clip.right() - left - 8.0),
+                    elide(&painter, &shown, &font, room),
                     font.clone(),
                     color,
                 );
+                if let Some(why) = why {
+                    let at = Pos2::new(end.right() + 8.0, rect.center().y - why.size().y / 2.0);
+                    painter.galley(at, why, visuals.weak_text_color());
+                }
                 painter.text(
                     Pos2::new(rect.right() - ACTION_WIDTH - 8.0, rect.center().y),
                     Align2::RIGHT_CENTER,
@@ -545,6 +666,26 @@ impl DuplicatesView {
                         visuals.weak_text_color(),
                     );
                     keep_label.on_hover_text(text::GUI_DUP_KEEP_HINT.get());
+                } else if self.side == Side::Personal && report.why(id).is_some() {
+                    // Copie d'un programme dans un groupe personnel : pas de bouton direct.
+                    let more = Rect::from_center_size(
+                        Pos2::new(right.x - 10.0, rect.center().y),
+                        Vec2::new(28.0, action.height()),
+                    );
+                    let more = ui.interact(more, ui.scope_id().with(("plus", id)), Sense::click());
+                    more.widget_info(|| {
+                        let name = text::GUI_DUP_MORE_ACTIONS.get();
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, name)
+                    });
+                    if more.hovered() {
+                        painter.rect_filled(more.rect, 4.0, visuals.widgets.hovered.weak_bg_fill);
+                    }
+                    let icon = Rect::from_center_size(more.rect.center(), Vec2::splat(18.0));
+                    icons::paint(&painter, icon, Icon::More, visuals.text_color());
+                    egui::Popup::menu(&more).show(|ui| {
+                        context_menu(ui, id, false, false, tree, menu, actions);
+                    });
+                    more.on_hover_text(text::GUI_DUP_MORE_ACTIONS.get());
                 } else if menu.can_trash(tree, id) {
                     let trash =
                         ui.interact(action, ui.scope_id().with(("trash", id)), Sense::click());
@@ -591,4 +732,29 @@ impl DuplicatesView {
             }
         }
     }
+}
+
+/// Contenu placé dans la largeur restante : 0 à gauche, 0,5 au milieu, 1 à droite. Sa largeur
+/// est celle de l'image précédente.
+fn aligned(
+    ui: &mut egui::Ui,
+    salt: &str,
+    height: f32,
+    place: f32,
+    add: impl FnOnce(&mut egui::Ui),
+) {
+    let id = ui.scope_id().with(salt);
+    let known: Option<f32> = ui.data(|data| data.get_temp(id));
+    row(ui, height, |ui| {
+        let room = (ui.available_width() - known.unwrap_or_default()).max(0.0);
+        ui.add_space(room * place);
+        let width = row(ui, height, |ui| {
+            add(ui);
+            ui.min_rect().width()
+        });
+        if known.is_none_or(|known| (known - width).abs() > 0.5) {
+            ui.data_mut(|data| data.insert_temp(id, width));
+            ui.ctx().request_discard("aligned-width");
+        }
+    });
 }

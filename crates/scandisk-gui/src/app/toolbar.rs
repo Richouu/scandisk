@@ -107,20 +107,19 @@ impl ScanDiskApp {
     }
 
     /// Titre de l'écran affiché et phrase qui l'accompagne.
-    fn page_title(&self) -> (&'static str, Option<&'static str>) {
+    fn page_title(&self) -> (&'static str, &'static str) {
         if self.programs.open {
-            let intro = text::PROGRAMS_INTRO.get();
-            return (text::GUI_NAV_PROGRAMS.get(), Some(intro));
+            return (text::GUI_NAV_PROGRAMS.get(), text::PAGE_PROGRAMS.get());
         }
         match &self.session {
-            Some(session) => (sidebar::screen_title(session.tab), None),
-            None => (text::GUI_HOME_TITLE.get(), Some(text::GUI_HOME_HINT.get())),
+            Some(session) => sidebar::screen_title(session.tab),
+            None => (text::GUI_HOME_TITLE.get(), text::PAGE_HOME.get()),
         }
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         let busy = self.busy();
-        let (title, subtitle) = self.page_title();
+        let (title, purpose) = self.page_title();
         let size = if ui.ctx().content_rect().width() < COMFORTABLE {
             19.0
         } else {
@@ -228,8 +227,12 @@ impl ScanDiskApp {
             }
             if let Some(session) = self.session.as_mut().filter(|_| charts) {
                 ui.add_space(GROUP_GAP);
-                let hint = text::GUI_TB_SIZE_MAP_HINT.get();
-                if icons::icon_toggle(ui, session.show_treemap, Icon::SizeMap, hint).clicked() {
+                let hint = format!(
+                    "{}\n{}",
+                    text::GUI_TB_SIZE_MAP_HINT.get(),
+                    text::PAGE_SIZE_MAP.get()
+                );
+                if icons::icon_toggle(ui, session.show_treemap, Icon::SizeMap, &hint).clicked() {
                     session.show_treemap = !session.show_treemap;
                 }
                 let hint = text::GUI_TB_RING_HINT.get();
@@ -254,9 +257,7 @@ impl ScanDiskApp {
                 }
             });
         });
-        if let Some(subtitle) = subtitle {
-            ui.add(egui::Label::new(RichText::new(subtitle).weak()).wrap());
-        }
+        ui.add(egui::Label::new(RichText::new(purpose).weak()).wrap());
     }
 
     /// Relance ScanDisk en administrateur sur le dossier affiché, puis ferme cette fenêtre.

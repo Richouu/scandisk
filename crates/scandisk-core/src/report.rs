@@ -12,6 +12,7 @@ use crate::filter::{AgeBucket, age_stats, now_secs};
 use crate::machine::Machine;
 use crate::model::{NodeId, Tree};
 use crate::platform::Space;
+use crate::sides::Side;
 use crate::text::{self, COLON};
 use crate::units::{UnitSystem, format_count, format_percent, format_size};
 
@@ -140,6 +141,27 @@ pub fn escape(text: &str) -> String {
         }
     }
     out
+}
+
+pub(crate) fn duplicates_to_sort(
+    input: &ReportInput<'_>,
+) -> Vec<(&'static str, String, &'static str)> {
+    let Some(dups) = input.duplicates else {
+        return Vec::new();
+    };
+    let row = |side| {
+        let (groups, extra) = dups.total(side);
+        let (label, how) = match side {
+            Side::Personal => (
+                &text::REPORT_RECO_DUP_PERSONAL,
+                &text::REPORT_RECO_DUPLICATES,
+            ),
+            Side::Programs => (&text::REPORT_RECO_DUP_PROGRAMS, &text::REPORT_RECO_PROGRAMS),
+        };
+        let size = dups.space(format_size(extra, input.units));
+        (groups > 0).then(|| (label.get(), size, how.get()))
+    };
+    Side::ALL.into_iter().filter_map(row).collect()
 }
 
 pub(crate) fn local_date(secs: i64) -> String {
@@ -299,8 +321,8 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     if let Some(dups) = input.duplicates {
         card(
             &mut w,
-            dups.space(size(dups.wasted())),
-            text::REPORT_DUP_RECOVERABLE.get(),
+            dups.space(size(dups.total(Side::Personal).1)),
+            text::REPORT_DUP_PERSONAL.get(),
             false,
         )?;
     }
@@ -308,8 +330,8 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
 
     // Recommandations chiffrées (D3) : ce qui peut partir, et les doublons.
     let found = cleanup::find(tree);
-    let wasted = input.duplicates.map_or(0, DuplicateReport::wasted);
-    if !found.is_empty() || wasted > 0 {
+    let duplicates = duplicates_to_sort(input);
+    if !found.is_empty() || !duplicates.is_empty() {
         writeln!(w, "<h2>{}</h2>", text::REPORT_RECO.get())?;
         if !found.is_empty() {
             writeln!(
@@ -334,13 +356,10 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
                 escape(entry.category.action())
             )?;
         }
-        if let Some(dups) = input.duplicates.filter(|_| wasted > 0) {
+        for (label, size, how) in duplicates {
             writeln!(
                 w,
-                "<tr><td>{}</td><td class=\"num\">{}</td><td>{}</td></tr>",
-                text::REPORT_DUPLICATES.get(),
-                dups.space(size(wasted)),
-                text::REPORT_RECO_DUPLICATES.get()
+                "<tr><td>{label}</td><td class=\"num\">{size}</td><td>{how}</td></tr>"
             )?;
         }
         writeln!(w, "</table>")?;
@@ -483,48 +502,43 @@ pub fn write_html(input: &ReportInput<'_>, mut w: impl Write) -> io::Result<()> 
     // Doublons.
     if let Some(dups) = input.duplicates {
         writeln!(w, "<h2>{}</h2>", text::REPORT_DUPLICATES.get())?;
-        writeln!(
-            w,
-            "<p>{} {} · {} {}</p>",
-            format_count(dups.groups.len() as u64),
-            text::plural(
-                dups.groups.len() as u64,
-                &text::GUI_DUP_GROUP,
-                &text::GUI_DUP_GROUPS
-            ),
-            dups.space(size(dups.wasted())),
-            text::GUI_DUP_RECOVERABLE.get()
-        )?;
         if dups.outdated {
             writeln!(w, "<p>{}</p>", text::DUP_OUTDATED.get())?;
         }
-        if !dups.groups.is_empty() {
+        for side in Side::ALL {
+            writeln!(w, "<p><b>{}</b></p>", dups.summary(side, input.units))?;
+            if dups.on(side).next().is_none() {
+                continue;
+            }
+            if side == Side::Programs {
+                let note = text::GUI_DUP_PROGRAMS_NOTE.get();
+                writeln!(w, "<p class=\"weak\">{note}</p>")?;
+            }
             writeln!(
                 w,
                 "<table><tr><th class=\"num\">{}</th><th>{}</th></tr>",
-                text::REPORT_DUP_RECOVERABLE.get(),
+                text::REPORT_DUP_EXTRA.get(),
                 text::REPORT_DUP_COPIES.get()
             )?;
-            for group in dups.groups.iter().take(TOP_DUPLICATES) {
-                let present: Vec<NodeId> = group
-                    .files
-                    .iter()
-                    .copied()
-                    .filter(|&id| tree.is_attached(id))
-                    .collect();
+            for group in dups.on(side).take(TOP_DUPLICATES) {
+                let present = dups.present(tree, group);
                 if present.len() < 2 {
                     continue;
                 }
                 write!(
                     w,
                     "<tr><td class=\"num\">{}</td><td>{} {} {}<ul class=\"paths\">",
-                    dups.space(size(group.size * (present.len() as u64 - 1))),
-                    present.len(),
+                    dups.space(size(dups.extra(group))),
+                    dups.copies(group),
                     text::GUI_DUP_COPIES.get(),
                     size(group.size)
                 )?;
                 for id in present {
-                    write!(w, "<li>{}</li>", escape(&tree.path(id).to_string_lossy()))?;
+                    let path = escape(&tree.path(id).to_string_lossy());
+                    match dups.why(id) {
+                        Some(why) => write!(w, "<li>{path} ({})</li>", why.label())?,
+                        None => write!(w, "<li>{path}</li>")?,
+                    }
                 }
                 writeln!(w, "</ul></td></tr>")?;
             }

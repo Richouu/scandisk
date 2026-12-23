@@ -2,7 +2,7 @@
 //! boutons qui les portent.
 
 use eframe::egui::{
-    self, Align2, Atom, Color32, FontId, IdSalt, Painter, Rect, Response, RichText, Stroke,
+    self, Align2, Atom, Color32, FontId, IdSalt, Painter, Pos2, Rect, Response, RichText, Stroke,
     TextStyle, Vec2,
 };
 use scandisk_core::categories::Category;
@@ -63,6 +63,9 @@ pub enum Icon {
     History,
     Sidebar,
     Alert,
+    User,
+    More,
+    Next,
     Category(Category),
 }
 
@@ -164,6 +167,52 @@ pub fn selectable(
         let button = egui::Button::selectable(selected, atoms(text));
         show(ui, button.frame_when_inactive(true), icon, ink)
     })
+}
+
+/// Choix entre deux listes : nom en gras, puis ce qu'elle contient.
+pub fn choice(
+    ui: &mut egui::Ui,
+    selected: bool,
+    icon: Icon,
+    name: &str,
+    content: String,
+) -> Response {
+    let name = label(ui, name, true);
+    let content = label(ui, content, false);
+    toggle(ui, selected, |ui, ink| {
+        let button = egui::Button::selectable(selected, (alone(), name, content));
+        show(ui, button.frame_when_inactive(true), icon, ink)
+    })
+}
+
+/// Étape numérotée, qui reste enfoncée quand elle est choisie.
+pub fn step(ui: &mut egui::Ui, selected: bool, number: &str, text: &str) -> Response {
+    let text = label(ui, text, selected);
+    toggle(ui, selected, |ui, _| {
+        let button = egui::Button::selectable(selected, atoms(text)).frame_when_inactive(true);
+        let atom = button.min_size(tall(ui)).atom_ui(ui);
+        if let Some(rect) = atom.rect(IdSalt::new(ATOM)) {
+            paint_number(ui, rect.center(), number, selected);
+        }
+        atom.response
+    })
+}
+
+/// Numéro d'une étape dans son cercle, plein pour l'étape ouverte.
+pub fn paint_number(ui: &egui::Ui, center: Pos2, number: &str, open: bool) {
+    let palette = Palette::of(ui);
+    let radius = SIZE / 2.0 + 1.0;
+    let ink = if open {
+        ui.painter().circle_filled(center, radius, palette.accent);
+        Color32::WHITE
+    } else {
+        let line = Stroke::new(1.3, palette.neutral);
+        ui.painter().circle_stroke(center, radius, line);
+        palette.muted
+    };
+    let font = Weight::SemiBold.font(style::SMALL_SIZE - 1.0);
+    let align = egui::Align2::CENTER_CENTER;
+    ui.painter().text(center, align, number, font, ink);
 }
 
 /// Bouton actif ou grisé.
@@ -332,6 +381,9 @@ impl Icon {
             Icon::History | Icon::Category(Category::Backup) => '\u{e1a0}',
             Icon::Sidebar => '\u{ec24}',
             Icon::Alert => '\u{e4e0}',
+            Icon::User => '\u{e4c2}',
+            Icon::More => '\u{e1fe}',
+            Icon::Next => '\u{e06c}',
             Icon::Category(Category::Video) => '\u{e792}',
             Icon::Category(Category::Image) => '\u{e2ca}',
             Icon::Category(Category::Audio) => '\u{e340}',
@@ -423,6 +475,9 @@ mod tests {
             Icon::History,
             Icon::Sidebar,
             Icon::Alert,
+            Icon::User,
+            Icon::More,
+            Icon::Next,
         ];
         icons.extend(Category::ALL.iter().map(|&c| category(c)));
         for side in [12.0, 16.0, 32.0] {

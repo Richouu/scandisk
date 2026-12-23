@@ -1,8 +1,8 @@
-//! Écran « Migration », en deux volets. « Avant la copie » : durée estimée de la copie
-//! des éléments cochés (D4), puis problèmes de copie à régler avant de déplacer les
-//! données (chemins trop longs, fichiers trop gros pour le FAT32, noms refusés par
-//! OneDrive, éléments illisibles), et les éléments concernés. « Après la copie » :
-//! vérification d'une copie contre la source analysée (D6).
+//! Écran « Migration », en étapes numérotées. « Avant la copie » : éléments à copier, durée
+//! estimée (D4) et problèmes à régler avant de déplacer les données (chemins trop longs,
+//! fichiers trop gros pour le FAT32, noms refusés par OneDrive, éléments illisibles). La copie
+//! se fait hors de ScanDisk. « Après la copie » : vérification d'une copie contre la source
+//! analysée (D6).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossbeam_channel::Receiver;
-use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2, WidgetInfo};
+use eframe::egui::text::CCursor;
+use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Vec2, WidgetInfo};
 use scandisk_core::analysis::sorted_children;
 use scandisk_core::copy_check::{self, CopyCheck, Entry, Mismatch};
 use scandisk_core::copy_estimate::{self, CopyRate, Volume};
@@ -21,13 +22,17 @@ use scandisk_core::{
 };
 
 use crate::file_list::{FileList, header, row_background};
-use crate::fonts::Weighted;
+use crate::fonts::{Weight, Weighted};
 use crate::format;
 use crate::icons::{self, Icon};
+use crate::palette::Palette;
 use crate::style;
-use crate::view::{DisplayOptions, HEADER_HEIGHT, MenuState, ROW_HEIGHT, ViewAction, empty_state};
+use crate::view::{
+    DisplayOptions, HEADER_HEIGHT, MenuState, ROW_HEIGHT, UNKNOWN, ViewAction, context_menu,
+    empty_state, triangle, unread,
+};
 use crate::widgets::{
-    FIELD, checkbox, elide_label, elided_label, follow_focus, row, whole_on_hover,
+    self, checkbox, elide, elide_label, elided_label, follow_focus, item_menu, whole_on_hover,
 };
 
 /// Place de la poignée de défilement de la page, à droite des tailles.
@@ -38,11 +43,35 @@ const COLUMNS: [f32; 1] = [90.0];
 const LABEL_MIN: f32 = 260.0;
 /// Hauteur ajoutée à une ligne par le texte discret sous son libellé.
 const DETAIL_HEIGHT: f32 = 17.0;
-/// Éléments à cocher montrés d'abord, les plus gros ; un bouton montre les autres.
+/// Éléments à cocher montrés d'abord, les plus gros ; un bouton montre les autres. Moins dans
+/// une petite fenêtre.
 const PICKS: usize = 8;
-/// Plus petite hauteur des problèmes de copie, sous l'estimation.
-const ISSUES_LEAST: f32 = 240.0;
+const PICKS_SMALL: usize = 5;
+/// Hauteur sous laquelle la fenêtre est petite.
+const LOW: f32 = 640.0;
+/// Largeur à partir de laquelle durées et problèmes sont à droite des éléments à cocher ; part de
+/// ceux-ci, et écart entre les deux.
+const SIDE_BY_SIDE: f32 = 640.0;
+const PICKS_PART: f32 = 0.37;
+const COLUMN_GAP: f32 = 24.0;
+/// Largeur à partir de laquelle les trois tuiles (volume et durées) sont côte à côte.
+const TILES_ABREAST: f32 = 400.0;
+const TILE_GAP: f32 = 8.0;
+const VALUE_SIZE: f32 = 16.0;
+/// Largeur à partir de laquelle l'étape de la copie est écrite en entier.
+const WHOLE_STEPS: f32 = 640.0;
+/// Problème de copie : place du triangle et de l'icône à gauche, du nombre à droite.
+const ISSUE_LEFT: f32 = 58.0;
+const ISSUE_RIGHT: f32 = 52.0;
+const ISSUE_ICON: f32 = 38.0;
+/// Mot expliqué au survol.
+const FAT32: &str = "FAT32";
+/// Colonnes de la date et de la taille d'un élément touché.
+const DAY_WIDTH: f32 = 92.0;
+const SIZE_WIDTH: f32 = 76.0;
 const EMPTY_LEAST: f32 = 120.0;
+/// Largeur d'un paragraphe facile à lire.
+const READABLE: f32 = 680.0;
 
 /// Un type de problème de copie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +108,26 @@ impl Issue {
         }
     }
 
+    /// Conseil en une phrase, sous le nom.
+    fn short(self) -> &'static str {
+        match self {
+            Issue::LongPaths => text::COPY_LONG_PATHS_SHORT.get(),
+            Issue::LargeFiles => text::COPY_LARGE_FILES_SHORT.get(),
+            Issue::BadNames => text::COPY_BAD_NAMES_SHORT.get(),
+            Issue::Unreadable => text::COPY_UNREADABLE_SHORT.get(),
+        }
+    }
+
+    /// Contrôle qui n'a rien trouvé.
+    fn none(self) -> &'static str {
+        match self {
+            Issue::LongPaths => text::COPY_LONG_PATHS_NONE.get(),
+            Issue::LargeFiles => text::COPY_LARGE_FILES_NONE.get(),
+            Issue::BadNames => text::COPY_BAD_NAMES_NONE.get(),
+            Issue::Unreadable => text::COPY_UNREADABLE_NONE.get(),
+        }
+    }
+
     fn icon(self) -> Icon {
         match self {
             Issue::LongPaths => Icon::Ruler,
@@ -95,6 +144,19 @@ impl Issue {
             Issue::BadNames => &issues.bad_names,
             Issue::Unreadable => &issues.unreadable,
         }
+    }
+}
+
+/// Problèmes trouvés, et nombre d'éléments touchés.
+struct Found {
+    issues: CopyIssues,
+    count: usize,
+}
+
+impl Found {
+    fn new(issues: CopyIssues) -> Found {
+        let count = issues.count();
+        Found { issues, count }
     }
 }
 
@@ -156,7 +218,11 @@ pub struct MigrationView {
     pub check_selected: Option<Mismatch>,
     /// Lignes des types d'écart au dernier affichage (tests).
     pub(crate) mismatch_rects: Vec<(Mismatch, Rect)>,
-    issues: Option<CopyIssues>,
+    /// Problèmes de toute l'analyse, et des seuls éléments cochés.
+    issues: Option<Found>,
+    checked_issues: Option<Found>,
+    /// Problèmes des éléments décochés affichés aussi.
+    pub(crate) all_issues: bool,
     /// Éléments de la racine décochés dans l'estimation de la copie.
     excluded: HashSet<NodeId>,
     /// Tous les éléments à cocher sont montrés, pas seulement les plus gros.
@@ -165,7 +231,10 @@ pub struct MigrationView {
     focus_pick: Option<NodeId>,
     /// Lignes à cocher au dernier affichage (tests).
     pub(crate) pick_rects: Vec<(NodeId, Rect)>,
+    /// Problème déplié ; le premier l'est à l'ouverture.
     pub selected: Option<Issue>,
+    first_unfolded: bool,
+    /// Élément choisi parmi ceux du problème déplié.
     pub list: FileList,
     /// Rectangles des lignes au dernier affichage (tests).
     pub(crate) issue_rects: Vec<(Issue, Rect)>,
@@ -175,6 +244,8 @@ impl MigrationView {
     /// L'arbre a changé : tout sera recalculé au prochain affichage.
     pub fn invalidate(&mut self) {
         self.issues = None;
+        self.checked_issues = None;
+        self.all_issues = false;
         self.excluded.clear();
         self.all_picks = false;
         self.focus_pick = None;
@@ -275,6 +346,7 @@ impl MigrationView {
     ) {
         self.issue_rects.clear();
         self.pick_rects.clear();
+        self.list.rects.clear();
         self.mismatch_rects.clear();
         self.poll_check();
         if menu.busy() {
@@ -286,16 +358,7 @@ impl MigrationView {
             );
             return;
         }
-        ui.horizontal(|ui| {
-            for (pane, icon, label) in [
-                (Pane::Before, Icon::Move, text::GUI_MIGRATION_BEFORE.get()),
-                (Pane::After, Icon::Check, text::GUI_MIGRATION_AFTER.get()),
-            ] {
-                if icons::selectable(ui, self.pane == pane, icon, label).clicked() {
-                    self.pane = pane;
-                }
-            }
-        });
+        self.steps(ui);
         ui.add_space(6.0);
         let view = ui.available_height();
         egui::ScrollArea::vertical()
@@ -306,147 +369,110 @@ impl MigrationView {
                 if self.pane == Pane::After {
                     self.verification(ui, view, tree, opts, settings.scan);
                 } else {
-                    self.estimate(ui, tree, opts, settings.rates);
-                    self.problems(ui, view, tree, opts, menu, actions);
+                    self.preparation(ui, tree, opts, settings.rates, menu, actions);
                 }
                 follow_focus(ui);
             });
     }
 
-    /// Volet « Avant la copie » : problèmes de copie, sous l'estimation.
-    fn problems(
-        &mut self,
-        ui: &mut egui::Ui,
-        view: f32,
-        tree: &Tree,
-        opts: DisplayOptions,
-        menu: MenuState,
-        actions: &mut Vec<ViewAction>,
-    ) {
-        ui.add_space(6.0);
-        ui.separator();
-        ui.label(egui::RichText::new(text::GUI_COPY_TITLE.get()).semibold());
-        ui.add_space(4.0);
-        let issues = self
-            .issues
-            .get_or_insert_with(|| copy_issues::find(tree, NodeId::ROOT))
-            .clone();
-        if issues.is_empty() {
-            let detail = Some(text::GUI_COPY_NONE_DETAIL.get());
-            lower(ui, view, EMPTY_LEAST, |ui| {
-                empty_state(ui, Icon::Check, text::GUI_COPY_NONE.get(), detail);
-            });
-            return;
-        }
-        if self.selected.is_none() {
-            self.selected = Issue::ALL
-                .into_iter()
-                .find(|issue| !issue.items(&issues).is_empty());
-        }
-        lower(ui, view, ISSUES_LEAST, |ui| {
-            self.issue_columns(ui, &issues, tree, opts, menu, actions);
+    /// Étapes dans l'ordre : les deux volets de ScanDisk, et entre eux la copie, faite ailleurs.
+    fn steps(&mut self, ui: &mut egui::Ui) {
+        let copy = if ui.available_width() < WHOLE_STEPS {
+            text::GUI_MIGRATION_COPY_SHORT.get()
+        } else {
+            text::GUI_MIGRATION_COPY.get()
+        };
+        let muted = ui.visuals().weak_text_color();
+        let place = |ui: &mut egui::Ui| {
+            let side = Vec2::splat(icons::SIZE + 2.0);
+            ui.allocate_exact_size(side, Sense::hover()).0
+        };
+        ui.horizontal_wrapped(|ui| {
+            let before = self.pane == Pane::Before;
+            if icons::step(ui, before, "1", text::GUI_MIGRATION_BEFORE.get()).clicked() {
+                self.pane = Pane::Before;
+            }
+            let arrow = place(ui);
+            icons::paint(ui.painter(), arrow, Icon::Next, muted);
+            let number = place(ui);
+            icons::paint_number(ui, number.center(), "2", false);
+            ui.label(egui::RichText::new(copy).weak());
+            let arrow = place(ui);
+            icons::paint(ui.painter(), arrow, Icon::Next, muted);
+            if icons::step(ui, !before, "3", text::GUI_MIGRATION_AFTER.get()).clicked() {
+                self.pane = Pane::After;
+            }
         });
     }
 
-    /// Types de problèmes à gauche, éléments concernés à droite.
-    fn issue_columns(
-        &mut self,
-        ui: &mut egui::Ui,
-        issues: &CopyIssues,
-        tree: &Tree,
-        opts: DisplayOptions,
-        menu: MenuState,
-        actions: &mut Vec<ViewAction>,
-    ) {
-        let total_width = ui.available_width();
-        let table_min = LABEL_MIN + COLUMNS.iter().sum::<f32>();
-        let left = (total_width * 0.4)
-            .max(table_min)
-            .min((total_width - 360.0).max(table_min));
-        let height = ui.available_height();
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                Vec2::new(left, height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_width(left);
-                    self.table(ui, issues);
-                },
-            );
-            ui.separator();
-            ui.vertical(|ui| match self.selected {
-                None => {
-                    ui.add_space(12.0);
-                    ui.label(text::GUI_COPY_PICK.get());
-                }
-                Some(issue) => {
-                    let items = issue.items(issues);
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} ({})",
-                            issue.label(),
-                            format::count(items.len() as u64)
-                        ))
-                        .semibold(),
-                    );
-                    ui.label(egui::RichText::new(issue.hint()).weak());
-                    ui.add_space(6.0);
-                    self.list
-                        .show(ui, "copy-issues", tree, items, opts, menu, actions);
-                }
-            });
-        });
-    }
-
-    /// Éléments de la racine à cocher, volume choisi et durée de copie estimée pour
-    /// chaque support.
-    fn estimate(
+    /// Volet « Avant la copie » : éléments à copier, puis durées et problèmes, à leur droite si
+    /// la place le permet.
+    fn preparation(
         &mut self,
         ui: &mut egui::Ui,
         tree: &Tree,
         opts: DisplayOptions,
         rates: [CopyRate; 2],
+        menu: MenuState,
+        actions: &mut Vec<ViewAction>,
     ) {
+        let width = ui.available_width();
+        if width < SIDE_BY_SIDE {
+            self.picks(ui, tree, opts);
+            ui.add_space(14.0);
+            self.estimate(ui, tree, opts, rates);
+            self.problems(ui, tree, opts, menu, actions);
+            return;
+        }
+        let picks = ((width - COLUMN_GAP) * PICKS_PART).round();
+        let column = egui::Layout::top_down(egui::Align::Min);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(Vec2::new(picks, 0.0), column, |ui| {
+                ui.set_width(picks);
+                self.picks(ui, tree, opts);
+            });
+            ui.add_space(COLUMN_GAP - ui.spacing().item_spacing.x);
+            let rest = ui.available_width();
+            ui.allocate_ui_with_layout(Vec2::new(rest, 0.0), column, |ui| {
+                ui.set_width(rest);
+                self.estimate(ui, tree, opts, rates);
+                self.problems(ui, tree, opts, menu, actions);
+            });
+        });
+    }
+
+    /// Éléments de la racine à cocher, les plus gros d'abord.
+    fn picks(&mut self, ui: &mut egui::Ui, tree: &Tree, opts: DisplayOptions) {
         let children = sorted_children(tree, NodeId::ROOT, SizeKind::Logical);
-        row(ui, FIELD, |ui| {
-            ui.label(egui::RichText::new(text::GUI_ESTIMATE_TITLE.get()).semibold());
+        ui.label(egui::RichText::new(text::GUI_ESTIMATE_TITLE.get()).semibold());
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
             if icons::plain(ui, text::GUI_ESTIMATE_ALL.get()).clicked() {
                 self.excluded.clear();
+                self.checked_issues = None;
             }
             if icons::plain(ui, text::GUI_ESTIMATE_NONE.get()).clicked() {
                 self.excluded = children.iter().copied().collect();
+                self.checked_issues = None;
             }
         });
-        let shown = if self.all_picks || children.len() <= PICKS + 2 {
-            children.len()
+        ui.add_space(4.0);
+        let window = ui.ctx().content_rect().size();
+        let first = if window.x < widgets::SMALL || window.y < LOW {
+            PICKS_SMALL
         } else {
             PICKS
         };
+        let shown = if self.all_picks || children.len() <= first + 2 {
+            children.len()
+        } else {
+            first
+        };
         for &id in &children[..shown] {
-            let node = tree.get(id);
-            let mut checked = !self.excluded.contains(&id);
-            let response = ui
-                .horizontal(|ui| {
-                    let response = checkbox(ui, &mut checked, node.name().to_string_lossy());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new(format_size(node.logical, opts.units)).weak());
-                    });
-                    response
-                })
-                .inner;
-            self.pick_rects.push((id, response.rect));
-            if self.focus_pick.take_if(|pick| *pick == id).is_some() {
-                response.request_focus();
-            }
-            if response.changed() {
-                if checked {
-                    self.excluded.remove(&id);
-                } else {
-                    self.excluded.insert(id);
-                }
-            }
+            self.pick(ui, tree, id, opts);
         }
         if shown < children.len() {
+            ui.add_space(4.0);
             let more = text::GUI_ESTIMATE_MORE.fill(format::count((children.len() - shown) as u64));
             if icons::plain(ui, more).clicked() {
                 self.all_picks = true;
@@ -454,41 +480,283 @@ impl MigrationView {
                 self.focus_pick = Some(children[shown]);
             }
         }
+    }
+
+    /// Un élément à cocher : son nom, coupé si la place manque, et sa taille.
+    fn pick(&mut self, ui: &mut egui::Ui, tree: &Tree, id: NodeId, opts: DisplayOptions) {
+        let node = tree.get(id);
+        let name = node.name().to_string_lossy();
+        let mut checked = !self.excluded.contains(&id);
+        let font = FontId::proportional(style::BODY_SIZE);
+        let size = ui.painter().layout_no_wrap(
+            format_size(node.logical, opts.units),
+            font.clone(),
+            ui.visuals().weak_text_color(),
+        );
+        let spacing = ui.spacing();
+        let taken = spacing.icon_width + spacing.icon_spacing + size.size().x + 12.0;
+        let shown = elide(ui.painter(), &name, &font, ui.available_width() - taken);
+        let response = ui
+            .horizontal(|ui| {
+                let response = checkbox(ui, &mut checked, shown.as_str());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(size);
+                });
+                response
+            })
+            .inner;
+        if shown != name {
+            let role = egui::Role::CheckBox;
+            response.widget_info(|| WidgetInfo::selected(role, true, checked, name.as_ref()));
+            whole_on_hover(&response, &shown, &name);
+        }
+        self.pick_rects.push((id, response.rect));
+        if self.focus_pick.take_if(|pick| *pick == id).is_some() {
+            response.request_focus();
+        }
+        if response.changed() {
+            self.checked_issues = None;
+            if checked {
+                self.excluded.remove(&id);
+            } else {
+                self.excluded.insert(id);
+            }
+        }
+    }
+
+    /// Volume choisi et durée de copie estimée pour chaque support, puis d'où viennent ces durées.
+    fn estimate(&self, ui: &mut egui::Ui, tree: &Tree, opts: DisplayOptions, rates: [CopyRate; 2]) {
         let chosen = self.chosen(tree);
-        ui.add_space(4.0);
-        ui.label(format!(
-            "{}{COLON}{} · {} {} · {} {}",
-            text::GUI_ESTIMATE_SELECTION.get(),
-            format_size(chosen.bytes, opts.units),
-            format::count(chosen.files),
-            text::plural(chosen.files, &text::FILE_ONE, &text::GUI_ESTIMATE_FILES),
-            format::count(chosen.dirs),
-            text::plural(chosen.dirs, &text::DIR_ONE, &text::GUI_ESTIMATE_DIRS),
-        ));
-        for (label, rate) in [
+        let rates = [
             (text::GUI_ESTIMATE_USB.get(), rates[0]),
             (text::GUI_ESTIMATE_NETWORK.get(), rates[1]),
-        ] {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!(
-                    "{label} ({} {}, {} {}){}",
-                    copy_estimate::format_number(rate.mb_per_s),
-                    text::GUI_ESTIMATE_MB_S.get(),
-                    copy_estimate::format_number(rate.ms_per_file),
-                    text::GUI_ESTIMATE_MS_FILE.get(),
-                    COLON.get().trim_end(),
-                ));
-                ui.label(
-                    egui::RichText::new(copy_estimate::format_copy_time(rate.duration(chosen)))
-                        .semibold(),
-                );
+        ];
+        let [usb, network] = rates.map(|(label, rate)| {
+            let time = copy_estimate::format_copy_time(rate.duration(chosen));
+            (label, time)
+        });
+        let size = format_size(chosen.bytes, opts.units);
+        tiles(
+            ui,
+            &[(text::GUI_ESTIMATE_SELECTION.get(), size), usb, network],
+        );
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let note = format!(
+                "{}\u{a0}{} {} {}\u{a0}{}. {}",
+                format::count(chosen.files),
+                text::plural(chosen.files, &text::FILE_ONE, &text::GUI_ESTIMATE_FILES),
+                text::GUI_ESTIMATE_AND.get(),
+                format::count(chosen.dirs),
+                text::plural(chosen.dirs, &text::DIR_ONE, &text::GUI_ESTIMATE_DIRS),
+                text::GUI_ESTIMATE_NOTE.get(),
+            );
+            ui.label(egui::RichText::new(note).weak().small());
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(icons::SIZE), Sense::hover());
+            icons::paint(
+                ui.painter(),
+                rect,
+                Icon::Info,
+                ui.visuals().weak_text_color(),
+            );
+            response.on_hover_ui(|ui| {
+                for (label, rate) in rates {
+                    ui.label(format!(
+                        "{label}{COLON}{} {}, {} {}",
+                        copy_estimate::format_number(rate.mb_per_s),
+                        text::GUI_ESTIMATE_MB_S.get(),
+                        copy_estimate::format_number(rate.ms_per_file),
+                        text::GUI_ESTIMATE_MS_FILE.get(),
+                    ));
+                }
+                ui.label(egui::RichText::new(text::GUI_ESTIMATE_HINT.get()).weak());
+            });
+        });
+    }
+
+    /// Problèmes des éléments cochés, ou de toute l'analyse à la demande. Le plus fréquent
+    /// d'abord ; un clic en déplie un sur ses éléments.
+    fn problems(
+        &mut self,
+        ui: &mut egui::Ui,
+        tree: &Tree,
+        opts: DisplayOptions,
+        menu: MenuState,
+        actions: &mut Vec<ViewAction>,
+    ) {
+        let all = self.issues.take();
+        let all = all.unwrap_or_else(|| Found::new(copy_issues::find(tree, NodeId::ROOT)));
+        let checked = self.checked_issues.take();
+        let checked =
+            checked.unwrap_or_else(|| Found::new(all.issues.without(tree, &self.excluded)));
+        let shown = if self.all_issues { &all } else { &checked };
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(text::GUI_COPY_TITLE.get()).semibold());
+            if shown.count > 0 {
+                count_pill(ui, shown.count as u64);
+            }
+        });
+        ui.add_space(4.0);
+        if shown.count == 0 {
+            let none = if all.count == 0 {
+                &text::GUI_COPY_NONE
+            } else {
+                &text::GUI_COPY_NONE_CHECKED
+            };
+            passed(ui, none.get());
+            if all.count == 0 {
+                let detail = text::GUI_COPY_NONE_DETAIL.get();
+                ui.label(egui::RichText::new(detail).weak().small());
+            }
+        } else {
+            let mut order = Issue::ALL;
+            order.sort_by_key(|issue| std::cmp::Reverse(issue.items(&shown.issues).len()));
+            if !std::mem::replace(&mut self.first_unfolded, true) {
+                self.selected = Some(order[0]);
+            }
+            for issue in order {
+                let items = issue.items(&shown.issues);
+                if items.is_empty() {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    passed(ui, issue.none());
+                    continue;
+                }
+                let open = self.selected == Some(issue);
+                let response = issue_row(ui, issue, items.len() as u64, open);
+                self.issue_rects.push((issue, response.rect));
+                if response.clicked() {
+                    self.selected = (!open).then_some(issue);
+                    self.list.selected = None;
+                }
+                if open {
+                    self.touched(ui, tree, issue, items, opts, menu, actions);
+                }
+            }
+        }
+        if all.count > checked.count {
+            ui.add_space(6.0);
+            // Même place pour le clavier, quel que soit le nombre de lignes au-dessus.
+            ui.push_id("all-issues", |ui| {
+                let label = if self.all_issues {
+                    text::GUI_COPY_SEE_CHECKED.get().to_owned()
+                } else {
+                    text::GUI_COPY_SEE_ALL.fill(format::count(all.count as u64))
+                };
+                if icons::plain(ui, label).clicked() {
+                    self.all_issues = !self.all_issues;
+                }
             });
         }
-        ui.label(
-            egui::RichText::new(text::GUI_ESTIMATE_HINT.get())
-                .weak()
-                .small(),
+        self.issues = Some(all);
+        self.checked_issues = Some(checked);
+    }
+
+    /// Problème déplié : le conseil complet, puis chaque élément avec sa date et sa taille.
+    /// Seules les lignes visibles sont dessinées.
+    #[allow(clippy::too_many_arguments)]
+    fn touched(
+        &mut self,
+        ui: &mut egui::Ui,
+        tree: &Tree,
+        issue: Issue,
+        items: &[NodeId],
+        opts: DisplayOptions,
+        menu: MenuState,
+        actions: &mut Vec<ViewAction>,
+    ) {
+        let margin = egui::Margin {
+            left: ISSUE_LEFT as i8,
+            right: 10,
+            top: 2,
+            bottom: 2,
+        };
+        egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+            ui.label(egui::RichText::new(issue.hint()).weak().small());
+        });
+        let size = Vec2::new(ui.available_width(), items.len() as f32 * ROW_HEIGHT);
+        let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+        let seen = ui.clip_rect();
+        let line = |y: f32| ((y - area.top()) / ROW_HEIGHT).max(0.0) as usize;
+        // Une ligne de plus de chaque côté, pour que le clavier l'atteigne.
+        let first = line(seen.top()).saturating_sub(1);
+        let end = (line(seen.bottom()) + 2).min(items.len());
+        for (index, &id) in items.iter().enumerate().take(end).skip(first) {
+            let top = area.top() + index as f32 * ROW_HEIGHT;
+            let rect = Rect::from_min_size(
+                Pos2::new(area.left(), top),
+                Vec2::new(area.width(), ROW_HEIGHT),
+            );
+            self.touched_row(ui, tree, id, rect, opts, menu, actions);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn touched_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        tree: &Tree,
+        id: NodeId,
+        rect: Rect,
+        opts: DisplayOptions,
+        menu: MenuState,
+        actions: &mut Vec<ViewAction>,
+    ) {
+        let response = ui.interact(rect, ui.scope_id().with(("touched", id)), Sense::click());
+        self.list.rects.push((id, rect));
+        let node = tree.get(id);
+        let path = tree.path(id);
+        let name = path.strip_prefix(tree.root_path()).unwrap_or(&path);
+        let name = name.to_string_lossy();
+        let day = format::short_day(node.modified_secs());
+        let size = if unread(tree, id) {
+            UNKNOWN.to_owned()
+        } else {
+            format_size(node.logical, opts.units)
+        };
+        response.widget_info(|| {
+            WidgetInfo::labeled(egui::Role::Button, true, format!("{name}, {day}, {size}"))
+        });
+        let visuals = ui.visuals().clone();
+        let painter = ui.painter_at(rect);
+        let selected = self.list.selected == Some(id);
+        row_background(&painter, rect, selected, response.hovered(), &visuals);
+        let (middle, weak) = (rect.center().y, visuals.weak_text_color());
+        let icon = if node.is_dir() {
+            Icon::Folder
+        } else {
+            Icon::File
+        };
+        let left = rect.left() + ISSUE_LEFT;
+        let place = Rect::from_center_size(Pos2::new(left, middle), Vec2::splat(icons::SIZE));
+        icons::paint(&painter, place, icon, weak);
+        let font = FontId::proportional(style::BODY_SIZE);
+        let right = rect.right() - 10.0;
+        let end = right - SIZE_WIDTH - DAY_WIDTH;
+        let left = left + 15.0;
+        painter.text(
+            Pos2::new(left, middle),
+            Align2::LEFT_CENTER,
+            elide(&painter, &name, &font, end - left),
+            font.clone(),
+            visuals.text_color(),
         );
+        for (at, value) in [(right - SIZE_WIDTH, day), (right, size)] {
+            let align = Align2::RIGHT_CENTER;
+            painter.text(Pos2::new(at, middle), align, value, font.clone(), weak);
+        }
+        let response = response.on_hover_text(path.to_string_lossy());
+        if response.clicked() || response.secondary_clicked() {
+            self.list.selected = Some(id);
+        }
+        if response.double_clicked() {
+            actions.push(ViewAction::ShowInTree(id));
+        }
+        item_menu(&response, |ui| {
+            self.list.selected = Some(id);
+            context_menu(ui, id, false, false, tree, menu, actions);
+        });
     }
 
     /// Volet « Après la copie » : choix de la copie, option du contenu, vérification et
@@ -501,8 +769,33 @@ impl MigrationView {
         opts: DisplayOptions,
         scan_options: &ScanOptions,
     ) {
-        ui.label(egui::RichText::new(text::GUI_CHECK_INTRO.get()).weak());
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new(text::GUI_CHECK_TITLE.get()).semibold());
         ui.add_space(4.0);
+        ui.scope(|ui| {
+            ui.set_max_width(ui.available_width().min(READABLE));
+            let intro = text::GUI_CHECK_INTRO.get();
+            let (start, end) = intro.split_once("{}").unwrap_or((intro, ""));
+            let muted = ui.visuals().weak_text_color();
+            let part = |text: &str, weight: Weight, color| {
+                let font = weight.font(style::BODY_SIZE);
+                (text.to_owned(), egui::TextFormat::simple(font, color))
+            };
+            let mut job = egui::text::LayoutJob::default();
+            for (text, format) in [
+                part(start, Weight::Regular, muted),
+                part(
+                    text::GUI_CHECK_WHOLE.get(),
+                    Weight::SemiBold,
+                    ui.visuals().text_color(),
+                ),
+                part(end, Weight::Regular, muted),
+            ] {
+                job.append(&text, 0.0, format);
+            }
+            ui.label(job);
+        });
+        ui.add_space(6.0);
         let running = self.check_job.is_some();
         ui.horizontal(|ui| {
             if icons::button_enabled(ui, !running, Icon::FolderOpen, text::GUI_CHECK_PICK.get())
@@ -518,13 +811,27 @@ impl MigrationView {
                 .map_or(text::GUI_CHECK_NO_COPY.get().to_string(), |p| {
                     p.display().to_string()
                 });
-            let color = ui.visuals().text_color();
+            let color = if self.copy_root.is_some() {
+                ui.visuals().text_color()
+            } else {
+                ui.visuals().weak_text_color()
+            };
             elided_label(ui, &shown, color, ui.available_width());
         });
         ui.add_enabled_ui(!running, |ui| {
             let label = text::GUI_CHECK_CONTENT.get();
+            let hint = text::GUI_CHECK_CONTENT_HINT.get();
             checkbox(ui, &mut self.verify_content, label);
+            let spacing = ui.spacing();
+            let margin = egui::Margin {
+                left: (spacing.icon_width + spacing.icon_spacing) as i8,
+                ..egui::Margin::ZERO
+            };
+            egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+                ui.label(egui::RichText::new(hint).weak().small());
+            });
         });
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             if running {
                 if icons::button(ui, Icon::Stop, text::GUI_CHECK_STOP.get()).clicked() {
@@ -668,35 +975,146 @@ impl MigrationView {
             });
         });
     }
+}
 
-    fn table(&mut self, ui: &mut egui::Ui, issues: &CopyIssues) {
-        let label_width = (ui.available_width() - COLUMNS.iter().sum::<f32>()).max(LABEL_MIN);
-        header(
-            ui,
-            label_width,
-            &[text::GUI_COL_ITEMS.get()],
-            &COLUMNS,
-            text::GUI_COL_PROBLEM.get(),
-        );
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for issue in Issue::ALL {
-            let selected = self.selected == Some(issue);
-            let (rect, clicked) = kind_row(
-                ui,
-                issue.icon(),
-                issue.label(),
-                issue.items(issues).len(),
-                selected,
-                label_width,
-                None,
-            );
-            self.issue_rects.push((issue, rect));
-            if clicked && !selected {
-                self.selected = Some(issue);
-                self.list.selected = None;
+/// Volume et durées, chacun dans une tuile : le nom, puis la valeur en gras.
+fn tiles(ui: &mut egui::Ui, values: &[(&str, String)]) {
+    let width = ui.available_width();
+    let columns = if width < TILES_ABREAST {
+        1
+    } else {
+        values.len()
+    };
+    let tile = (width - (columns - 1) as f32 * TILE_GAP) / columns as f32;
+    let fill = Palette::of(ui).background;
+    let inside = tile - 24.0;
+    for line in values.chunks(columns) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = TILE_GAP;
+            for (label, value) in line {
+                let frame = egui::Frame::new()
+                    .fill(fill)
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::symmetric(12, 7));
+                frame.show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(inside);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.add(egui::Label::new(egui::RichText::new(*label).weak().small()));
+                        let mut size = VALUE_SIZE;
+                        let wide = |size: f32| {
+                            let font = Weight::SemiBold.font(size);
+                            let ink = egui::Color32::WHITE;
+                            let galley = ui.painter().layout_no_wrap(value.clone(), font, ink);
+                            galley.size().x > inside
+                        };
+                        while size > style::SMALL_SIZE && wide(size) {
+                            size -= 0.5;
+                        }
+                        ui.label(egui::RichText::new(value).semibold().size(size));
+                    });
+                });
             }
-        }
+        });
     }
+}
+
+/// Nombre d'éléments à vérifier, dans une pastille orange.
+fn count_pill(ui: &mut egui::Ui, count: u64) {
+    let tint = &Palette::of(ui).warning;
+    let word = text::plural(count, &text::ITEM_ONE, &text::GUI_CHECK_ITEMS);
+    let text = format!("{}\u{a0}{word}", format::count(count));
+    egui::Frame::new()
+        .fill(tint.background)
+        .stroke(egui::Stroke::new(1.0, tint.line))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(9, 1))
+        .show(ui, |ui| {
+            let text = egui::RichText::new(text).small().medium();
+            ui.label(text.color(tint.ink));
+        });
+}
+
+/// Contrôle sans problème : une coche verte et une phrase discrète.
+fn passed(ui: &mut egui::Ui, label: &str) {
+    let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
+    ui.allocate_ui_with_layout(
+        size,
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_height(ROW_HEIGHT);
+            ui.add_space(ISSUE_ICON - icons::SIZE / 2.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(icons::SIZE), Sense::hover());
+            icons::paint(ui.painter(), rect, Icon::Check, Palette::of(ui).good);
+            ui.add_space(ISSUE_LEFT - ISSUE_ICON - icons::SIZE / 2.0 - ui.spacing().item_spacing.x);
+            ui.label(egui::RichText::new(label).weak());
+        },
+    );
+}
+
+/// Problème de copie : triangle, icône, nom et conseil en une phrase, nombre d'éléments.
+fn issue_row(ui: &mut egui::Ui, issue: Issue, count: u64, open: bool) -> egui::Response {
+    let palette = Palette::of(ui);
+    let width = ui.available_width() - ISSUE_LEFT - ISSUE_RIGHT;
+    let layout = |text: &str, font: FontId, ink| {
+        let painter = ui.painter();
+        painter.layout(text.to_owned(), font, ink, width)
+    };
+    let name = Weight::Medium.font(style::BODY_SIZE);
+    let name = layout(issue.label(), name, palette.ink);
+    let advice = FontId::proportional(style::SMALL_SIZE);
+    let advice = layout(issue.short(), advice, palette.muted);
+    let height = name.size().y + advice.size().y + 10.0;
+    let size = Vec2::new(ui.available_width(), height);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let number = format::count(count);
+    response.widget_info(|| {
+        let text = format!("{}, {number}, {}", issue.label(), issue.short());
+        WidgetInfo::selected(egui::Role::Button, true, open, text)
+    });
+    let painter = ui.painter_at(rect);
+    row_background(&painter, rect, open, response.hovered(), ui.visuals());
+    let middle = rect.center().y;
+    let at = Pos2::new(rect.left() + 15.0, middle);
+    painter.add(triangle(at, open, palette.ink));
+    let at = Pos2::new(rect.left() + ISSUE_ICON, middle);
+    let place = Rect::from_center_size(at, Vec2::splat(18.0));
+    icons::paint(&painter, place, issue.icon(), palette.warning.strong);
+    painter.text(
+        Pos2::new(rect.right() - 10.0, middle),
+        Align2::RIGHT_CENTER,
+        number,
+        Weight::SemiBold.font(style::BODY_SIZE),
+        palette.ink,
+    );
+    let at = Pos2::new(rect.left() + ISSUE_LEFT, rect.top() + 4.0);
+    let below = at + Vec2::new(0.0, name.size().y + 2.0);
+    painter.galley(at, name, palette.ink);
+    if issue == Issue::LargeFiles {
+        explain(ui, &advice, below, FAT32, text::GUI_COPY_FAT32.get());
+    }
+    painter.galley(below, advice, palette.muted);
+    response
+}
+
+/// Souligne `word` en pointillé dans un texte posé en `at` ; son sens s'affiche au survol.
+fn explain(ui: &egui::Ui, text: &egui::Galley, at: Pos2, word: &str, meaning: &str) {
+    let Some(start) = text.text().find(word) else {
+        return;
+    };
+    let start = text.text()[..start].chars().count();
+    let edge = |index: usize| text.pos_from_cursor(CCursor::new(index));
+    let (first, last) = (edge(start), edge(start + word.chars().count()));
+    if first.top() != last.top() {
+        return;
+    }
+    let rect = Rect::from_min_max(first.min, last.max).translate(at.to_vec2());
+    let ends = [rect.left_bottom(), rect.right_bottom()];
+    let ink = ui.visuals().weak_text_color();
+    ui.painter()
+        .extend(Shape::dotted_line(&ends, ink, 2.5, 0.6));
+    let id = ui.scope_id().with(("sens", word));
+    ui.interact(rect, id, Sense::hover()).on_hover_text(meaning);
 }
 
 /// Bas d'une page qui défile : la hauteur encore visible sur `view`, au moins `least`.

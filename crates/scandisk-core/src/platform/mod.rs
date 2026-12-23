@@ -15,6 +15,7 @@
 //! - `uninstall_entries` : entrées de désinstallation du registre (Windows ; aucune ailleurs) ;
 //! - `final_local_path` : chemin final d'un élément d'un disque local (Windows) ;
 //! - `app_data_dirs` : dossiers où les programmes rangent leurs données (Windows) ;
+//! - `mount_points`, `homes`, `personal_dirs` : disques, comptes et dossiers personnels ;
 //! - `NativeSystem` : lancement d'un désinstalleur (Windows ; tout est refusé ailleurs) ;
 //! - `windows_program` : chemin complet d'un programme de Windows ;
 //! - `open_page_without_elevation` : page web ouverte sans les droits d'administrateur (Windows) ;

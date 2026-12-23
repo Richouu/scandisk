@@ -14,7 +14,7 @@ use scandisk_core::text::{self, COLON};
 use scandisk_core::{UnitSystem, format_size};
 
 use super::{ExportKind, ScanDiskApp, Tab};
-use crate::fonts::Weight;
+use crate::fonts::{Weight, Weighted};
 use crate::home;
 use crate::icon;
 use crate::icons::{self, Icon};
@@ -23,7 +23,7 @@ use crate::palette::{
     NAV_TRACK, NAV_WARNING, Palette,
 };
 use crate::style;
-use crate::widgets::{SMALL, elide, follow_focus, gauge, set_sidebar};
+use crate::widgets::{self, SMALL, elide, follow_focus, gauge, set_sidebar};
 
 /// Largeur de la barre latérale, et largeur réduite aux icônes quand la fenêtre est
 /// étroite (fenêtre par défaut sur un écran de 1024 × 768) : le contenu garde alors la place
@@ -69,26 +69,89 @@ const LOGO: f32 = 30.0;
 /// Texte secondaire, et sa plus petite taille quand la place manque.
 const SUB_SIZE: f32 = 12.0;
 const SUB_LEAST: f32 = 11.5;
+/// Largeur de l'infobulle d'une page.
+const PAGE_TOOLTIP: f32 = 260.0;
 
-/// Écrans d'une analyse, dans l'ordre de la barre latérale.
-const SCREENS: [(Tab, Icon, &text::Tr); 9] = [
-    (Tab::Tree, Icon::Tree, &text::GUI_NAV_OVERVIEW),
-    (Tab::Types, Icon::Grid, &text::GUI_NAV_TYPES),
-    (Tab::Ages, Icon::Clock, &text::GUI_NAV_AGES),
-    (Tab::Search, Icon::Search, &text::GUI_NAV_SEARCH),
-    (Tab::Duplicates, Icon::Duplicates, &text::GUI_NAV_DUPLICATES),
-    (Tab::Migration, Icon::Move, &text::GUI_NAV_MIGRATION),
-    (Tab::Cleanup, Icon::Trash, &text::GUI_NAV_CLEANUP),
-    (Tab::Changes, Icon::Compare, &text::GUI_NAV_CHANGES),
-    (Tab::Reports, Icon::Report, &text::GUI_NAV_REPORTS),
+/// Écrans d'une analyse, dans l'ordre de la barre latérale : icône, nom, à quoi il sert.
+const SCREENS: [(Tab, Icon, &text::Tr, &text::Tr); 9] = [
+    (
+        Tab::Tree,
+        Icon::Tree,
+        &text::GUI_NAV_OVERVIEW,
+        &text::PAGE_OVERVIEW,
+    ),
+    (
+        Tab::Types,
+        Icon::Grid,
+        &text::GUI_NAV_TYPES,
+        &text::PAGE_TYPES,
+    ),
+    (
+        Tab::Ages,
+        Icon::Clock,
+        &text::GUI_NAV_AGES,
+        &text::PAGE_AGES,
+    ),
+    (
+        Tab::Search,
+        Icon::Search,
+        &text::GUI_NAV_SEARCH,
+        &text::PAGE_SEARCH,
+    ),
+    (
+        Tab::Duplicates,
+        Icon::Duplicates,
+        &text::GUI_NAV_DUPLICATES,
+        &text::PAGE_DUPLICATES,
+    ),
+    (
+        Tab::Migration,
+        Icon::Move,
+        &text::GUI_NAV_MIGRATION,
+        &text::PAGE_MIGRATION,
+    ),
+    (
+        Tab::Cleanup,
+        Icon::Trash,
+        &text::GUI_NAV_CLEANUP,
+        &text::PAGE_CLEANUP,
+    ),
+    (
+        Tab::Changes,
+        Icon::Compare,
+        &text::GUI_NAV_CHANGES,
+        &text::PAGE_CHANGES,
+    ),
+    (
+        Tab::Reports,
+        Icon::Report,
+        &text::GUI_NAV_REPORTS,
+        &text::PAGE_REPORTS,
+    ),
 ];
 
-/// Titre d'un écran, repris par la barre d'outils.
-pub(super) fn screen_title(tab: Tab) -> &'static str {
-    SCREENS
-        .iter()
-        .find(|(t, ..)| *t == tab)
-        .map_or(text::GUI_NAV_OVERVIEW.get(), |&(_, _, label)| label)
+/// Titre d'un écran et phrase qui dit à quoi il sert, repris par la barre d'outils.
+pub(super) fn screen_title(tab: Tab) -> (&'static str, &'static str) {
+    let screen = SCREENS.iter().find(|(t, ..)| *t == tab);
+    let (_, _, label, purpose) = screen.unwrap_or(&SCREENS[0]);
+    (label.get(), purpose.get())
+}
+
+/// À droite d'une page de la barre, au survol ou dès que le clavier l'atteint : son nom et la
+/// phrase écrite sous son titre.
+fn page_tooltip(response: egui::Response, label: &str, purpose: &str) -> egui::Response {
+    let reached = widgets::ringed(&response.ctx).is_some_and(|ringed| ringed.id == response.id);
+    let mut tooltip = egui::Tooltip::for_enabled(&response);
+    tooltip.popup = tooltip.popup.align(egui::RectAlign::RIGHT_START).gap(8.0);
+    if reached {
+        tooltip.popup = tooltip.popup.open(true);
+    }
+    tooltip.show(|ui| {
+        ui.set_max_width(PAGE_TOOLTIP);
+        ui.label(egui::RichText::new(label).semibold());
+        ui.label(egui::RichText::new(purpose).weak());
+    });
+    response
 }
 
 /// État d'une ligne. Page ouverte : fond plus clair ; lecteur analysé : sans fond. Les deux ont
@@ -155,8 +218,36 @@ fn paint_line(
     icons::paint_as(painter, place, icon, state.filled(), state.inks(palette).0);
 }
 
-/// Ligne pleine largeur : icône et libellé, coupé s'il est trop long.
+/// Page : ligne pleine largeur, et à quoi elle sert au survol.
+fn page(
+    ui: &mut egui::Ui,
+    state: State,
+    clickable: bool,
+    icon: Icon,
+    label: &str,
+    purpose: &str,
+) -> egui::Response {
+    page_tooltip(line(ui, state, clickable, icon, label), label, purpose)
+}
+
+/// Ligne pleine largeur ; le nom au survol dans la barre réduite.
 fn item(
+    ui: &mut egui::Ui,
+    state: State,
+    clickable: bool,
+    icon: Icon,
+    label: &str,
+) -> egui::Response {
+    let response = line(ui, state, clickable, icon, label);
+    if compact(ui) {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
+}
+
+/// Icône et libellé, coupé s'il est trop long.
+fn line(
     ui: &mut egui::Ui,
     state: State,
     clickable: bool,
@@ -193,11 +284,7 @@ fn item(
             );
         }
     }
-    if compact {
-        response.on_hover_text(label)
-    } else {
-        response
-    }
+    response
 }
 
 /// Logo : l'icône du programme, dessinée à la taille exacte en pixels.
@@ -639,12 +726,13 @@ impl ScanDiskApp {
         // Sans analyse, l'accueil n'a pas d'autre entrée d'où y revenir.
         if self.programs_available
             && self.session.is_none()
-            && item(
+            && page(
                 ui,
                 if programs { State::Plain } else { State::Open },
                 true,
                 Icon::Home,
                 text::GUI_NAV_HOME.get(),
+                text::PAGE_HOME.get(),
             )
             .clicked()
         {
@@ -657,7 +745,7 @@ impl ScanDiskApp {
             .as_ref()
             .is_some_and(|s| s.changes.comparison.is_some());
         self.screen_rects.clear();
-        for (tab, icon, label) in SCREENS {
+        for (tab, icon, label, purpose) in SCREENS {
             if tab == Tab::Changes && !has_changes {
                 continue;
             }
@@ -666,7 +754,7 @@ impl ScanDiskApp {
             } else {
                 State::enabled(current.is_some())
             };
-            let response = item(ui, state, current.is_some(), icon, label);
+            let response = page(ui, state, current.is_some(), icon, label, purpose);
             self.screen_rects.push((tab, response.rect));
             if response.clicked() {
                 if let Some(session) = self.session.as_mut() {
@@ -677,12 +765,13 @@ impl ScanDiskApp {
             }
         }
         if self.programs_available
-            && item(
+            && page(
                 ui,
                 if programs { State::Open } else { State::Plain },
                 true,
                 Icon::Package,
                 text::GUI_NAV_PROGRAMS.get(),
+                text::PAGE_PROGRAMS.get(),
             )
             .clicked()
         {
@@ -848,7 +937,7 @@ mod tests {
         assert_eq!(
             drive_tooltip(&volume, Some(&Ok(worn)), false),
             format!(
-                "C:\\\nSanté du disque : à surveiller · usure 93 %\nSamsung SSD 860 EVO\n{}",
+                "C:\\\nSanté du disque : à surveiller · usure\u{a0}93\u{a0}%\nSamsung SSD 860 EVO\n{}",
                 text::HEALTH_WATCH_HINT.get()
             )
         );

@@ -24,6 +24,7 @@ use scandisk_core::export::{self, ExportMeta, flag_labels};
 use scandisk_core::filter::{DateFilter, FileFilter, NamePattern, age_stats, now_secs, search};
 use scandisk_core::pdf_report::write_pdf;
 use scandisk_core::report::{Listing, ReportInput, write_html};
+use scandisk_core::sides::Places;
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::units::{decimal_point, format_delta, format_percent, parse_size};
 use scandisk_core::{
@@ -806,7 +807,7 @@ fn print_duplicates(
     let progress = DuplicateProgress::default();
     let show = !args.quiet && io::stderr().is_terminal();
     let start = std::time::Instant::now();
-    let report = std::thread::scope(|scope| {
+    let mut report = std::thread::scope(|scope| {
         let worker = scope.spawn(|| find_duplicates(candidates, &CancelToken::new(), &progress));
         while show && !worker.is_finished() {
             let p = progress.snapshot();
@@ -822,6 +823,7 @@ fn print_duplicates(
         }
         worker.join().unwrap_or_default()
     });
+    report.arrange(tree, &Places::read());
     if show {
         eprint!("\r\x1b[2K");
     }
@@ -863,11 +865,12 @@ fn print_duplicates(
     for group in report.groups.iter().take(shown) {
         writeln!(
             out,
-            "\n{:>11}  {} {} {}",
+            "\n{:>11}  {} {} {} · {}",
             view.size(group.wasted()),
             group.files.len(),
             text::CLI_DUP_COPIES.get(),
-            view.size(group.size)
+            view.size(group.size),
+            report.side(group).label()
         )?;
         for &id in &group.files {
             writeln!(out, "             {}", tree.path(id).display())?;

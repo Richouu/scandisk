@@ -16,6 +16,17 @@ pub fn date(secs: Option<i64>) -> String {
         .unwrap_or_default()
 }
 
+/// Jour seul, en chiffres : « 24/08/2026 » (« 24 Aug 2026 » en anglais).
+pub fn short_day(secs: Option<i64>) -> String {
+    secs.and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+        .map(|utc| {
+            utc.with_timezone(&chrono::Local)
+                .format(text::DATE_FORMAT.get())
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
 /// Date relative à `now` (secondes Unix) : « aujourd'hui », « hier », « il y a 3 j »,
 /// « il y a 2 sem. », « il y a 5 mois », puis la date seule au-delà d'un an
 /// (« 18 avr. 2025 »). Une date dans le futur s'affiche en entier.

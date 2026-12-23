@@ -20,6 +20,8 @@ use crate::analysis::counted_file;
 use crate::copy_check::same_content;
 use crate::model::{NodeFlags, NodeId, Tree};
 use crate::progress::CancelToken;
+use crate::sides::{Places, Side, Why};
+use crate::units::{UnitSystem, format_count, format_size};
 use crate::{platform, text};
 
 /// Taille lue pour l'empreinte partielle.
@@ -177,9 +179,104 @@ pub struct DuplicateReport {
     /// Nombre de fichiers lus à chaque étape (partielle, complète).
     pub read_partial: u64,
     pub read_full: u64,
+    /// Fichiers rangés avec les programmes, et pourquoi (voir [`arrange`](Self::arrange)).
+    programs: HashMap<NodeId, Why>,
 }
 
 impl DuplicateReport {
+    /// Range chaque fichier du côté personnel ou du côté des programmes, puis trie les
+    /// groupes par place prise par leurs copies en trop.
+    pub fn arrange(&mut self, tree: &Tree, places: &Places) {
+        self.sort_files(tree, places);
+        let mut groups = std::mem::take(&mut self.groups);
+        groups.sort_by_key(|group| std::cmp::Reverse(self.extra(group)));
+        self.groups = groups;
+    }
+
+    fn sort_files(&mut self, tree: &Tree, places: &Places) {
+        let files = self.groups.iter().flat_map(|group| &group.files);
+        self.programs = files
+            .filter_map(|&id| Some((id, places.why(&tree.path(id))?)))
+            .collect();
+    }
+
+    /// Pourquoi ce fichier est du côté des programmes ; `None` : fichier personnel.
+    pub fn why(&self, id: NodeId) -> Option<Why> {
+        self.programs.get(&id).copied()
+    }
+
+    /// Un groupe est personnel s'il a au moins deux copies personnelles : une seule, et
+    /// l'utilisateur n'a rien à trier.
+    pub fn side(&self, group: &DuplicateGroup) -> Side {
+        if self.personal(group) > 1 {
+            Side::Personal
+        } else {
+            Side::Programs
+        }
+    }
+
+    /// Nombre d'exemplaires annoncé pour un groupe : du côté personnel, sans les copies des
+    /// programmes.
+    pub fn copies(&self, group: &DuplicateGroup) -> usize {
+        match self.side(group) {
+            Side::Personal => self.personal(group),
+            Side::Programs => group.files.len(),
+        }
+    }
+
+    fn personal(&self, group: &DuplicateGroup) -> usize {
+        let personal = |id: &&NodeId| !self.programs.contains_key(id);
+        group.files.iter().filter(personal).count()
+    }
+
+    /// Place prise par les copies en trop d'un groupe. Du côté personnel, seules les copies
+    /// personnelles comptent.
+    pub fn extra(&self, group: &DuplicateGroup) -> u64 {
+        group.size * (self.copies(group) as u64).saturating_sub(1)
+    }
+
+    /// Nombre de groupes d'un côté, et place prise par leurs copies en trop.
+    pub fn total(&self, side: Side) -> (usize, u64) {
+        let groups = self.on(side);
+        groups.fold((0, 0), |(count, extra), group| {
+            (count + 1, extra + self.extra(group))
+        })
+    }
+
+    /// Résumé d'un côté : « Fichiers personnels · 9 groupes de doublons · 4,7 Gio de copies en
+    /// trop ».
+    pub fn summary(&self, side: Side, units: UnitSystem) -> String {
+        let (groups, extra) = self.total(side);
+        let groups = groups as u64;
+        format!(
+            "{} · {} {} · {} {}",
+            side.label(),
+            format_count(groups),
+            text::plural(groups, &text::GUI_DUP_GROUP, &text::GUI_DUP_GROUPS),
+            self.space(format_size(extra, units)),
+            side.copies()
+        )
+    }
+
+    /// Groupes d'un côté, dans l'ordre d'affichage.
+    pub fn on(&self, side: Side) -> impl Iterator<Item = &DuplicateGroup> {
+        self.groups
+            .iter()
+            .filter(move |group| self.side(group) == side)
+    }
+
+    /// Fichiers d'un groupe encore dans l'arbre : copies personnelles d'abord, de la plus
+    /// ancienne à la plus récente.
+    pub fn present(&self, tree: &Tree, group: &DuplicateGroup) -> Vec<NodeId> {
+        let files = group.files.iter().copied();
+        let mut present: Vec<NodeId> = files.filter(|&id| tree.is_attached(id)).collect();
+        present.sort_by_key(|&id| {
+            let date = tree.get(id).modified_secs().unwrap_or(i64::MAX);
+            (self.programs.contains_key(&id), date)
+        });
+        present
+    }
+
     /// Espace récupérable total.
     pub fn wasted(&self) -> u64 {
         self.groups.iter().map(DuplicateGroup::wasted).sum()
@@ -250,7 +347,13 @@ impl DuplicateReport {
         if ids.iter().all(|&id| tree.is_attached(id)) {
             return None;
         }
-        let mut current = current(&ids).into_iter();
+        let current = current(&ids);
+        // Même chemin, donc même côté.
+        let moved = ids.iter().zip(&current);
+        self.programs = moved
+            .filter_map(|(old, now)| Some(((*now)?, *self.programs.get(old)?)))
+            .collect();
+        let mut current = current.into_iter();
         let mut kept = Vec::new();
         for (index, mut group) in std::mem::take(&mut self.groups).into_iter().enumerate() {
             let count = group.files.len();

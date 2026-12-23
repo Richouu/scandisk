@@ -54,7 +54,7 @@ use crate::types_view::TypesView;
 use crate::updates::{Choice, Updates};
 use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction};
 use crate::widgets::{
-    GAP, card, card_at, card_rest, dialog_buttons, elide, elided_label, focus, focus_ring,
+    self, GAP, card, card_at, card_rest, dialog_buttons, elide, elided_label, focus, focus_ring,
     follow_focus, modal, note_keyboard, notice, page_margin,
 };
 use crate::window;
@@ -1779,7 +1779,12 @@ impl ScanDiskApp {
         let (path, size, is_dir, elsewhere, warning, installed) = {
             let tree = session.lock();
             let node = tree.get(id);
-            let warning = crate::view::in_program_folder(&tree, id).then(|| in_programs.get());
+            let needed = self.trash_recheck.is_some() && session.duplicates.needed(id);
+            let warning = if crate::view::in_program_folder(&tree, id) {
+                Some(in_programs.get())
+            } else {
+                needed.then(|| text::GUI_DUP_NEEDED.get())
+            };
             let installed = tree
                 .real_path(id)
                 .and_then(|real| self.programs.uninstallable_at(&real))
@@ -1828,9 +1833,7 @@ impl ScanDiskApp {
             // petite fenêtre : seul le détail défile.
             let mut other = None;
             if let Some((outcome, path)) = compared {
-                if recheck_notice(ui, outcome) {
-                    other = Some(path);
-                }
+                other = recheck_notice(ui, outcome).map(|label| (label, path));
             }
             let used = ui.min_rect().height();
             egui::ScrollArea::vertical()
@@ -1865,13 +1868,14 @@ impl ScanDiskApp {
                         }
                         ui.add_space(6.0);
                     }
-                    if let Some(warning) = warning {
-                        ui.label(egui::RichText::new(warning).color(ui.visuals().warn_fg_color));
+                    if let Some((label, other)) = other {
+                        ui.label(egui::RichText::new(format!("{} {other}", label.get())).weak());
                         ui.add_space(6.0);
                     }
-                    if let Some(other) = other {
-                        ui.label(text::DUP_OTHER_COPY.get());
-                        ui.label(egui::RichText::new(other).weak());
+                    if let Some(warning) = warning {
+                        let tint = &Palette::of(ui).warning;
+                        let frame = widgets::notice(tint);
+                        widgets::message(ui, frame, Icon::Alert, tint.strong, tint.ink, &warning);
                         ui.add_space(6.0);
                     }
                     match no_bin {
@@ -3459,8 +3463,8 @@ impl Drop for TrashRecheck {
 }
 
 /// Dans la confirmation : comparaison en cours, ou ce qui empêche de tenir les deux fichiers
-/// pour identiques. Rien s'ils le sont. Rend vrai si l'autre exemplaire est à nommer.
-fn recheck_notice(ui: &mut egui::Ui, outcome: Option<Recheck>) -> bool {
+/// pour identiques. Rien s'ils le sont. Rend ce qui précède le nom de l'autre exemplaire.
+fn recheck_notice(ui: &mut egui::Ui, outcome: Option<Recheck>) -> Option<&'static text::Tr> {
     let warning = match outcome {
         None => {
             ui.horizontal(|ui| {
@@ -3468,9 +3472,9 @@ fn recheck_notice(ui: &mut egui::Ui, outcome: Option<Recheck>) -> bool {
                 ui.label(text::DUP_RECHECK_RUNNING.get());
             });
             ui.add_space(6.0);
-            return false;
+            return None;
         }
-        Some(Recheck::Identical) => return false,
+        Some(Recheck::Identical) => return Some(&text::DUP_CHECKED_COPY),
         Some(Recheck::Different) => text::DUP_RECHECK_DIFFERENT.get(),
         Some(Recheck::OtherMissing) => text::DUP_RECHECK_MISSING.get(),
         Some(Recheck::Unreadable) => text::DUP_RECHECK_UNREADABLE.get(),
@@ -3478,7 +3482,7 @@ fn recheck_notice(ui: &mut egui::Ui, outcome: Option<Recheck>) -> bool {
     let color = ui.visuals().error_fg_color;
     ui.label(egui::RichText::new(warning).medium().color(color));
     ui.add_space(6.0);
-    true
+    Some(&text::DUP_OTHER_COPY)
 }
 
 /// Bouton « Supprimer définitivement » armé seulement après un délai et une fois tout
@@ -3514,6 +3518,7 @@ mod tests {
     use super::*;
     use crate::view::Column;
     use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+    use scandisk_core::sides::{Places, Side, Why};
     use std::fs;
 
     struct Harness {
@@ -3541,6 +3546,12 @@ mod tests {
             // Les polices et les tailles du logiciel, comme dans la vraie fenêtre.
             style::apply(&h.ctx);
             h.wait_idle();
+            // Le dossier d'essai compte comme un disque et un dossier personnel : sinon, tout
+            // ce qui est dans le dossier temporaire irait avec les programmes.
+            if let Some(session) = h.app.session.as_mut() {
+                let dir = || vec![dir.to_path_buf()];
+                session.duplicates.places = Some(Places::new(dir(), Vec::new(), dir(), Vec::new()));
+            }
             h
         }
 
@@ -4238,6 +4249,75 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
+    /// Les problèmes suivent les cases cochées ; un bouton montre les autres sans rien recocher.
+    #[test]
+    fn copy_problems_follow_the_checked_items() {
+        use crate::migration_view::Issue;
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("problemes-coches");
+        fs::write(dir.join("alpha/~$note.docx"), b"x").expect("écriture");
+        fs::write(dir.join("Beta/~$bilan.docx"), b"x").expect("écriture");
+        let mut h = Harness::new(&dir);
+        h.app.session.as_mut().expect("session").tab = Tab::Migration;
+        h.settle();
+        let listed = |h: &Harness| h.session().migration.list.rects.len();
+        assert_eq!(h.session().migration.selected, Some(Issue::BadNames));
+        assert_eq!(listed(&h), 2);
+        assert!(h.text_center("2\u{a0}éléments").is_some());
+        let beta = h.id_of("Beta");
+        let rects = &h.session().migration.pick_rects;
+        let (_, rect) = rects.iter().find(|(id, _)| *id == beta).expect("Beta");
+        let check = rect.left_center() + Vec2::new(6.0, 0.0);
+        h.click(check, PointerButton::Primary);
+        h.settle();
+        let chosen = h.migration_total();
+        assert_eq!(listed(&h), 1, "Beta décoché");
+        let all = h
+            .text_center("Voir tous les problèmes (2)")
+            .expect("bouton");
+        h.click(all, PointerButton::Primary);
+        h.settle();
+        assert_eq!(listed(&h), 2);
+        assert_eq!(h.migration_total(), chosen, "rien n'est recoché");
+        // Un second clic sur le problème déplié le replie.
+        let row = h.session().migration.issue_rects[0].1;
+        h.click(
+            row.left_center() + Vec2::new(12.0, 0.0),
+            PointerButton::Primary,
+        );
+        h.settle();
+        assert_eq!(h.session().migration.selected, None);
+        assert_eq!(listed(&h), 0);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// À 1100 × 700, les cases, les durées et les problèmes se voient sans défiler.
+    #[test]
+    fn the_migration_page_shows_problems_at_once() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("migration-visible");
+        for index in 0..12 {
+            fs::create_dir_all(dir.join(format!("dossier-{index}"))).expect("création");
+        }
+        fs::write(dir.join("alpha/~$note.docx"), b"x").expect("écriture");
+        let mut h = Harness::new(&dir);
+        h.size = Vec2::new(1100.0, 700.0);
+        h.app.session.as_mut().expect("session").tab = Tab::Migration;
+        h.settle();
+        assert_eq!(h.session().migration.pick_rects.len(), 8);
+        for label in [
+            text::GUI_MIGRATION_COPY.get(),
+            text::GUI_ESTIMATE_USB.get(),
+            text::COPY_BAD_NAMES.get(),
+            text::COPY_UNREADABLE_NONE.get(),
+        ] {
+            let rect = h.text_rect(label).unwrap_or_else(|| panic!("{label}"));
+            assert!(rect.bottom() < h.size.y - 60.0, "{label} : {rect:?}");
+        }
+        assert_eq!(h.cut_texts(), Vec::<String>::new());
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
     #[test]
     fn migration_screen_checks_a_copy_against_the_source() {
         use crate::migration_view::Pane;
@@ -4524,6 +4604,108 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
+    /// Les fichiers personnels d'abord ; les copies des programmes ont leur liste, sans conseil
+    /// de suppression. Une copie de programme dans un groupe personnel n'est jamais celle à
+    /// garder, et sa suppression est annoncée comme risquée.
+    #[test]
+    fn duplicates_put_personal_files_first_and_programs_apart() {
+        use crate::duplicates_view::DupRow;
+        let dir = sample_dir("doublons-cotes");
+        fs::create_dir_all(dir.join("steamapps")).expect("création");
+        for (path, byte, size, days) in [
+            ("alpha/photo.jpg", 1u8, 4000, 1),
+            ("Beta/photo.jpg", 1, 4000, 5),
+            ("steamapps/photo.jpg", 1, 4000, 9),
+            ("alpha/moteur.dll", 2, 9000, 1),
+            ("Beta/moteur.dll", 2, 9000, 2),
+            // Une seule copie personnelle : rien à trier pour l'utilisateur.
+            ("alpha/logo.png", 3, 3000, 1),
+            ("steamapps/logo.png", 3, 3000, 9),
+        ] {
+            let path = dir.join(path);
+            fs::write(&path, vec![byte; size]).expect("écriture");
+            let date = std::time::SystemTime::now() - Duration::from_secs(days * 86_400);
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|file| file.set_modified(date))
+                .expect("date");
+        }
+        let mut h = Harness::new(&dir);
+        h.app.session.as_mut().expect("session").tab = Tab::Duplicates;
+        h.app.session.as_mut().expect("session").duplicates.min_size = "2000".into();
+        h.frame(vec![]);
+        let start = h.text_center(text::GUI_DUP_START.get()).expect("bouton");
+        h.click(start, PointerButton::Primary);
+        for _ in 0..500 {
+            h.frame(vec![]);
+            if h.session().duplicates.current_report().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        h.frame(vec![]);
+        let rows = |h: &Harness| -> Vec<DupRow> {
+            let rects = &h.session().duplicates.row_rects;
+            rects.iter().map(|&(row, _)| row).collect()
+        };
+        let report = h.session().duplicates.current_report().expect("résultat");
+        assert_eq!(report.total(Side::Personal), (1, 4000));
+        assert_eq!(report.total(Side::Programs), (2, 12_000));
+        assert!(matches!(rows(&h)[..], [DupRow::Group(_, 2)]), "photo seule");
+        let group = h.session().duplicates.row_rects[0].1.center();
+        h.click(group, PointerButton::Primary);
+        let steam = {
+            let tree = h.session().lock();
+            let mut files = tree.descendants(NodeId::ROOT);
+            files.find(|&id| tree.path(id).ends_with("steamapps/photo.jpg"))
+        }
+        .expect("copie de Steam");
+        let files = rows(&h);
+        assert_eq!(files.len(), 4);
+        assert_eq!(files[3], DupRow::File(steam), "copie du programme à la fin");
+        let duplicates = &h.session().duplicates;
+        assert_eq!(
+            duplicates.current_report().and_then(|r| r.why(steam)),
+            Some(Why::Steam)
+        );
+        assert!(duplicates.needed(steam));
+        assert!(h.text_center(Why::Steam.label()).is_some());
+        // Pas de « Corbeille » directe sur cette copie : seulement le menu.
+        let last = h.session().duplicates.row_rects[3].1;
+        let button = Pos2::new(last.right() - 18.0, last.center().y);
+        h.click(button, PointerButton::Primary);
+        assert_eq!(h.app.trash_request, None);
+        h.frame(vec![]);
+        let trash = h.text_center(text::GUI_MENU_TRASH.get()).expect("menu");
+        h.click(trash, PointerButton::Primary);
+        assert_eq!(h.app.trash_request, Some(steam));
+        for _ in 0..200 {
+            h.frame(vec![]);
+            if h.text_center(text::GUI_DUP_NEEDED.get()).is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(h.text_center(text::GUI_DUP_NEEDED.get()).is_some());
+        h.app.trash_request = None;
+        h.frame(vec![]);
+
+        let programs = h.session().duplicates.side_rects[1].center();
+        h.click(programs, PointerButton::Primary);
+        h.frame(vec![]);
+        assert!(matches!(
+            rows(&h)[..],
+            [DupRow::Group(_, 2), DupRow::Group(_, 2)]
+        ));
+        assert!(h.text_center(text::GUI_DUP_PROGRAMS_NOTE.get()).is_some());
+        let group = h.session().duplicates.row_rects[0].1.center();
+        h.click(group, PointerButton::Primary);
+        assert_eq!(rows(&h).len(), 4);
+        assert!(h.text_center(text::GUI_DUP_KEEP.get()).is_none());
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
     /// Réanalyse d'un dossier après la recherche : un fichier au même endroit, de même taille
     /// et de même date, reste dans les doublons ; ceux qui ont disparu ou changé en sortent, et
     /// l'écran conseille de relancer la recherche. Un groupe réduit à un fichier ne compte plus
@@ -4657,10 +4839,7 @@ mod tests {
         let units = h.app.display.units;
         let exact = format_size(4000, units);
         let most = format!("{} {exact}", text::DUP_UP_TO.get());
-        let summary = |space: &str| {
-            let group = text::plural(1, &text::GUI_DUP_GROUP, &text::GUI_DUP_GROUPS);
-            format!("1 {group} · {space} {}", text::GUI_DUP_RECOVERABLE.get())
-        };
+        let summary = |space: &str| format!("{space} {}", text::DUP_EXTRA.get());
         // Page HTML et texte du PDF, en WinAnsi.
         let reports = |h: &Harness| -> (String, Vec<u8>) {
             let session = h.session();
@@ -4734,6 +4913,7 @@ mod tests {
             text::DUP_RECHECK_MISSING.get(),
             text::DUP_RECHECK_UNREADABLE.get(),
         ];
+        let named = |h: &mut Harness| h.shown_texts().iter().any(|text| text.contains(&shown));
         // Ouvre la confirmation, attend la fin de la lecture et rend l'avertissement affiché.
         let ask = |h: &mut Harness| -> Option<&'static str> {
             h.app.handle_action(&ctx, ViewAction::Trash(target));
@@ -4746,11 +4926,12 @@ mod tests {
             }
             assert!(h.text_center(running).is_none(), "lecture finie");
             let found = warnings.into_iter().find(|w| h.text_center(w).is_some());
-            assert_eq!(
-                h.text_center(&shown).is_some(),
-                found.is_some(),
-                "l'autre exemplaire est nommé avec l'avertissement"
-            );
+            if found.is_some() {
+                assert!(
+                    named(h),
+                    "l'autre exemplaire est nommé avec l'avertissement"
+                );
+            }
             found
         };
 
@@ -4775,6 +4956,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(ask(&mut h), None, "identiques");
+        assert!(named(&mut h), "la copie relue est nommée");
         assert!(h.app.trash_recheck.is_some(), "relus");
         h.key(Key::Escape);
 
@@ -5382,10 +5564,11 @@ mod tests {
             h.frame(vec![]);
         }
         // Vue d'ensemble : le tableau commence à droite de la barre latérale, sous la
-        // barre d'outils et la ligne de résumé, assez haut pour garder de la place.
+        // barre d'outils, la phrase de la page et la ligne de résumé, assez haut pour garder de la
+        // place.
         let row = h.row_rect("Beta");
         assert!(row.left() >= sidebar::WIDTH, "{row:?}");
-        assert!(row.top() > 100.0 && row.top() < 260.0, "{row:?}");
+        assert!(row.top() > 100.0 && row.top() < 280.0, "{row:?}");
         // Sans anneau, le tableau prend toute la largeur restante.
         h.app.session.as_mut().expect("session").show_chart = false;
         h.frame(vec![]);
@@ -5699,6 +5882,8 @@ mod tests {
     fn the_migration_page_follows_the_keyboard() {
         let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
         let dir = sample_dir("migration-clavier");
+        // Second problème, à côté du dossier illisible : un nom refusé par OneDrive.
+        fs::write(dir.join("alpha/~$note.docx"), b"x").expect("écriture");
         for index in 0..27 {
             fs::create_dir_all(dir.join(format!("dossier-{index}"))).expect("création");
         }
@@ -5710,18 +5895,20 @@ mod tests {
         session.tree_changed();
         session.tab = Tab::Migration;
         h.settle();
+        // Une petite fenêtre montre cinq éléments.
+        assert_eq!(h.session().migration.pick_rects.len(), 5);
         let whole = h.migration_total();
         let none = h.text_center(text::GUI_ESTIMATE_NONE.get()).expect("Aucun");
         h.click(none, PointerButton::Primary);
         let nothing = h.migration_total();
         assert_ne!(nothing, whole);
-        h.tab_to("la huitième case", |h| {
-            h.session().migration.pick_rects[7].1
+        h.tab_to("la cinquième case", |h| {
+            h.session().migration.pick_rects[4].1
         });
         h.key(Key::Tab);
         h.settle();
         let more = h
-            .text_rect("Afficher les 22 autres éléments")
+            .text_rect("Afficher les 25 autres éléments")
             .expect("bouton");
         assert!(h.focused().rect.contains_rect(more), "{more:?}");
         assert!(more.bottom() < h.size.y - 60.0, "{more:?}");
@@ -5730,12 +5917,28 @@ mod tests {
         // Les cases repliées suivaient « Aucun » ; la première a le clavier.
         assert_eq!(h.migration_total(), nothing);
         assert_eq!(h.session().migration.pick_rects.len(), 30);
-        let added = h.session().migration.pick_rects[8].1;
+        let added = h.session().migration.pick_rects[5].1;
         assert_eq!(h.focused().rect, added);
         h.key(Key::Space);
         assert_ne!(h.migration_total(), nothing);
         h.key(Key::Space);
         assert_eq!(h.migration_total(), nothing);
+        // Plus rien de coché : les problèmes se montrent à la demande.
+        assert!(h.session().migration.issue_rects.is_empty());
+        let mut presses = 0;
+        loop {
+            h.key(Key::Tab);
+            h.settle();
+            let all = h.text_rect("Voir tous les problèmes (2)");
+            if all.is_some_and(|all| h.focused().rect.contains_rect(all)) {
+                break;
+            }
+            presses += 1;
+            assert!(presses < 80, "bouton jamais atteint");
+        }
+        h.key(Key::Enter);
+        h.settle();
+        assert_eq!(h.session().migration.issue_rects.len(), 2);
         h.tab_to("un problème de copie", |h| {
             h.session().migration.issue_rects[1].1
         });
@@ -5745,12 +5948,14 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
-    /// Migration : les huit plus gros éléments, les autres d'un clic, et la page défile jusqu'aux
-    /// problèmes de copie.
+    /// Migration dans une petite fenêtre : les cinq plus gros éléments, les autres d'un clic, et la
+    /// page défile jusqu'aux problèmes de copie.
     #[test]
     fn the_migration_page_scrolls_down_to_the_copy_problems() {
         let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
         let dir = sample_dir("migration-page");
+        // Second problème, à côté du dossier illisible : un nom refusé par OneDrive.
+        fs::write(dir.join("alpha/~$note.docx"), b"x").expect("écriture");
         for index in 0..27 {
             fs::create_dir_all(dir.join(format!("dossier-{index}"))).expect("création");
         }
@@ -5764,9 +5969,9 @@ mod tests {
         for _ in 0..3 {
             h.frame(vec![]);
         }
-        assert_eq!(h.session().migration.pick_rects.len(), 8);
+        assert_eq!(h.session().migration.pick_rects.len(), 5);
         let over = h.session().migration.pick_rects[0].1.center();
-        let more = "Afficher les 22 autres éléments";
+        let more = "Afficher les 25 autres éléments";
         let mut button = None;
         for _ in 0..20 {
             button = h.text_center(more).filter(|at| at.y < h.size.y - 60.0);
@@ -5916,7 +6121,9 @@ mod tests {
         h.size.y = 1000.0;
         h.frame(vec![]);
         let texts = h.shown_texts();
-        assert!(texts.iter().any(|t| t == "prive"), "{texts:?}");
+        let listed = PathBuf::from("Beta").join("inner").join("prive");
+        let listed = listed.to_string_lossy();
+        assert!(texts.iter().any(|t| *t == listed), "{texts:?}");
         assert!(texts.iter().any(|t| t == "—"), "{texts:?}");
         fs::remove_dir_all(&dir).expect("nettoyage");
     }

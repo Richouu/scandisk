@@ -8,6 +8,7 @@ use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Vec2};
 use scandisk_core::analysis::{SizeKind, sorted_children};
 use scandisk_core::categories::{Category, type_stats};
 use scandisk_core::filter::now_secs;
+use scandisk_core::sides::Side;
 use scandisk_core::text::{self, COLON};
 use scandisk_core::{NodeFlags, NodeId, Tree, format_size};
 
@@ -486,9 +487,9 @@ impl ScanDiskApp {
                     session.report_preview = Some(preview);
                 }
                 let whole = scope == NodeId::ROOT;
-                let duplicates = session.duplicates.current_report().map(|r| {
-                    let space = r.space(format_size(r.wasted(), units));
-                    (r.groups.len(), space, r.outdated)
+                let duplicates = session.duplicates.current_report().map(|report| {
+                    let lines = Side::ALL.map(|side| report.summary(side, units));
+                    (lines, report.outdated)
                 });
                 let disk = session
                     .disk
@@ -598,22 +599,17 @@ impl ScanDiskApp {
                     }
                     if whole {
                         section(ui, text::GUI_REPORT_PREVIEW_DUPLICATES.get());
-                        let summary = match &duplicates {
-                            Some((groups, space, _)) => format!(
-                                "{} {} · {} {}",
-                                format::count(*groups as u64),
-                                text::plural(
-                                    *groups as u64,
-                                    &text::GUI_DUP_GROUP,
-                                    &text::GUI_DUP_GROUPS
-                                ),
-                                space,
-                                text::GUI_DUP_RECOVERABLE.get()
-                            ),
-                            _ => text::GUI_REPORT_PREVIEW_NO_DUPLICATES.get().to_string(),
-                        };
-                        ui.label(summary);
-                        if duplicates.is_some_and(|(_, _, outdated)| outdated) {
+                        match &duplicates {
+                            Some((lines, _)) => {
+                                for line in lines {
+                                    ui.label(line);
+                                }
+                            }
+                            None => {
+                                ui.label(text::GUI_REPORT_PREVIEW_NO_DUPLICATES.get());
+                            }
+                        }
+                        if duplicates.is_some_and(|(_, outdated)| outdated) {
                             ui.label(small(text::DUP_OUTDATED.get()));
                         }
                     }

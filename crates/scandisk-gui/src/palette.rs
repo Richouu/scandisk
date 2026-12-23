@@ -32,6 +32,8 @@ pub struct Palette {
     pub neutral_soft: Color32,
     pub warning: Tint,
     pub danger: Tint,
+    /// Contrôle sans problème.
+    pub good: Color32,
     pub shadow: bool,
 }
 
@@ -96,6 +98,7 @@ pub static LIGHT: Palette = Palette {
         line: rgb(0xf0bcbc),
         background: rgb(0xfdefef),
     },
+    good: rgb(0x23804f),
     shadow: true,
 };
 
@@ -132,6 +135,7 @@ pub static DARK: Palette = Palette {
         line: rgb(0x5c2d32),
         background: rgb(0x2d1c20),
     },
+    good: rgb(0x5fcf8b),
     shadow: false,
 };
 

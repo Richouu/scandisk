@@ -29,6 +29,7 @@ pub mod programs;
 pub mod progress;
 pub mod report;
 pub mod scan;
+pub mod sides;
 pub mod snapshot;
 pub mod system_items;
 pub mod text;

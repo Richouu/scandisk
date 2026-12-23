@@ -171,7 +171,7 @@ impl CleanupView {
                 actions::open_disk_cleanup(tree.root_path());
             }
         });
-        ui.label(egui::RichText::new(text::GUI_CLEAN_INTRO.get()).weak());
+        ui.label(egui::RichText::new(text::GUI_CLEAN_NOTE.get()).weak());
         if let Some(caveat) = cleanup::caveat(&found) {
             ui.label(egui::RichText::new(caveat).color(ui.visuals().warn_fg_color));
         }

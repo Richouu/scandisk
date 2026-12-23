@@ -50,29 +50,31 @@ pub struct DiskHealth {
 }
 
 impl DiskHealth {
-    /// « bonne · usure 12 % · 8 532 h de fonctionnement · 0 secteur défectueux · 35 °C ».
+    /// « bonne · usure 12 % · 8 532 h de fonctionnement · 0 secteur défectueux · 35 °C ». Un
+    /// nombre et son unité restent sur la même ligne : une espace insécable les sépare.
     pub fn summary(&self) -> String {
+        let number = |n| format_count(n).replace(' ', "\u{a0}");
         let mut parts = vec![self.verdict.label().to_owned()];
         if let Some(wear) = self.wear {
             parts.push(format!(
-                "{} {wear}{}",
+                "{}\u{a0}{wear}{}",
                 text::HEALTH_WEAR.get(),
-                text::PERCENT_SIGN.get()
+                text::PERCENT_SIGN.get().replace(' ', "\u{a0}")
             ));
         }
         if let Some(hours) = self.hours {
             parts.push(format!(
-                "{} {}",
-                format_count(hours),
+                "{}\u{a0}{}",
+                number(hours),
                 text::HEALTH_HOURS.get()
             ));
         }
         if let Some(bad) = self.bad_sectors {
             let label = text::plural(bad, &text::HEALTH_BAD_SECTOR, &text::HEALTH_BAD_SECTORS);
-            parts.push(format!("{} {label}", format_count(bad)));
+            parts.push(format!("{}\u{a0}{label}", number(bad)));
         }
         if let Some(temperature) = self.temperature {
-            parts.push(format!("{temperature} °C"));
+            parts.push(format!("{temperature}\u{a0}°C"));
         }
         if let Some(time) = self
             .read_at
@@ -419,8 +421,8 @@ mod tests {
         assert_eq!(
             health.summary(),
             format!(
-                "bonne · usure 12 % · {} h de fonctionnement · 0 secteur défectueux · 35 °C",
-                format_count(8532)
+                "bonne · usure\u{a0}12\u{a0}% · {}\u{a0}h de fonctionnement · 0\u{a0}secteur défectueux · 35\u{a0}°C",
+                format_count(8532).replace(' ', "\u{a0}")
             )
         );
         assert!(
@@ -556,7 +558,7 @@ mod tests {
         assert_eq!(model(&[&good(1), &unread]), Err(Unavailable::NotReadYet));
         let both = worst([good(1), good(4)]).unwrap();
         assert_eq!((both.wear, both.disks), (Some(4), 2));
-        assert!(both.summary().ends_with("le moins bon des 2 disques"));
+        assert!(both.summary().ends_with("le moins bon des 2\u{a0}disques"));
         assert_eq!(worst([]), Err(Unavailable::NotADisk));
     }
 

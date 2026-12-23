@@ -2,6 +2,8 @@
 //! fichiers trop gros pour une clé en FAT32, noms refusés par OneDrive et SharePoint,
 //! éléments illisibles.
 
+use std::collections::HashSet;
+
 use crate::model::{NodeFlags, NodeId, Tree};
 
 /// Longueur maximale d'un chemin pour l'Explorateur et la plupart des outils de copie :
@@ -30,6 +32,32 @@ impl CopyIssues {
             && self.large_files.is_empty()
             && self.bad_names.is_empty()
             && self.unreadable.is_empty()
+    }
+
+    /// Éléments touchés : celui qui a deux problèmes compte une fois.
+    pub fn count(&self) -> usize {
+        let lists = [
+            &self.long_paths,
+            &self.large_files,
+            &self.bad_names,
+            &self.unreadable,
+        ];
+        lists.into_iter().flatten().collect::<HashSet<_>>().len()
+    }
+
+    /// Les mêmes problèmes, sans les éléments `excluded` ni leur contenu.
+    pub fn without(&self, tree: &Tree, excluded: &HashSet<NodeId>) -> CopyIssues {
+        let kept = |id: NodeId| {
+            let mut above = std::iter::successors(Some(id), |&id| tree.get(id).parent());
+            !above.any(|id| excluded.contains(&id))
+        };
+        let keep = |ids: &[NodeId]| ids.iter().copied().filter(|&id| kept(id)).collect();
+        CopyIssues {
+            long_paths: keep(&self.long_paths),
+            large_files: keep(&self.large_files),
+            bad_names: keep(&self.bad_names),
+            unreadable: keep(&self.unreadable),
+        }
     }
 }
 
@@ -185,5 +213,25 @@ mod tests {
         assert_eq!(issues.unreadable, [locked]);
         assert!(!issues.is_empty());
         assert!(find(&tree, fits).is_empty());
+    }
+
+    #[test]
+    fn issues_follow_the_chosen_items() {
+        let mut tree = Tree::new(PathBuf::from("C:\\Partage"), None);
+        let videos = add(&mut tree, NodeId::ROOT, "Vidéos", true, 0);
+        let year = add(&mut tree, videos, "2026", true, 0);
+        // Trop gros et nom refusé : deux problèmes, un seul élément.
+        let film = add(&mut tree, year, "film?.mkv", false, 5 << 30);
+        let notes = add(&mut tree, NodeId::ROOT, "notes?.txt", false, 1);
+        let all = find(&tree, NodeId::ROOT);
+        assert_eq!(all.large_files, [film]);
+        assert_eq!(all.bad_names.len(), 2);
+        assert_eq!(all.count(), 2);
+        let without = |id| all.without(&tree, &HashSet::from([id]));
+        assert_eq!(without(videos).bad_names, [notes]);
+        assert!(without(videos).large_files.is_empty());
+        assert_eq!(without(notes).bad_names, [film]);
+        assert_eq!(without(notes).count(), 1);
+        assert_eq!(all.without(&tree, &HashSet::new()), all);
     }
 }

@@ -419,33 +419,67 @@ pub(super) fn resolve_local(path: &Path) -> std::io::Result<PathBuf> {
     Ok(PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text)))
 }
 
+/// Emplacement réel d'un dossier connu de Windows, même déplacé par l'utilisateur.
+fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    // SAFETY: identifiant de dossier constant, sans jeton : le compte courant.
+    let raw = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
+    // SAFETY: chaîne terminée par NUL, copiée puis libérée une seule fois.
+    let text = unsafe {
+        let text = raw.to_string();
+        CoTaskMemFree(Some(raw.as_ptr().cast()));
+        text
+    };
+    text.ok().map(PathBuf::from)
+}
+
+/// Sans objet sous Windows : chaque disque a sa lettre.
+pub fn mount_points() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// Sans objet sous Windows (voir [`personal_dirs`]).
+pub fn homes() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// Bureau, Documents, Images, OneDrive… du compte qui exécute ScanDisk. Ceux des autres
+/// comptes se reconnaissent à leur nom sous `Users`.
+pub fn personal_dirs(_homes: &[PathBuf]) -> Vec<PathBuf> {
+    use windows::Win32::UI::Shell::{
+        FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
+        FOLDERID_Pictures, FOLDERID_SkyDrive, FOLDERID_Videos,
+    };
+    [
+        FOLDERID_Desktop,
+        FOLDERID_Documents,
+        FOLDERID_Downloads,
+        FOLDERID_Music,
+        FOLDERID_Pictures,
+        FOLDERID_SkyDrive,
+        FOLDERID_Videos,
+    ]
+    .iter()
+    .filter_map(known_folder)
+    .collect()
+}
+
 /// Dossiers où les programmes rangent leurs données : Local, Local\Programs, LocalLow et
 /// Roaming du compte qui exécute ScanDisk, puis ProgramData.
 pub fn app_data_dirs() -> Vec<PathBuf> {
-    use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{
         FOLDERID_LocalAppData, FOLDERID_LocalAppDataLow, FOLDERID_ProgramData,
-        FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+        FOLDERID_RoamingAppData,
     };
-    let folder = |id: &windows::core::GUID| {
-        // SAFETY: identifiant de dossier constant, sans jeton : le compte courant.
-        let raw = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
-        // SAFETY: chaîne terminée par NUL, copiée puis libérée une seule fois.
-        let text = unsafe {
-            let text = raw.to_string();
-            CoTaskMemFree(Some(raw.as_ptr().cast()));
-            text
-        };
-        text.ok().map(PathBuf::from)
-    };
-    let local = folder(&FOLDERID_LocalAppData);
+    let local = known_folder(&FOLDERID_LocalAppData);
     let programs = local.as_ref().map(|dir| dir.join("Programs"));
     [
         local,
         programs,
-        folder(&FOLDERID_LocalAppDataLow),
-        folder(&FOLDERID_RoamingAppData),
-        folder(&FOLDERID_ProgramData),
+        known_folder(&FOLDERID_LocalAppDataLow),
+        known_folder(&FOLDERID_RoamingAppData),
+        known_folder(&FOLDERID_ProgramData),
     ]
     .into_iter()
     .flatten()

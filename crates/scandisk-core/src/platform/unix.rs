@@ -1287,6 +1287,55 @@ pub fn app_data_dirs() -> Vec<PathBuf> {
     Vec::new()
 }
 
+/// Points de montage des disques et des partages, sans mesurer leur espace : un partage qui ne
+/// répond plus ne bloque pas.
+pub fn mount_points() -> Vec<PathBuf> {
+    let content = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
+    let volumes = select_volumes(parse_mount_entries(&content)).into_iter();
+    volumes.map(|volume| volume.mount_point).collect()
+}
+
+/// Dossiers des comptes de ce PC, y compris celui qui exécute ScanDisk.
+pub fn homes() -> Vec<PathBuf> {
+    let listed = std::fs::read_dir("/home").into_iter().flatten().flatten();
+    let mut homes: Vec<PathBuf> = listed.map(|entry| entry.path()).collect();
+    homes.extend(std::env::var_os("HOME").map(PathBuf::from));
+    homes.push(PathBuf::from("/root"));
+    homes
+}
+
+/// Bureau, Documents, Images… déclarés par chaque compte (`user-dirs.dirs`), quelle que soit
+/// leur langue.
+pub fn personal_dirs(homes: &[PathBuf]) -> Vec<PathBuf> {
+    let declared = homes.iter().flat_map(|home| {
+        let file = home.join(".config/user-dirs.dirs");
+        user_dirs(&std::fs::read_to_string(file).unwrap_or_default(), home)
+    });
+    declared.collect()
+}
+
+/// Lignes `XDG_PICTURES_DIR="$HOME/Images"` de `user-dirs.dirs`.
+fn user_dirs(content: &str, home: &Path) -> Vec<PathBuf> {
+    let kinds = [
+        "DESKTOP",
+        "DOCUMENTS",
+        "DOWNLOAD",
+        "MUSIC",
+        "PICTURES",
+        "VIDEOS",
+    ];
+    let line = |line: &str| {
+        let (kind, value) = line.trim().strip_prefix("XDG_")?.split_once("_DIR=")?;
+        let value = value.trim().trim_matches('"');
+        kinds.contains(&kind).then_some(())?;
+        match value.strip_prefix("$HOME") {
+            Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
+            None => value.starts_with('/').then(|| PathBuf::from(value)),
+        }
+    };
+    content.lines().filter_map(line).collect()
+}
+
 /// Sans objet sous Unix (voir [`uninstall_entries`]).
 pub fn other_account() -> bool {
     false
@@ -1718,6 +1767,16 @@ mod tests {
             output_within(Command::new("absent-de-scandisk"), Duration::from_secs(1))
                 .map_err(|e| e.kind()),
             Err(std::io::ErrorKind::NotFound)
+        );
+    }
+
+    #[test]
+    fn partages_come_from_the_account() {
+        let content = "# commentaire\nXDG_DESKTOP_DIR=\"$HOME/Bureau\"\nXDG_PICTURES_DIR=\"/data/Mes photos\"\n\
+                       XDG_MUSIC_DIR=\"$HOME/\"\nXDG_TEMPLATES_DIR=\"$HOME/Modèles\"\nXDG_VIDEOS_DIR=ailleurs\n";
+        assert_eq!(
+            user_dirs(content, Path::new("/home/marie")),
+            ["/home/marie/Bureau", "/data/Mes photos", "/home/marie/"].map(PathBuf::from)
         );
     }
 

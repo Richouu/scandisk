@@ -109,6 +109,26 @@ pub fn notice(tint: &Tint) -> Frame {
         .inner_margin(Margin::symmetric(14, 8))
 }
 
+/// Texte d'un bandeau, avec son icône à gauche.
+pub fn message(
+    ui: &mut egui::Ui,
+    frame: Frame,
+    icon: Icon,
+    strong: Color32,
+    ink: Color32,
+    text: &str,
+) {
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_top(|ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(icons::SIZE), egui::Sense::hover());
+            icons::paint(ui.painter(), rect, icon, strong);
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(egui::RichText::new(text).color(ink)).wrap());
+        });
+    });
+}
+
 /// Case à cocher : contour gris au repos, fond bleu une fois cochée.
 pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, text: impl Into<String>) -> Response {
     let palette = Palette::of(ui);
