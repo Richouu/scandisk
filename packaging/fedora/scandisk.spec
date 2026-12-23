@@ -108,10 +108,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 %{_metainfodir}/org.scandisk.ScanDisk.metainfo.xml
 
 %changelog
-* Tue Dec 22 2026 ScanDisk <scandisk@localhost> - 0.6.0-1
+* Wed Dec 23 2026 ScanDisk <scandisk@localhost> - 0.6.0-1
 - Windows : nouvel écran Programmes, lancement du désinstalleur après confirmation, puis bilan ; ScanDisk ne supprime lui-même aucun fichier
 - Doublons : après une réanalyse, seuls les fichiers disparus ou modifiés quittent les résultats ; depuis l'écran Doublons, comparaison avec l'autre exemplaire avant une suppression
 - Analyse de « / » : les sous-volumes Btrfs montés sous « / » sur le même système de fichiers, par exemple /home, sont comptés
+- Nouvelle présentation, commune aux logiciels de la suite
 - Interface : sous Linux, dossier personnel proposé en premier ; éléments non lus signalés et listés, noms longs lisibles, barre latérale repliable, navigation au clavier
 - Vérification automatique des nouvelles versions sur GitHub, au plus une fois par jour ; désactivable dans Réglages › Nouvelles versions
 

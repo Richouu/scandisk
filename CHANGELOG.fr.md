@@ -3,17 +3,17 @@
 Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
 puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 
-## 0.6.0 — 22 décembre 2026
+## 0.6.0 — 23 décembre 2026
 
-- Nouvel écran Programmes, sous Windows : les programmes installés, avec la place qu'ils occupent. « Désinstaller… » ouvre une confirmation, puis lance le désinstalleur du programme. ScanDisk ne supprime aucun fichier lui-même. Quand il ne reconnaît pas le désinstalleur, il renvoie à Paramètres › Applications. Les applications du Microsoft Store ne sont pas listées.
-- Après avoir lancé le désinstalleur, « Vérifier le résultat » indique si le programme figure encore dans la liste et ce qui reste dans son dossier. ScanDisk suggère aussi des dossiers d'AppData et de ProgramData au nom proche. Ces suggestions sont à vérifier : ScanDisk ne supprime pas ces dossiers.
+- Nouvel écran Programmes, sous Windows : les programmes installés, avec la place qu'ils occupent. « Désinstaller… » ouvre une confirmation, puis lance le désinstalleur du programme. ScanDisk ne supprime aucun fichier lui-même. Si ScanDisk ne peut pas lancer le désinstalleur en toute sécurité, il propose d'ouvrir Paramètres › Applications dans Windows. Les applications du Microsoft Store ne sont pas listées.
+- Après avoir lancé le désinstalleur, « Vérifier le résultat » indique si le programme est encore listé. S'il ne l'est plus, ScanDisk indique ce qui reste dans son dossier et peut suggérer des dossiers d'AppData et de ProgramData au nom proche. Ces suggestions sont à vérifier : ScanDisk ne supprime pas ces dossiers.
 - Le clic droit sur le dossier reconnu d'un programme propose « Désinstaller… ». Si ScanDisk peut lancer son désinstalleur, l'avertissement avant la mise à la corbeille nomme aussi le programme et conseille de le désinstaller plutôt que de mettre son dossier à la corbeille.
 - Doublons : après la réanalyse d'un dossier, les fichiers disparus ou modifiés quittent les résultats. Les autres y restent, et un message conseille de relancer la recherche.
 - Doublons : avant de supprimer un fichier depuis cet écran, ScanDisk vérifie si son contenu est identique à celui de l'autre exemplaire. Il avertit s'ils ne sont plus identiques, si l'autre exemplaire est introuvable ou si la comparaison est impossible.
 - ScanDisk consulte automatiquement GitHub au plus une fois par jour pour signaler les nouvelles versions annoncées. Désactivable dans Réglages › Nouvelles versions.
 - Linux : l'analyse de « / » compte aussi les sous-volumes Btrfs montés sous `/` sur le même système de fichiers, par exemple `/home`. Avant, ils étaient laissés de côté et le total était bien trop petit. Si `/home` est sur un autre système de fichiers, il reste à analyser séparément.
 - Nouvelle présentation, commune aux logiciels de la suite : barre latérale bleu nuit, police Inter, contenu dans des cartes. Ce changement de présentation ne retire aucune fonction et ne modifie pas les raccourcis existants.
-- Corbeille : si le contenu d'un dossier est accessible par deux chemins, ScanDisk recalcule sa taille avant la confirmation et prévient qu'il disparaîtra des deux chemins. Si le dossier n'a pas pu être lu en entier, les chiffres affichés sont partiels. ScanDisk ne met pas les points de montage à la corbeille.
+- Corbeille : si le contenu d'un dossier est accessible par deux chemins, ScanDisk recalcule sa taille avant la confirmation et prévient que, si la mise à la corbeille réussit, le contenu ne sera plus accessible par aucun des deux chemins. Si le dossier n'a pas pu être lu en entier, les chiffres affichés sont partiels. ScanDisk ne met pas les points de montage à la corbeille.
 - Accueil : « Choisir un dossier… » et « Ouvrir une analyse… » sont maintenant dans la page. Sous Linux, votre dossier personnel est proposé en premier, et « / » s'appelle « Tout le système ».
 - Un élément que ScanDisk n'a pas pu lire affiche « — » au lieu de « 0 o », et le résumé indique « total partiel ». Un clic sur le nombre d'éléments inaccessibles ouvre leur liste.
 - Les noms longs sont coupés au milieu : la fin et l'extension restent lisibles. Le chemin de l'élément choisi s'affiche en bas. Le bouton le copie en entier, même s'il est tronqué à l'écran.

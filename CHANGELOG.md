@@ -3,17 +3,17 @@
 This file is shown as is in Settings › What's new: one "##" heading per version, then one
 "-" line per change. French version: CHANGELOG.fr.md.
 
-## 0.6.0 — December 22, 2026
+## 0.6.0 — December 23, 2026
 
-- New Programs screen on Windows: installed programs and the space they use. "Uninstall…" asks for confirmation, then starts the program's own uninstaller. ScanDisk itself doesn't delete any files. When it doesn't recognize the uninstaller, it points to Windows Settings › Apps. Microsoft Store apps are not listed.
-- After launching the uninstaller, "Check result" shows whether the program is still listed and what remains in its folder. ScanDisk also suggests folders in AppData and ProgramData with similar names. Check these suggestions before taking any action: ScanDisk doesn't delete these folders.
+- New Programs screen on Windows: installed programs and the space they use. "Uninstall…" asks for confirmation, then starts the program's own uninstaller. ScanDisk itself doesn't delete any files. If ScanDisk can't safely start the uninstaller, it offers to open Windows Settings › Apps. Microsoft Store apps are not listed.
+- After launching the uninstaller, "Check result" shows whether the program is still listed. If it's no longer listed, ScanDisk shows what remains in its folder and may suggest folders in AppData and ProgramData with similar names. Check these suggestions before taking any action: ScanDisk doesn't delete these folders.
 - Right-clicking a recognized program folder offers "Uninstall…". If ScanDisk can launch the program's uninstaller, the Recycle Bin warning also names the program and recommends uninstalling it instead of moving its folder to the Recycle Bin.
 - Duplicates: after a folder is rescanned, files that are gone or have changed leave the results. The others stay, and a message suggests searching again.
 - Duplicates: before deleting a file from this screen, ScanDisk checks whether its contents match the other copy's. It warns you if they are no longer identical, if the other copy can't be found, or if they can't be compared.
 - ScanDisk automatically checks GitHub at most once a day for new release announcements. You can turn this off in Settings › New versions.
 - Linux: scanning "/" now includes Btrfs subvolumes mounted under `/` on the same file system, such as `/home`. They used to be left out, so the total was far too small. If `/home` is on a different file system, scan it separately.
 - New look, shared with the other apps in the suite: dark blue sidebar, Inter font, content in cards. The new look doesn't remove any features or change existing shortcuts.
-- Trash: if a folder's contents are accessible through two paths, ScanDisk recalculates its size before asking for confirmation and warns that the contents will disappear from both paths. If the folder couldn't be read in full, the figures shown are incomplete. ScanDisk won't move mount points to the trash.
+- Trash: if a folder's contents are accessible through two paths, ScanDisk recalculates its size before asking for confirmation and warns that if the move to the trash succeeds, the contents will no longer be accessible through either path. If the folder couldn't be read in full, the figures shown are incomplete. ScanDisk won't move mount points to the trash.
 - Home screen: "Choose a folder…" and "Open a scan…" are now on the page. On Linux, your home folder comes first, and "/" is called "Whole system".
 - An item ScanDisk couldn't read shows "—" instead of "0 B", and the summary says "partial total". Click the number of inaccessible items to see the list.
 - Long names are shortened in the middle, so the ending and the extension stay readable. The selected item's path appears at the bottom. The copy button copies the full path, even if it's shortened on screen.
