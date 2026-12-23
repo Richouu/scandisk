@@ -42,6 +42,10 @@ A saved scan is for viewing and comparing, not for acting on: moving items to th
 
 ![Duplicates screen: list of groups and recoverable space. One expanded group shows each copy's path, the copy marked 'Keep', and the 'Trash' buttons for the others.](docs/images/duplicates-en.png)
 
+**See how much space programs use (Windows)**
+
+![Programs screen on Windows: installed programs sorted by size, each with an "Uninstall…" button.](docs/images/programs-en.png)
+
 ## Installation
 
 The packages are on the [Releases](https://github.com/Richouu/scandisk/releases) page. Download the one for your system, then install it. Run the commands below in a terminal opened in your download folder, or give the full path of the file.

@@ -42,6 +42,10 @@ Une analyse enregistrée sert à consulter et comparer, pas à agir : la mise à
 
 ![Écran Doublons : liste des groupes et espace récupérable. Un groupe déplié montre le chemin de chaque copie, celle marquée « À garder » et les boutons « Corbeille » des autres.](docs/images/doublons-fr.png)
 
+**Voir la place prise par les programmes (Windows)**
+
+![Écran Programmes sous Windows : les programmes installés, triés par taille, avec un bouton « Désinstaller… ».](docs/images/programmes-fr.png)
+
 ## Installation
 
 Les paquets sont sur la page [Releases](https://github.com/Richouu/scandisk/releases). Téléchargez celui de votre système, puis installez-le. Les commandes ci-dessous se lancent dans un terminal ouvert dans le dossier du téléchargement. Sinon, donnez le chemin complet du fichier.
