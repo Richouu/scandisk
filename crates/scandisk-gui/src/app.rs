@@ -5630,6 +5630,32 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
+    /// À 1100 × 700, l'anneau est petit : le total s'y écrit plus petit au lieu de disparaître.
+    #[cfg(unix)]
+    #[test]
+    fn the_total_stays_inside_a_small_ring() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        for (tag, tenths, shown) in [("a", 256, "25,6 Gio"), ("b", 6761, "676,1 Gio")] {
+            let dir = sample_dir(&format!("anneau-total-{tag}"));
+            // Neuf dossiers de même taille : la légende prend le plus de place possible.
+            let bytes = (tenths * (1u64 << 30)).div_ceil(10);
+            for index in 0..9 {
+                let folder = dir.join(format!("dossier-{index}"));
+                fs::create_dir_all(&folder).expect("création");
+                let file = fs::File::create(folder.join("a.bin")).expect("fichier");
+                file.set_len(bytes / 9).expect("taille");
+            }
+            let mut h = Harness::new(&dir);
+            h.size = Vec2::new(1100.0, 700.0);
+            h.settle();
+            let total = h.text_rect(shown).expect("total");
+            let chart = &h.session().chart;
+            assert!((total.center().x - chart.center.x).abs() < 2.0, "{total:?}");
+            assert!(total.width() < chart.radius * 1.2, "{total:?}");
+            fs::remove_dir_all(&dir).expect("nettoyage");
+        }
+    }
+
     #[test]
     fn narrow_window_reduces_the_sidebar_to_icons() {
         let dir = sample_dir("barre-reduite");

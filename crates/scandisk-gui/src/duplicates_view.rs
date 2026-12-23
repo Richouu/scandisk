@@ -31,6 +31,8 @@ use scandisk_core::categories::category_of;
 
 /// Largeur de la date et de l'action (« À garder » ou « Corbeille ») d'un fichier.
 const DATE_WIDTH: f32 = 130.0;
+/// Début du nom d'un groupe et du chemin de ses copies, après le triangle et l'icône.
+const NAME_LEFT: f32 = INDENT + 8.0 + CHIP + 7.0;
 const ACTION_WIDTH: f32 = 110.0;
 /// Sous cette largeur, « Relancer » remplace « Relancer la recherche ».
 const SHORT_BELOW: f32 = 640.0;
@@ -573,7 +575,7 @@ impl DuplicatesView {
                         category,
                     );
                 }
-                let left = rect.left() + INDENT + 30.0;
+                let left = rect.left() + NAME_LEFT;
                 let shown = elide(&name_painter, &name, &font, name_clip.right() - left);
                 whole_on_hover(&response, &shown, &name);
                 name_painter.text(
@@ -584,7 +586,7 @@ impl DuplicatesView {
                     color,
                 );
                 painter.text(
-                    Pos2::new(rect.right() - 140.0, rect.center().y),
+                    Pos2::new(rect.right() - ACTION_WIDTH - 8.0, rect.center().y),
                     Align2::RIGHT_CENTER,
                     summary,
                     font.clone(),
@@ -603,7 +605,7 @@ impl DuplicatesView {
             }
             DupRow::File(id) => {
                 let node = tree.get(id);
-                let left = rect.left() + 2.0 * INDENT + 8.0;
+                let left = rect.left() + NAME_LEFT;
                 if kept {
                     icons::paint(
                         &painter,

@@ -1349,6 +1349,11 @@ pub static PAGE_MIGRATION: Tr = Tr::new(
     "Vous changez de disque ou de PC ? ScanDisk vous aide à préparer la copie, puis à la vérifier. Il ne copie pas les fichiers.",
     "Prepare a copy to another drive or PC, then check the result. ScanDisk doesn't copy the files.",
 );
+/// Au survol dans la barre de gauche, plus court que sous le titre.
+pub static PAGE_MIGRATION_TIP: Tr = Tr::new(
+    "Préparer une copie vers un autre disque ou un autre PC, puis la vérifier.",
+    "Prepare a copy to another drive or PC, then check the result.",
+);
 pub static PAGE_CLEANUP: Tr = Tr::new(
     "Repérez ce qui pourrait libérer de la place et vérifiez avant de supprimer.",
     "See what could free up space and check it before deleting anything.",

@@ -754,6 +754,11 @@ impl ScanDiskApp {
             } else {
                 State::enabled(current.is_some())
             };
+            let purpose = if tab == Tab::Migration {
+                &text::PAGE_MIGRATION_TIP
+            } else {
+                purpose
+            };
             let response = page(ui, state, current.is_some(), icon, label, purpose);
             self.screen_rects.push((tab, response.rect));
             if response.clicked() {

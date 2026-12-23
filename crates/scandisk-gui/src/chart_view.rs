@@ -57,6 +57,8 @@ type TypesCache = (NodeId, SizeKind, Instant, Vec<(Category, u64)>);
 
 /// Rayon du trou de l'anneau, en part du rayon extérieur.
 const HOLE: f32 = 0.65;
+/// Plus petite taille du total écrit au centre.
+const WHOLE_LEAST: u8 = 12;
 /// Rayon extérieur de l'anneau : bornes, et écart avec la légende.
 const MIN_RADIUS: f32 = 20.0;
 const MAX_RADIUS: f32 = 150.0;
@@ -362,13 +364,16 @@ impl ChartView {
         painter.circle_stroke(self.center, radius, Stroke::new(1.0, background));
         painter.circle_stroke(self.center, radius * HOLE, Stroke::new(1.0, background));
 
-        // Au centre : la taille totale et le dossier.
-        let whole = painter.layout_no_wrap(
-            format_size(total, opts.units),
-            Weight::SemiBold.font(style::KEY_SIZE),
-            visuals.text_color(),
-        );
-        if whole.size().x < radius * HOLE * 1.7 {
+        // Au centre : la taille totale, en plus petit si l'anneau est petit, et le dossier.
+        let size = format_size(total, opts.units);
+        let whole = (WHOLE_LEAST..=style::KEY_SIZE as u8)
+            .rev()
+            .find_map(|height| {
+                let font = Weight::SemiBold.font(height.into());
+                let whole = painter.layout_no_wrap(size.clone(), font, visuals.text_color());
+                (whole.size().x < radius * HOLE * 1.7).then_some(whole)
+            });
+        if let Some(whole) = whole {
             let at = self.center - Vec2::new(whole.size().x / 2.0, 6.0 + whole.size().y / 2.0);
             painter.galley(at, whole, visuals.text_color());
             let root = tree.root_path();
