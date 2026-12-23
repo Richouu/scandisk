@@ -166,7 +166,8 @@ impl DuplicatesView {
 
     /// Ce que vaut l'exemplaire qui resterait, s'il ne remplace pas vraiment `id` : déjà dans
     /// la corbeille, ou hors des fichiers personnels alors que `id` en est la seule copie.
-    pub fn poor_copy_left(&self, tree: &Tree, id: NodeId) -> Option<String> {
+    /// `forever` : `id` sera supprimé sans passer par la corbeille.
+    pub fn poor_copy_left(&self, tree: &Tree, id: NodeId, forever: bool) -> Option<String> {
         let report = self.report.as_ref()?;
         let other = report.why(self.other_copy(tree, id)?);
         if report.why(id) == Some(Why::Trash) {
@@ -174,6 +175,7 @@ impl DuplicatesView {
         }
         let only = report.only_personal(tree, id);
         let left = match other {
+            Some(Why::Trash) if forever => Some(&text::GUI_DUP_OTHER_IN_TRASH_DELETE),
             Some(Why::Trash) => Some(&text::GUI_DUP_OTHER_IN_TRASH),
             _ => only.then_some(&text::GUI_DUP_OTHER_IN_PROGRAMS),
         }?;
@@ -654,7 +656,8 @@ impl DuplicatesView {
                 // Pourquoi ce fichier est du côté des programmes, à la suite de son chemin ; ou
                 // qu'aucune autre copie personnelle ne reste.
                 let only = report.only_personal(tree, id);
-                let note = report.why(id).map(Why::label);
+                let side = report.why(id);
+                let note = side.map(Why::label);
                 let why = note.or(only.then(|| text::GUI_DUP_ONLY.get())).map(|note| {
                     painter.layout_no_wrap(
                         note.to_owned(),
@@ -697,9 +700,12 @@ impl DuplicatesView {
                         visuals.weak_text_color(),
                     );
                     keep_label.on_hover_text(text::GUI_DUP_KEEP_HINT.get());
-                } else if only || (self.side == Side::Personal && report.why(id).is_some()) {
-                    // Copie d'un programme dans un groupe personnel, ou seule copie
-                    // personnelle : pas de bouton direct.
+                } else if only
+                    || side == Some(Why::Trash)
+                    || (self.side == Side::Personal && side.is_some())
+                {
+                    // Seule copie personnelle, fichier déjà jeté, ou copie d'un programme dans
+                    // un groupe personnel : pas de bouton direct.
                     let more = Rect::from_center_size(
                         Pos2::new(right.x - 10.0, rect.center().y),
                         Vec2::new(28.0, action.height()),

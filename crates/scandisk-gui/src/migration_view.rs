@@ -216,6 +216,8 @@ pub struct MigrationView {
     /// l'affichage, dans la langue de ce moment).
     pub check: Option<(PathBuf, Result<CopyCheck, ScanError>)>,
     pub check_selected: Option<Mismatch>,
+    /// Le résultat vient d'arriver : la page défile jusqu'à lui au prochain affichage.
+    check_arrived: bool,
     /// Lignes des types d'écart au dernier affichage (tests).
     pub(crate) mismatch_rects: Vec<(Mismatch, Rect)>,
     /// Problèmes de toute l'analyse, et des seuls éléments cochés.
@@ -322,6 +324,7 @@ impl MigrationView {
                     .find(|&kind| !check.items(kind).is_empty())
             });
             self.check = Some((root, result));
+            self.check_arrived = true;
             self.check_job = None;
         }
     }
@@ -591,12 +594,42 @@ impl MigrationView {
         let checked =
             checked.unwrap_or_else(|| Found::new(all.issues.without(tree, &self.excluded)));
         let shown = if self.all_issues { &all } else { &checked };
+        let mut switch = false;
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(text::GUI_COPY_TITLE.get()).semibold());
-            if shown.count > 0 {
-                count_pill(ui, shown.count as u64);
+        ui.scope(|ui| {
+            let hidden = all.count > checked.count;
+            if hidden {
+                ui.spacing_mut().interact_size.y = icons::BUTTON;
             }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(text::GUI_COPY_TITLE.get()).semibold());
+                if shown.count > 0 {
+                    count_pill(ui, shown.count as u64);
+                }
+                if !hidden {
+                    return;
+                }
+                let label = if self.all_issues {
+                    text::GUI_COPY_SEE_CHECKED.get().to_owned()
+                } else {
+                    text::GUI_COPY_SEE_ALL.fill(format::count(all.count as u64))
+                };
+                // À droite du titre, ou juste dessous si la place manque.
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let ink = ui.visuals().text_color();
+                let galley = ui.painter().layout_no_wrap(label.clone(), font, ink);
+                let width = galley.size().x + 2.0 * ui.spacing().button_padding.x + 2.0;
+                let room = ui.available_size_before_wrap().x - width;
+                if room >= 0.0 {
+                    ui.add_space(room);
+                } else {
+                    ui.end_row();
+                }
+                // Même place pour le clavier, quel que soit le nombre de lignes en dessous.
+                ui.push_id("all-issues", |ui| {
+                    switch = icons::plain(ui, label).clicked()
+                });
+            });
         });
         ui.add_space(4.0);
         if shown.count == 0 {
@@ -635,20 +668,7 @@ impl MigrationView {
                 }
             }
         }
-        if all.count > checked.count {
-            ui.add_space(6.0);
-            // Même place pour le clavier, quel que soit le nombre de lignes au-dessus.
-            ui.push_id("all-issues", |ui| {
-                let label = if self.all_issues {
-                    text::GUI_COPY_SEE_CHECKED.get().to_owned()
-                } else {
-                    text::GUI_COPY_SEE_ALL.fill(format::count(all.count as u64))
-                };
-                if icons::plain(ui, label).clicked() {
-                    self.all_issues = !self.all_issues;
-                }
-            });
-        }
+        self.all_issues ^= switch;
         self.issues = Some(all);
         self.checked_issues = Some(checked);
     }
@@ -876,38 +896,52 @@ impl MigrationView {
         let Some((copy_root, result)) = &self.check else {
             return;
         };
+        let arrived = std::mem::take(&mut self.check_arrived);
         let check = match result {
             Ok(check) => check.clone(),
             Err(error) => {
-                ui.label(
+                let failed = ui.label(
                     egui::RichText::new(format!("{}{COLON}{error}", text::GUI_CHECK_FAILED.get()))
                         .color(ui.visuals().error_fg_color),
                 );
+                if arrived {
+                    failed.scroll_to_me(Some(egui::Align::Max));
+                }
                 return;
             }
         };
-        let verdict = if check.is_complete() {
-            text::GUI_CHECK_COMPLETE.get()
+        let palette = Palette::of(ui);
+        let (verdict, icon, strong, ink) = if check.is_complete() {
+            let good = palette.good;
+            (text::GUI_CHECK_COMPLETE.get(), Icon::Check, good, good)
         } else {
-            text::GUI_CHECK_INCOMPLETE.get()
+            let tint = &palette.warning;
+            let verdict = text::GUI_CHECK_INCOMPLETE.get();
+            (verdict, Icon::Alert, tint.strong, tint.ink)
         };
         let method = if check.content_checked {
             text::GUI_CHECK_BY_CONTENT.get()
         } else {
             text::GUI_CHECK_BY_SIZE_DATE.get()
         };
-        ui.label(
-            egui::RichText::new(format!(
-                "{verdict} · {} {} · {method}",
-                format::count(check.compared),
-                text::plural(
-                    check.compared,
-                    &text::GUI_CHECK_COMPARED_ONE,
-                    &text::GUI_CHECK_COMPARED
-                ),
-            ))
-            .semibold(),
+        let title = format!(
+            "{verdict} · {} {} · {method}",
+            format::count(check.compared),
+            text::plural(
+                check.compared,
+                &text::GUI_CHECK_COMPARED_ONE,
+                &text::GUI_CHECK_COMPARED
+            ),
         );
+        let title = ui.horizontal_top(|ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(icons::SIZE), Sense::hover());
+            icons::paint(ui.painter(), rect, icon, strong);
+            let title = egui::RichText::new(title).semibold().color(ink);
+            ui.add(egui::Label::new(title).wrap());
+        });
+        if arrived {
+            title.response.scroll_to_me(Some(egui::Align::Min));
+        }
         ui.label(
             egui::RichText::new(copy_root.display().to_string())
                 .weak()

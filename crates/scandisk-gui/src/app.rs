@@ -1790,7 +1790,7 @@ impl ScanDiskApp {
                 .and_then(|real| self.programs.uninstallable_at(&real))
                 .map(|name| of_program.fill(name));
             let compared = self.trash_recheck.as_ref().map(|_| &session.duplicates);
-            let poor = compared.and_then(|view| view.poor_copy_left(&tree, id));
+            let poor = compared.and_then(|view| view.poor_copy_left(&tree, id, no_bin.is_some()));
             let other_why = compared.and_then(|view| view.other_why(&tree, id));
             (
                 tree.path(id),
@@ -1804,6 +1804,9 @@ impl ScanDiskApp {
             )
         };
         self.trash_warning = warning;
+        // L'autre exemplaire est lui aussi dans la corbeille : « rien n'est supprimé » rassurerait
+        // à tort.
+        let both_in_trash = poor.is_some() && other_why == Some(scandisk_core::sides::Why::Trash);
         let warning = installed.or(warning.map(str::to_owned));
         let shared = self.trash_seen.as_ref().and_then(|target| target.shared);
         let mounts = self.trash_seen.as_ref().map(|target| target.mounts.clone());
@@ -1894,6 +1897,7 @@ impl ScanDiskApp {
                         ),
                         None if !mounts.is_empty() => ui.label(text::GUI_TRASH_MOUNTS_NOTE.get()),
                         None if is_dir => ui.label(text::GUI_TRASH_DIR_NOTE.get()),
+                        None if both_in_trash => ui.label(text::GUI_DUP_RESTORE_NOTE.get()),
                         None => ui.label(text::GUI_TRASH_FILE_NOTE.get()),
                     };
                 });
@@ -4283,6 +4287,9 @@ mod tests {
         let all = h
             .text_center("Voir tous les problèmes (2)")
             .expect("bouton");
+        let title = h.text_rect(text::GUI_COPY_TITLE.get()).expect("titre");
+        assert!((all.y - title.center().y).abs() < 2.0, "{all:?} {title:?}");
+        assert!(all.x > title.right(), "{all:?} {title:?}");
         h.click(all, PointerButton::Primary);
         h.settle();
         assert_eq!(listed(&h), 2);
@@ -4342,6 +4349,7 @@ mod tests {
             session.migration.copy_root = Some(copy.clone());
             session.migration.verify_content = true;
         }
+        h.size = Vec2::new(1100.0, 700.0);
         h.frame(vec![]);
         let tree = h.session().lock().clone();
         let options = h.app.options.clone();
@@ -4359,6 +4367,25 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        // La page défile jusqu'à la réponse, qui se voit en entier sans autre geste.
+        h.settle();
+        let title = h
+            .shown_texts()
+            .into_iter()
+            .find(|text| text.starts_with(text::GUI_CHECK_INCOMPLETE.get()))
+            .expect("résultat");
+        let title = h.text_rect(&title).expect("résultat");
+        let last = h
+            .session()
+            .migration
+            .mismatch_rects
+            .last()
+            .expect("écarts")
+            .1;
+        assert!(
+            title.top() > 0.0 && last.bottom() < h.size.y - 40.0,
+            "{title:?} {last:?}"
+        );
         let paths = |kind| -> Vec<String> {
             let (_, result) = h.session().migration.check.as_ref().expect("résultat");
             let check = result.as_ref().expect("vérification");
@@ -4761,7 +4788,7 @@ mod tests {
         );
         let left = |h: &Harness, id: NodeId| {
             let tree = h.session().lock();
-            h.session().duplicates.poor_copy_left(&tree, id)
+            h.session().duplicates.poor_copy_left(&tree, id, false)
         };
         assert_eq!(left(&h, logo), None, "une autre copie personnelle reste");
 
@@ -4797,8 +4824,16 @@ mod tests {
         }
         assert!(shown.contains(&warning), "{shown:?}");
         assert!(shown.iter().any(|text| text.ends_with(&named)), "{shown:?}");
+        let has = |note: &scandisk_core::text::Tr| shown.iter().any(|text| text == note.get());
+        assert!(has(&text::GUI_DUP_RESTORE_NOTE), "{shown:?}");
+        assert!(!has(&text::GUI_TRASH_FILE_NOTE), "{shown:?}");
         h.app.trash_request = None;
         h.frame(vec![]);
+        // Le fichier déjà jeté n'a pas non plus de bouton « Corbeille ».
+        let binned = h.session().duplicates.row_rects[2].1;
+        let button = Pos2::new(binned.right() - 60.0, binned.center().y);
+        h.click(button, PointerButton::Primary);
+        assert_eq!(h.app.trash_request, None, "déjà dans la corbeille");
 
         // De deux copies personnelles à une : l'exemplaire du programme passe avant celui de
         // la corbeille, sans devenir une copie personnelle.

@@ -1015,6 +1015,24 @@ pub static GUI_DUP_OTHER_IN_PROGRAMS: Tr = Tr::new(
     "The copy used for comparison is listed under “Programs and other files”. Don't rely on it as a backup.",
 );
 pub static GUI_DUP_OTHER_IN_TRASH: Tr = Tr::new(
+    "L'exemplaire comparé est déjà dans la corbeille. Si vous y mettez aussi ce fichier, les deux exemplaires risquent d'être supprimés définitivement lors d'un vidage.",
+    if cfg!(windows) {
+        "The copy used for comparison is already in the Recycle Bin. If you move this file to the Recycle Bin too, both copies could be permanently deleted when the Recycle Bin is emptied."
+    } else {
+        "The copy used for comparison is already in the trash. If you move this file to the trash too, both copies could be permanently deleted when the trash is emptied."
+    },
+);
+/// À la place de [`GUI_TRASH_FILE_NOTE`], qui passerait alors pour une garantie.
+pub static GUI_DUP_RESTORE_NOTE: Tr = Tr::new(
+    "Vous pourrez restaurer ce fichier tant qu'il sera dans la corbeille.",
+    if cfg!(windows) {
+        "You can restore this file as long as it's still in the Recycle Bin."
+    } else {
+        "You can restore this file as long as it's still in the trash."
+    },
+);
+/// Avant une suppression définitive, qui ne passe pas par la corbeille.
+pub static GUI_DUP_OTHER_IN_TRASH_DELETE: Tr = Tr::new(
     "L'exemplaire comparé est déjà dans la corbeille. Le vidage de la corbeille le supprimera définitivement.",
     if cfg!(windows) {
         "The copy used for comparison is already in the Recycle Bin. Emptying the Recycle Bin will permanently delete it."
