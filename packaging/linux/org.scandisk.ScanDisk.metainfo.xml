@@ -25,6 +25,18 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.6.1" date="2026-12-24">
+      <description>
+        <p>On Linux, when UDisks2 has a SMART reading for a disk, ScanDisk can show its health
+          without root privileges. A volume that spans several disks shows the health of the
+          worst one. The applications menu uses the new logo. On Windows, the Cleanup screen no longer offers a Recycle Bin that is already
+          empty.</p>
+        <p xml:lang="fr">Sous Linux, quand UDisks2 dispose d'un relevé SMART pour un disque,
+          ScanDisk peut afficher son état de santé sans droits root. Un volume réparti sur
+          plusieurs disques affiche la santé du moins bon. Le menu des applications a le nouveau logo. Sous Windows, l'écran Nettoyage ne
+          propose plus une corbeille déjà vide.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-23">
       <description>
         <p>New Programs screen on Windows: installed programs and the space they use. After

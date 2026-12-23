@@ -4,7 +4,7 @@
 # À construire sur la version de Fedora visée (glibc de la cible), par exemple en conteneur.
 
 Name:           scandisk
-Version:        0.6.0
+Version:        0.6.1
 Release:        1%{?dist}
 Summary:        Disk usage analyzer: size tree, size map, file types, duplicates
 Summary(fr):    Analyse de l'occupation disque : arborescence, carte, types, doublons
@@ -47,6 +47,9 @@ Requires:       curl
 Recommends:     xdg-desktop-portal
 Recommends:     glib2
 Recommends:     xdg-utils
+# Santé des disques : sans droits root, puis en secours.
+Recommends:     udisks2
+Suggests:       smartmontools
 
 %description
 ScanDisk shows what fills a disk: a tree sorted by size with logical and
@@ -108,6 +111,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 %{_metainfodir}/org.scandisk.ScanDisk.metainfo.xml
 
 %changelog
+* Thu Dec 24 2026 ScanDisk <scandisk@localhost> - 0.6.1-1
+- Santé des disques sans droits root si UDisks2 dispose d'un relevé ; smartctl en secours
+- Volume réparti sur plusieurs disques : santé du moins bon
+- Menu des applications et fichiers .scandisk : nouveau logo
+
 * Wed Dec 23 2026 ScanDisk <scandisk@localhost> - 0.6.0-1
 - Windows : nouvel écran Programmes, lancement du désinstalleur après confirmation, puis bilan ; ScanDisk ne supprime lui-même aucun fichier
 - Doublons : après une réanalyse, seuls les fichiers disparus ou modifiés quittent les résultats ; depuis l'écran Doublons, comparaison avec l'autre exemplaire avant une suppression

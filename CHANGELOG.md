@@ -3,6 +3,14 @@
 This file is shown as is in Settings › What's new: one "##" heading per version, then one
 "-" line per change. French version: CHANGELOG.fr.md.
 
+## 0.6.1 — December 24, 2026
+
+- Linux: when UDisks2 has a SMART reading for a disk, ScanDisk can show its health without root privileges. It uses the service's last recorded reading without waking the disk. If that data is more than 30 minutes old, its time is shown. If UDisks2 is missing or doesn't know the disk's condition, ScanDisk tries smartctl, as before.
+- Linux: when a volume spans several disks (software RAID, LVM or Btrfs), the health shown is that of the worst disk. ScanDisk used to check only the first one.
+- Linux: the applications menu and `.scandisk` files now use the new logo.
+- Windows: when an item in a program folder can't go to the Recycle Bin, the warning now correctly refers to deletion.
+- Windows: the Cleanup screen no longer offers a Recycle Bin that is already empty.
+
 ## 0.6.0 — December 23, 2026
 
 - New Programs screen on Windows: installed programs and the space they use. "Uninstall…" asks for confirmation, then starts the program's own uninstaller. ScanDisk itself doesn't delete any files. If ScanDisk can't safely start the uninstaller, it offers to open Windows Settings › Apps. Microsoft Store apps are not listed.

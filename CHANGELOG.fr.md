@@ -3,6 +3,14 @@
 Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
 puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 
+## 0.6.1 — 24 décembre 2026
+
+- Linux : quand UDisks2 dispose d'un relevé SMART pour un disque, ScanDisk peut afficher son état de santé sans droits root. Il lit le dernier relevé enregistré par le service sans réveiller le disque. Si ce relevé date de plus de 30 minutes, son heure est affichée. Si UDisks2 est absent ou ne connaît pas l'état du disque, ScanDisk essaie smartctl, comme avant.
+- Linux : quand un volume est réparti sur plusieurs disques (RAID logiciel, LVM ou Btrfs), la santé affichée est celle du moins bon. Avant, ScanDisk ne regardait que le premier.
+- Linux : le menu des applications et les fichiers `.scandisk` ont maintenant le nouveau logo.
+- Windows : quand un élément d'un dossier de programmes ne peut pas passer par la corbeille, l'avertissement parle bien de suppression.
+- Windows : l'écran Nettoyage ne propose plus une corbeille déjà vide.
+
 ## 0.6.0 — 23 décembre 2026
 
 - Nouvel écran Programmes, sous Windows : les programmes installés, avec la place qu'ils occupent. « Désinstaller… » ouvre une confirmation, puis lance le désinstalleur du programme. ScanDisk ne supprime aucun fichier lui-même. Si ScanDisk ne peut pas lancer le désinstalleur en toute sécurité, il propose d'ouvrir Paramètres › Applications dans Windows. Les applications du Microsoft Store ne sont pas listées.
