@@ -6,6 +6,12 @@ Analyse de l'occupation disque pour Linux et Windows, équivalent libre de TreeS
 
 Version actuelle : **0.6.0** (nouveautés : `CHANGELOG.fr.md`, ou Réglages › Nouveautés dans ScanDisk). Licence : GPL-3.0-or-later.
 
+**Voir quels dossiers prennent le plus de place**
+
+![Fenêtre de ScanDisk : les sous-dossiers du dossier analysé sont triés par taille, avec un graphique en anneau qui montre la part de chacun.](docs/images/vue-ensemble-fr.png)
+
+[Télécharger](https://github.com/Richouu/scandisk/releases) · [Installation](#installation)
+
 ## Fonctions
 
 - Barre latérale (écrans, lecteurs, analyses récentes) et ligne de résumé avec l'occupation du disque.
@@ -25,6 +31,16 @@ Version actuelle : **0.6.0** (nouveautés : `CHANGELOG.fr.md`, ou Réglages › 
 Deux tailles par élément (logique et allouée) ; liens durs comptés une seule fois ; liens symboliques, jonctions et points d'analyse jamais suivis par défaut ; parcours limité au même système de fichiers, y compris les sous-volumes Btrfs montés dans le dossier analysé (`/proc`, `/sys`, `/dev`, `/run` et montages réseau toujours ignorés) ; fichiers OneDrive « à la demande » jamais téléchargés ; erreurs d'accès comptées sans interrompre le scan. Unités binaires (Kio, Mio, Gio) par défaut, décimales en option. Les mesures et les choix techniques sont dans [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 Une analyse enregistrée sert à consulter et comparer, pas à agir : la mise à la corbeille est refusée depuis une analyse ouverte, seuls les fichiers du disque analysé en direct s'y prêtent. Une analyse rechargée est bornée (8 millions d'éléments, 1 Gio) et l'erreur est signalée avant toute allocation disproportionnée.
+
+## En images
+
+**Repérer les gros fichiers d'un coup d'œil**
+
+![Carte des tailles en thème sombre : les fichiers sont regroupés par dossier. Les plus gros occupent les plus grands rectangles, et la couleur indique le type de fichier.](docs/images/carte-tailles-fr.png)
+
+**Comparer les copies avant de supprimer**
+
+![Écran Doublons : des groupes de fichiers identiques, la place récupérable, et un groupe ouvert avec la copie à garder.](docs/images/doublons-fr.png)
 
 ## Installation
 
