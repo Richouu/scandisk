@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossbeam_channel::Receiver;
-use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
+use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2, WidgetInfo};
 use scandisk_core::analysis::sorted_children;
 use scandisk_core::copy_check::{self, CopyCheck, Entry, Mismatch};
 use scandisk_core::copy_estimate::{self, CopyRate, Volume};
@@ -26,7 +26,9 @@ use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
 use crate::view::{DisplayOptions, HEADER_HEIGHT, MenuState, ROW_HEIGHT, ViewAction, empty_state};
-use crate::widgets::{FIELD, checkbox, elide_label, elided_label, row, whole_on_hover};
+use crate::widgets::{
+    FIELD, checkbox, elide_label, elided_label, follow_focus, row, whole_on_hover,
+};
 
 /// Colonne du nombre d'éléments.
 const COLUMNS: [f32; 1] = [90.0];
@@ -157,6 +159,8 @@ pub struct MigrationView {
     excluded: HashSet<NodeId>,
     /// Tous les éléments à cocher sont montrés, pas seulement les plus gros.
     pub(crate) all_picks: bool,
+    /// Élément qui prend le clavier à la prochaine image.
+    focus_pick: Option<NodeId>,
     /// Lignes à cocher au dernier affichage (tests).
     pub(crate) pick_rects: Vec<(NodeId, Rect)>,
     pub selected: Option<Issue>,
@@ -171,6 +175,7 @@ impl MigrationView {
         self.issues = None;
         self.excluded.clear();
         self.all_picks = false;
+        self.focus_pick = None;
         self.check = None;
     }
 
@@ -301,6 +306,7 @@ impl MigrationView {
                     self.estimate(ui, tree, opts, settings.rates);
                     self.problems(ui, view, tree, opts, menu, actions);
                 }
+                follow_focus(ui);
             });
     }
 
@@ -427,6 +433,9 @@ impl MigrationView {
                 })
                 .inner;
             self.pick_rects.push((id, response.rect));
+            if self.focus_pick.take_if(|pick| *pick == id).is_some() {
+                response.request_focus();
+            }
             if response.changed() {
                 if checked {
                     self.excluded.remove(&id);
@@ -439,6 +448,8 @@ impl MigrationView {
             let more = text::GUI_ESTIMATE_MORE.fill(format::count((children.len() - shown) as u64));
             if icons::plain(ui, more).clicked() {
                 self.all_picks = true;
+                // Le bouton disparaît : le clavier passe au premier élément ajouté.
+                self.focus_pick = Some(children[shown]);
             }
         }
         let chosen = self.chosen(tree);
@@ -711,6 +722,11 @@ pub(crate) fn kind_row(
     let height = ROW_HEIGHT + detail.map_or(0.0, |_| DETAIL_HEIGHT);
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    response.widget_info(|| {
+        let text = format!("{label}, {}", format::count(count as u64));
+        let text = detail.map_or(text.clone(), |detail| format!("{text}, {detail}"));
+        WidgetInfo::selected(egui::Role::Button, true, selected, text)
+    });
     let middle = rect.top() + ROW_HEIGHT / 2.0;
     let visuals = ui.visuals().clone();
     let painter = ui.painter_at(rect);

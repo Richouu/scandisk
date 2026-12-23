@@ -26,15 +26,17 @@ use scandisk_core::treemap::{TileRect, squarify};
 use scandisk_core::units::format_percent;
 use scandisk_core::{NodeId, Tree, format_size, text};
 
-use crate::fonts::Weighted;
+use crate::fonts::{Weight, Weighted};
 use crate::icons::{self, Icon};
 use crate::palette::Palette;
 use crate::style;
 use crate::view::{
     DisplayOptions, MenuState, ViewAction, context_menu, nothing_detail, paint_empty,
 };
-use crate::widgets::elide_or_nothing;
+use crate::widgets::{elide, elide_or_nothing, whole_on_hover};
 
+/// Place gardée par un nom du fil d'Ariane, même coupé.
+const CRUMB_MIN: f32 = 24.0;
 /// Côté minimal d'un rectangle dessiné, en points.
 const MIN_TILE: f32 = 2.0;
 /// Nombre maximal de rectangles : borne le coût d'un affichage, même sur des millions
@@ -407,24 +409,35 @@ impl TreemapView {
             ui.label(title.size(style::SECTION_SIZE).semibold())
                 .on_hover_text(text::GUI_TREEMAP_HINT.get());
             ui.spacing_mut().item_spacing.x = 4.0;
-            for (i, &id) in chain.iter().enumerate() {
+            let names: Vec<String> = chain
+                .iter()
+                .map(|&id| {
+                    if id == NodeId::ROOT {
+                        tree.root_path().to_string_lossy().into_owned()
+                    } else {
+                        tree.get(id).name().to_string_lossy().into_owned()
+                    }
+                })
+                .collect();
+            let crumb_font = Weight::Medium.font(style::BODY_SIZE);
+            let most = crumb_width(ui, &names, &crumb_font);
+            for (i, (&id, name)) in chain.iter().zip(&names).enumerate() {
                 if i > 0 {
                     ui.label(egui::RichText::new("›").weak());
                 }
-                let label = if id == NodeId::ROOT {
-                    tree.root_path().to_string_lossy().into_owned()
-                } else {
-                    tree.get(id).name().to_string_lossy().into_owned()
-                };
+                let label = elide(ui.painter(), name, &crumb_font, most);
                 let current = id == self.root;
-                let button = egui::Button::new(if current {
-                    egui::RichText::new(label).medium()
+                let shown = if current {
+                    egui::RichText::new(&label).medium()
                 } else {
-                    egui::RichText::new(label)
-                })
-                .frame(!current)
-                .small();
+                    egui::RichText::new(&label)
+                };
+                let button = egui::Button::new(shown)
+                    .wrap_mode(egui::TextWrapMode::Extend)
+                    .frame(!current)
+                    .small();
                 let response = ui.add(button);
+                whole_on_hover(&response, &label, name);
                 self.crumb_rects.push((id, response.rect));
                 if response.clicked() && !current {
                     events.push(TreemapEvent::Zoom(id));
@@ -495,6 +508,31 @@ impl TreemapView {
             self.highlight = (!lit).then_some(category);
         }
     }
+}
+
+/// Largeur au-delà de laquelle un nom du fil d'Ariane est coupé, pour qu'ils tiennent tous dans la
+/// place restante : les plus longs cèdent d'abord.
+fn crumb_width(ui: &egui::Ui, names: &[String], font: &FontId) -> f32 {
+    let width = |text: &str| {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE);
+        galley.size().x
+    };
+    let spacing = ui.spacing();
+    let between = width("›") + 2.0 * spacing.item_spacing.x;
+    let around = names.len() as f32 * (2.0 * spacing.button_padding.x + between);
+    let mut room = ui.available_width() - around;
+    let mut widths: Vec<f32> = names.iter().map(|name| width(name)).collect();
+    widths.sort_by(f32::total_cmp);
+    for (index, width) in widths.iter().enumerate() {
+        let share = room / (widths.len() - index) as f32;
+        if *width > share {
+            return share.max(CRUMB_MIN);
+        }
+        room -= width;
+    }
+    f32::INFINITY
 }
 
 fn legend_title(ui: &mut egui::Ui) {

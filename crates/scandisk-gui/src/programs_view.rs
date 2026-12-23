@@ -22,7 +22,9 @@ use crate::fonts::{Weight, Weighted};
 use crate::icons::{self, Icon};
 use crate::palette::Palette;
 use crate::view::{HEADER_HEIGHT, empty_state, sort_arrow};
-use crate::widgets::{FIELD, card, card_rest, dialog_buttons, field, focus, modal, row};
+use crate::widgets::{
+    FIELD, card, card_rest, dialog_buttons, field, focus, follow_focus, modal, row,
+};
 use crate::{actions, format, style};
 
 /// Hauteur d'une ligne : elle contient un bouton.
@@ -1014,6 +1016,7 @@ fn suggestions(
                         .color(ui.visuals().warn_fg_color),
                 );
             }
+            follow_focus(ui);
         });
 }
 

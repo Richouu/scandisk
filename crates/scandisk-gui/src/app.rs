@@ -54,8 +54,8 @@ use crate::types_view::TypesView;
 use crate::updates::{Choice, Updates};
 use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction};
 use crate::widgets::{
-    GAP, card, card_at, card_rest, dialog_buttons, elide, elided_label, focus, focus_ring, modal,
-    note_keyboard, notice, page_margin,
+    GAP, card, card_at, card_rest, dialog_buttons, elide, elided_label, focus, focus_ring,
+    follow_focus, modal, note_keyboard, notice, page_margin,
 };
 use crate::window;
 use scandisk_core::chart::DiskShare;
@@ -2029,6 +2029,7 @@ impl ScanDiskApp {
     /// Ctrl + F : le champ de recherche de « Programmes » s'il est affiché, sinon l'écran
     /// « Recherche » de l'analyse.
     fn open_search(&mut self) {
+        self.sidebar_over = false;
         if self.programs.open {
             self.programs.focus_search = true;
         } else if let Some(session) = self.session.as_mut() {
@@ -2348,7 +2349,10 @@ impl ScanDiskApp {
                         egui::ScrollArea::vertical()
                             .id_salt("tree-and-chart")
                             .auto_shrink([false, false])
-                            .show(ui, page);
+                            .show(ui, |ui| {
+                                page(ui);
+                                follow_focus(ui);
+                            });
                     } else {
                         page(ui);
                     }
@@ -3627,14 +3631,54 @@ mod tests {
         }
 
         fn key(&mut self, key: Key) {
+            self.key_with(key, Modifiers::NONE);
+        }
+
+        fn key_with(&mut self, key: Key, modifiers: Modifiers) {
             self.frame(vec![Event::Key {
                 key,
                 physical_key: None,
                 pressed: true,
                 repeat: false,
-                modifiers: Modifiers::NONE,
+                modifiers,
             }]);
             self.frame(vec![]);
+        }
+
+        /// Laisse finir un défilement animé.
+        fn settle(&mut self) {
+            for _ in 0..12 {
+                self.frame(vec![]);
+            }
+        }
+
+        /// L'élément qui a le clavier.
+        fn focused(&self) -> egui::Response {
+            let id = self.ctx.memory(egui::Memory::focused).expect("clavier");
+            self.ctx.read_response(id).expect("élément")
+        }
+
+        /// Appuie sur Tab jusqu'à l'élément placé en `rect`, qui doit alors être visible.
+        fn tab_to(&mut self, what: &str, rect: impl Fn(&Harness) -> Rect) {
+            for _ in 0..80 {
+                self.key(Key::Tab);
+                self.settle();
+                let reached = self.focused();
+                let wanted = rect(self);
+                if reached.rect == wanted {
+                    let seen = reached.interact_rect.expand(1.0);
+                    assert!(seen.contains_rect(wanted), "{what} : {seen:?}, {wanted:?}");
+                    return;
+                }
+            }
+            panic!("{what} : jamais atteint");
+        }
+
+        /// Octets, fichiers et dossiers comptés dans l'estimation.
+        fn migration_total(&self) -> (u64, u64, u64) {
+            let session = self.session();
+            let chosen = session.migration.chosen(&session.lock());
+            (chosen.bytes, chosen.files, chosen.dirs)
         }
 
         fn wait_idle(&mut self) {
@@ -3805,8 +3849,12 @@ mod tests {
         let dir = sample_dir("treemap-back");
         let mut h = Harness::new(&dir);
         h.app.session.as_mut().expect("session").show_treemap = true;
-        h.frame(vec![]);
-        h.time += 1.0;
+        // Un chemin très long change la hauteur de l'en-tête à la deuxième image : la carte de
+        // départ est calculée après.
+        for _ in 0..3 {
+            h.frame(vec![]);
+            h.time += 1.0;
+        }
         h.frame(vec![]);
         let names = ["Gamma.txt", "big.bin", "Beta"];
         let ids: Vec<NodeId> = names.iter().map(|n| h.id_of(n)).collect();
@@ -5442,6 +5490,14 @@ mod tests {
         assert_eq!(h.session().tab, Tab::Types);
         assert!(!shown(&mut h), "écran choisi");
 
+        // Ctrl + F referme la barre : le champ de recherche n'est pas derrière le voile.
+        h.click(open, PointerButton::Primary);
+        assert!(shown(&mut h));
+        h.key_with(Key::F, Modifiers::COMMAND);
+        assert!(!shown(&mut h), "Ctrl + F");
+        assert_eq!(h.session().tab, Tab::Search);
+        assert!(h.ctx.text_edit_focused(), "champ de recherche");
+
         // « Actualiser » les lecteurs, au clavier : après les écrans, en défilant.
         h.click(open, PointerButton::Primary);
         h.app.volumes_rx = None;
@@ -5561,6 +5617,79 @@ mod tests {
         assert_eq!(last, Category::TeamsCache);
         h.click(rect.center(), PointerButton::Primary);
         assert_eq!(h.session().cleanup.selected, Some(last), "{rect:?}");
+        // Au clavier, sans molette : dans les deux sens, la catégorie atteinte est à l'écran.
+        let session = h.app.session.as_mut().expect("session");
+        session.cleanup.selected = None;
+        h.ctx.memory_mut(egui::Memory::stop_text_input);
+        let row = |h: &Harness, index: usize| h.session().cleanup.rows[index].1;
+        h.tab_to("la première catégorie", |h| row(h, 0));
+        assert!(row(&h, 5).bottom() > h.size.y - 60.0, "{:?}", row(&h, 5));
+        h.tab_to("la dernière catégorie", |h| row(h, 5));
+        h.key(Key::Enter);
+        assert_eq!(h.session().cleanup.selected, Some(last));
+        assert!(row(&h, 0).top() < row(&h, 5).top() - 200.0);
+        for _ in 0..5 {
+            h.key_with(Key::Tab, Modifiers::SHIFT);
+        }
+        h.settle();
+        let (first, reached) = (row(&h, 0), h.focused());
+        assert_eq!(reached.rect, first);
+        assert!(
+            reached.interact_rect.contains_rect(first.shrink(1.0)),
+            "{first:?}"
+        );
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Migration au clavier seul, dans une fenêtre basse : le bouton des autres éléments, la
+    /// première case ajoutée puis un problème de copie sont amenés à l'écran.
+    #[test]
+    fn the_migration_page_follows_the_keyboard() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("migration-clavier");
+        for index in 0..27 {
+            fs::create_dir_all(dir.join(format!("dossier-{index}"))).expect("création");
+        }
+        let mut h = Harness::new(&dir);
+        h.size = Vec2::new(900.0, 420.0);
+        let private = h.id_of("dossier-3");
+        let session = h.app.session.as_mut().expect("session");
+        session.lock().mark_unreadable(private);
+        session.tree_changed();
+        session.tab = Tab::Migration;
+        h.settle();
+        let whole = h.migration_total();
+        let none = h.text_center(text::GUI_ESTIMATE_NONE.get()).expect("Aucun");
+        h.click(none, PointerButton::Primary);
+        let nothing = h.migration_total();
+        assert_ne!(nothing, whole);
+        h.tab_to("la huitième case", |h| {
+            h.session().migration.pick_rects[7].1
+        });
+        h.key(Key::Tab);
+        h.settle();
+        let more = h
+            .text_rect("Afficher les 22 autres éléments")
+            .expect("bouton");
+        assert!(h.focused().rect.contains_rect(more), "{more:?}");
+        assert!(more.bottom() < h.size.y - 60.0, "{more:?}");
+        h.key(Key::Enter);
+        h.settle();
+        // Les cases repliées suivaient « Aucun » ; la première a le clavier.
+        assert_eq!(h.migration_total(), nothing);
+        assert_eq!(h.session().migration.pick_rects.len(), 30);
+        let added = h.session().migration.pick_rects[8].1;
+        assert_eq!(h.focused().rect, added);
+        h.key(Key::Space);
+        assert_ne!(h.migration_total(), nothing);
+        h.key(Key::Space);
+        assert_eq!(h.migration_total(), nothing);
+        h.tab_to("un problème de copie", |h| {
+            h.session().migration.issue_rects[1].1
+        });
+        h.key(Key::Enter);
+        let (issue, rect) = h.session().migration.issue_rects[1];
+        assert_eq!(h.session().migration.selected, Some(issue), "{rect:?}");
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
@@ -5857,6 +5986,30 @@ mod tests {
                     .any(|t| t.contains('…') && t.ends_with("42.jpg")),
                 "{texts:?}"
             );
+        }
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Carte des tailles : le fil d'Ariane d'un dossier au chemin très long tient dans la fenêtre,
+    /// à la racine comme dans un sous-dossier.
+    #[test]
+    fn the_size_map_path_stays_in_the_window() {
+        let dir = sample_dir(&"un-dossier-au-nom-interminable-".repeat(4));
+        let mut h = Harness::new(&dir);
+        h.app.prefs.sidebar_names = Some(true);
+        let inner = h.id_of("inner");
+        h.app.session.as_mut().expect("session").show_treemap = true;
+        for width in [1100.0, 900.0, 760.0] {
+            h.size = Vec2::new(width, 700.0);
+            for folder in [NodeId::ROOT, inner] {
+                h.app.session.as_mut().expect("session").treemap.root = folder;
+                h.settle();
+                assert_eq!(h.cut_texts(), Vec::<String>::new(), "{width}");
+                let crumbs = &h.session().treemap.crumb_rects;
+                assert_eq!(crumbs.len(), if folder == inner { 3 } else { 1 });
+                let last = crumbs.last().expect("dossier affiché").1;
+                assert!(last.right() <= width, "{width} : {last:?}");
+            }
         }
         fs::remove_dir_all(&dir).expect("nettoyage");
     }

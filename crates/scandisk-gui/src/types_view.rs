@@ -19,7 +19,7 @@ use crate::style;
 use crate::view::{
     DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, empty_state, percent_bar, triangle,
 };
-use crate::widgets::{FIELD, elide_label, elided_label, field, row, whole_on_hover};
+use crate::widgets::{FIELD, elide_label, elided_label, field, follow_focus, row, whole_on_hover};
 
 /// Nombre de fichiers listés pour le type sélectionné.
 const FILES_SHOWN: usize = 200;
@@ -390,6 +390,7 @@ impl TypesView {
                 for row in &rows {
                     self.type_row(ui, row, name_width, columns, whole, opts);
                 }
+                follow_focus(ui);
             });
     }
 

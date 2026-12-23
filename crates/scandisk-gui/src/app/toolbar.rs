@@ -12,7 +12,7 @@ use crate::fonts::Weighted;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::prefs::LanguageChoice;
-use crate::widgets::{COMFORTABLE, checkbox, elide, page_margin, row};
+use crate::widgets::{COMFORTABLE, checkbox, elide, follow_focus, page_margin, row};
 
 /// Largeur du menu des réglages.
 const SETTINGS_WIDTH: f32 = 316.0;
@@ -467,6 +467,7 @@ impl ScanDiskApp {
                                 .weak(),
                             );
                         });
+                        follow_focus(ui);
                     });
             });
     }

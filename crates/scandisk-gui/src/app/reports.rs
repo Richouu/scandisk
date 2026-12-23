@@ -15,7 +15,7 @@ use super::{ExportKind, ScanDiskApp, chart_folder};
 use crate::fonts::Weighted;
 use crate::icons::{self, Icon};
 use crate::palette::Palette;
-use crate::widgets::{card, checkbox, field, gauge};
+use crate::widgets::{card, checkbox, field, follow_focus, gauge};
 use crate::{actions, format, style};
 
 /// Largeur du formulaire, et largeurs de l'aperçu placé à sa droite.
@@ -191,6 +191,7 @@ impl ScanDiskApp {
                         recent(ui, self);
                     }
                 });
+                follow_focus(ui);
             });
     }
 

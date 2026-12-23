@@ -171,7 +171,6 @@ fn item(
     let compact = compact(ui);
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), ITEM_HEIGHT), sense);
-    follow_focus(&response);
     response.widget_info(|| WidgetInfo::selected(Role::Button, clickable, state.filled(), label));
     if ui.is_rect_visible(rect) {
         let palette = Palette::of(ui);
@@ -225,7 +224,6 @@ fn logo(ui: &egui::Ui, rect: Rect) {
 /// Bouton de la barre réduit à son icône.
 fn small_button(ui: &mut egui::Ui, icon: Icon, hint: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
-    follow_focus(&response);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, hint));
     if response.hovered() {
         ui.painter().rect_filled(rect, 7, NAV_HOVER);
@@ -340,7 +338,6 @@ fn drive(
         DRIVE_HEIGHT + if health.is_some() { HEALTH_LINE } else { 0.0 }
     };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), sense);
-    follow_focus(&response);
     let mut name = home::volume_name(volume);
     // Sous Linux, le « nom » est le périphérique (/dev/…) : rien d'utile à montrer.
     if !volume.label.is_empty() && !volume.label.starts_with("/dev/") {
@@ -526,10 +523,11 @@ impl ScanDiskApp {
             .order(egui::Order::Middle)
             .fixed_pos(rect.min)
             .show(ctx, |ui| {
-                // Le voile reçoit le clic qui referme la barre, à la place du contenu.
+                // Le voile reçoit le clic qui referme la barre, à la place du contenu ; le
+                // clavier ne s'y arrête pas.
                 let screen = ctx.content_rect();
                 ui.set_clip_rect(screen);
-                ui.allocate_rect(screen, Sense::click());
+                ui.allocate_rect(screen, Sense::CLICK);
                 ui.painter().rect_filled(screen, 0.0, style::light_veil());
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                     let frame = frame.shadow(ui.visuals().popup_shadow);
@@ -570,6 +568,7 @@ impl ScanDiskApp {
                     self.saved(ui, busy);
                     ui.add_space(12.0);
                 });
+                follow_focus(ui);
             });
     }
 

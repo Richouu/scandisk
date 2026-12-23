@@ -131,7 +131,6 @@ pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, text: impl Into<String>) 
         w.fg_stroke = Stroke::new(2.0, Color32::WHITE);
     }
     let response = ui.checkbox(checked, text);
-    follow_focus(&response);
     ui.set_style(before);
     response
 }
@@ -329,10 +328,20 @@ fn keyboard_id() -> egui::Id {
     egui::Id::unique("keyboard-navigation")
 }
 
-/// Dans une zone qui défile : l'élément atteint au clavier est amené à l'écran.
-pub fn follow_focus(response: &Response) {
-    if response.gained_focus() {
-        response.scroll_to_me(None);
+/// À la fin d'une zone qui défile : l'élément qu'elle contient, quand le clavier l'atteint, est
+/// amené à l'écran.
+pub fn follow_focus(ui: &mut egui::Ui) {
+    let Some(reached) = ringed(ui.ctx()).filter(Response::gained_focus) else {
+        return;
+    };
+    // Un élément d'à côté est visible, mais hors de la zone ; un élément défilé n'a plus rien de
+    // visible.
+    let seen = reached.interact_rect;
+    let inside = reached.layer_id == ui.layer_id()
+        && ui.min_rect().intersects(reached.rect)
+        && (!seen.is_positive() || ui.clip_rect().contains_rect(seen));
+    if inside {
+        ui.scroll_to_rect(reached.rect, None);
     }
 }
 

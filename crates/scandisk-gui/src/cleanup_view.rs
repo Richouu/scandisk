@@ -19,6 +19,7 @@ use crate::format;
 use crate::icons::{self, Icon};
 use crate::migration_view::kind_row;
 use crate::view::{DisplayOptions, MenuState, ViewAction, empty_state};
+use crate::widgets::follow_focus;
 
 /// Colonne de la place à libérer.
 const COLUMNS: [f32; 1] = [100.0];
@@ -214,7 +215,10 @@ impl CleanupView {
         egui::ScrollArea::vertical()
             .id_salt("cleanup-kinds")
             .auto_shrink([false, false])
-            .show(ui, |ui| self.kinds(ui, found, opts, label_width));
+            .show(ui, |ui| {
+                self.kinds(ui, found, opts, label_width);
+                follow_focus(ui);
+            });
     }
 
     fn kinds(

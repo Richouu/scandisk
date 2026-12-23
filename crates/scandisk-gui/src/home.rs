@@ -11,7 +11,7 @@ use crate::fonts::{Weight, Weighted};
 use crate::icons::{self, Icon};
 use crate::palette::Palette;
 use crate::style;
-use crate::widgets::{GAP, badge, elide, gauge, paint_card};
+use crate::widgets::{GAP, badge, elide, follow_focus, gauge, paint_card};
 
 const CARD_HEIGHT: f32 = 90.0;
 /// Hauteur ajoutée à une carte qui liste d'autres points de montage du même disque.
@@ -115,6 +115,7 @@ pub fn show(
                 ui.set_width(ui.available_width());
                 page(ui, volumes, units, personal, focus, cross, &mut action);
             });
+            follow_focus(ui);
         });
     action
 }
