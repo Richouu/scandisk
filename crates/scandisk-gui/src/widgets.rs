@@ -343,9 +343,9 @@ pub fn focus(response: &Response) {
     response.ctx.data_mut(shown);
 }
 
-/// Cadre autour de l'élément atteint au clavier ; rien après un clic. À appeler une fois
-/// l'image dessinée.
-pub fn focus_ring(ctx: &egui::Context) {
+/// Retient si le dernier geste vient du clavier. À appeler avant de dessiner l'image : [`focus`]
+/// a ensuite le dernier mot, même si le clic qui ouvre une fenêtre est dans la même image.
+pub fn note_keyboard(ctx: &egui::Context) {
     let (key, click) = ctx.input(|input| {
         let keys = [
             Key::Tab,
@@ -360,12 +360,21 @@ pub fn focus_ring(ctx: &egui::Context) {
     if key || click {
         ctx.data_mut(|data| data.insert_temp(keyboard_id(), key && !click));
     }
+}
+
+/// L'élément entouré, s'il y en a un.
+pub fn ringed(ctx: &egui::Context) -> Option<Response> {
     let shown: Option<bool> = ctx.data(|data| data.get_temp(keyboard_id()));
     let focused = ctx.memory(egui::Memory::focused);
-    let Some(response) = focused
+    focused
         .filter(|_| shown == Some(true))
         .and_then(|id| ctx.read_response(id))
-    else {
+}
+
+/// Cadre autour de l'élément atteint au clavier ; rien après un clic. À appeler une fois
+/// l'image dessinée.
+pub fn focus_ring(ctx: &egui::Context) {
+    let Some(response) = ringed(ctx) else {
         return;
     };
     let rect = response.interact_rect;

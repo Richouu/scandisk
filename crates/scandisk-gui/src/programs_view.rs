@@ -27,8 +27,8 @@ use crate::{actions, format, style};
 
 /// Hauteur d'une ligne : elle contient un bouton.
 const ROW: f32 = 36.0;
-/// Largeur du bouton « Désinstaller… ».
-const ACTION_WIDTH: f32 = 124.0;
+/// Marge de chaque côté du bouton « Désinstaller… ».
+const ACTION_GAP: f32 = 8.0;
 /// Largeur minimale du nom.
 const NAME_MIN: f32 = 200.0;
 /// Hauteur maximale de la liste des dossiers suggérés.
@@ -512,7 +512,7 @@ impl ProgramsView {
             bottom: 6,
         };
         card_rest(ui, inside, |ui| {
-            let widths = column_widths(ui.available_width());
+            let widths = column_widths(ui.available_width() - action_width(ui));
             self.header(ui, &widths);
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::vertical()
@@ -733,8 +733,11 @@ impl ProgramsView {
             .filter(|followed| followed.id != program.id)
             .map(|followed| text::UNINSTALL_ONE_AT_A_TIME.fill(&followed.name));
         let action = Rect::from_min_max(
-            Pos2::new(rect.right() - ACTION_WIDTH + 8.0, rect.top() + 4.0),
-            Pos2::new(rect.right() - 8.0, rect.bottom() - 5.0),
+            Pos2::new(
+                rect.right() - action_width(ui) + ACTION_GAP,
+                rect.top() + 4.0,
+            ),
+            Pos2::new(rect.right() - ACTION_GAP, rect.bottom() - 5.0),
         );
         let mut requested = ui
             .add_enabled_ui(enabled, |ui| {
@@ -1033,10 +1036,20 @@ fn known_first<T: Ord>(a: Option<T>, b: Option<T>, descending: bool) -> Ordering
     }
 }
 
+/// Place du bouton « Désinstaller… », sur une ligne, au bout de chaque programme.
+fn action_width(ui: &egui::Ui) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let label = text::UNINSTALL_BUTTON.get().to_owned();
+    let label = ui
+        .painter()
+        .layout_no_wrap(label, font, Color32::PLACEHOLDER);
+    (label.size().x + 2.0 * (style::BUTTON_PADDING.x + ACTION_GAP)).ceil()
+}
+
 /// Largeurs des colonnes ; une colonne masquée a une largeur nulle.
-fn column_widths(available: f32) -> [f32; 5] {
+fn column_widths(room: f32) -> [f32; 5] {
     let mut widths = COLUMNS.map(|(_, _, width)| width);
-    let name = |widths: &[f32; 5]| available - ACTION_WIDTH - widths.iter().sum::<f32>();
+    let name = |widths: &[f32; 5]| room - widths.iter().sum::<f32>();
     for hidden in OPTIONAL {
         if name(&widths) < NAME_MIN {
             widths[hidden as usize] = 0.0;

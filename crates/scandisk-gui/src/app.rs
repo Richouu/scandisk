@@ -55,7 +55,7 @@ use crate::updates::{Choice, Updates};
 use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction};
 use crate::widgets::{
     GAP, card, card_at, card_rest, dialog_buttons, elide, elided_label, focus, focus_ring, modal,
-    notice, page_margin,
+    note_keyboard, notice, page_margin,
 };
 use crate::window;
 use scandisk_core::chart::DiskShare;
@@ -2047,6 +2047,7 @@ impl ScanDiskApp {
     /// Une image complète de l'interface (séparée d'eframe pour les tests sans fenêtre).
     fn frame_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        note_keyboard(&ctx);
         // Ctrl + molette (ou pincement sur pavé tactile) : zoom de toute l'interface.
         // Ctrl +, Ctrl − et Ctrl 0 sont gérés directement par eframe.
         let zoom_delta = ctx.input(|i| i.zoom_delta());
@@ -6501,6 +6502,30 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
+    /// Ouverte à la souris, la confirmation montre aussi que « Annuler » a le clavier, même si
+    /// l'appui et le relâchement du clic arrivent dans la même image.
+    #[test]
+    fn the_trash_confirmation_shows_the_keyboard_on_cancel() {
+        let dir = sample_dir("corbeille-cadre");
+        let mut h = Harness::new(&dir);
+        let gamma = h.id_of("Gamma.txt");
+        let pos = h.row_rect("Gamma.txt").center();
+        let press = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        h.frame(vec![Event::PointerMoved(pos)]);
+        h.app.trash_request = Some(gamma);
+        h.frame(vec![press(true), press(false)]);
+        h.frame(vec![]);
+        let cancel = h.text_rect(text::GUI_TRASH_CANCEL.get()).expect("Annuler");
+        let ringed = crate::widgets::ringed(&h.ctx).expect("cadre du clavier");
+        assert!(ringed.rect.contains_rect(cancel), "{:?}", ringed.rect);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
     /// Confirmation sur un élément d'un dossier de programmes : l'avertissement s'affiche
     /// au-dessus de la confirmation habituelle, qui reste possible. Rien n'est envoyé à la
     /// corbeille ici (la boîte est fermée par Échap).
@@ -7360,6 +7385,33 @@ mod tests {
             h.click(types, PointerButton::Primary);
             assert!(!h.app.programs.open);
             assert_eq!(h.session().tab, Tab::Types);
+            fs::remove_dir_all(&dir).expect("nettoyage");
+        }
+
+        /// Le bouton de chaque programme garde son texte sur une ligne.
+        #[test]
+        fn the_uninstall_button_stays_on_one_line() {
+            static GONE: AtomicBool = AtomicBool::new(false);
+            static LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+            let dir = sample_dir("programmes-bouton");
+            let system = Fake {
+                gone: &GONE,
+                launches: &LAUNCHES,
+                outcome: Outcome::Started,
+            };
+            let mut h = open(&dir, system, read_all);
+            h.app.programs.open = true;
+            for size in [Vec2::new(1100.0, 700.0), Vec2::new(760.0, 420.0)] {
+                h.size = size;
+                h.frame(vec![]);
+                h.frame(vec![]);
+                let label = h.text_rect(text::UNINSTALL_BUTTON.get()).expect("bouton");
+                let button = h.app.programs.buttons.last().expect("ligne").1;
+                assert!(label.height() < 20.0, "{size:?} : {label:?}");
+                let inside = button.x_range().contains(label.left())
+                    && button.x_range().contains(label.right());
+                assert!(inside, "{size:?} : {label:?} dans {button:?}");
+            }
             fs::remove_dir_all(&dir).expect("nettoyage");
         }
 
