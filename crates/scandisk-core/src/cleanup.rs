@@ -238,6 +238,7 @@ pub fn find_for(tree: &Tree, sid: Option<&str>) -> Vec<Found> {
             .iter()
             .flat_map(|pattern| resolve(tree, &root, pattern))
             .filter(|&id| !inside_any(tree, id, &taken))
+            .filter(|&id| !is_empty_bin(tree, category, id))
             .collect();
         items.sort_by_key(|&id| std::cmp::Reverse(tree.get(id).allocated));
         items.dedup();
@@ -379,6 +380,18 @@ fn patterns_for(category: Category, sid: Option<&str>) -> Vec<Vec<&str>> {
         _ => {}
     }
     patterns
+}
+
+/// Corbeille de Windows vidée : il n'y reste que le `desktop.ini` qui lui donne son nom et son
+/// icône, et que « Vider la corbeille » laisse en place.
+fn is_empty_bin(tree: &Tree, category: Category, id: NodeId) -> bool {
+    matches!(category, Category::RecycleBin | Category::OtherRecycleBins)
+        && tree.get(id).is_dir()
+        && tree.get(id).files == 1
+        && tree.children(id).any(|child| {
+            let node = tree.get(child);
+            !node.is_dir() && node.name().eq_ignore_ascii_case("desktop.ini")
+        })
 }
 
 /// `id` ou un de ses ancêtres est dans `taken`.
@@ -543,6 +556,28 @@ pub(crate) mod tests {
             "{headline}"
         );
         assert!(headline.contains("Corbeille 400 o"), "{headline}");
+    }
+
+    /// Après vidage, le Nettoyage proposait encore « Corbeille : 136 o, 1 fichier ».
+    #[test]
+    fn an_emptied_recycle_bin_is_not_offered() {
+        let ini = "$Recycle.Bin/S-1-5-21-1-2-3-1001/desktop.ini";
+        let other = "$Recycle.Bin/S-1-5-21-1-2-3-1002/Desktop.ini";
+        assert_eq!(summary(&tree(r"C:\", &[(ini, 136), (other, 136)])), []);
+        let used = tree(
+            r"C:\",
+            &[
+                (ini, 136),
+                ("$Recycle.Bin/S-1-5-21-1-2-3-1001/$RA.docx", 400),
+            ],
+        );
+        assert_eq!(summary(&used), [(Category::RecycleBin, 536, 1)]);
+        // Un fichier jeté qui porte ce nom est renommé en « $R… » : il compte.
+        let one = "$Recycle.Bin/S-1-5-21-1-2-3-1001/$RAB12.ini";
+        assert_eq!(
+            summary(&tree(r"C:\", &[(one, 7)])),
+            [(Category::RecycleBin, 7, 1)]
+        );
     }
 
     /// La corbeille est celle du compte, comme dans Windows (SHQueryRecycleBin, « Vider la
