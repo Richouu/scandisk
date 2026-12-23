@@ -1,8 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- Même dessin que crates/scandisk-gui/src/icon.rs : treemap sur fond bleu nuit. -->
-  <rect width="256" height="256" rx="46" fill="#1d2b45"/>
-  <rect x="39.84" y="39.84" width="98.91" height="176.32" fill="#f28c28"/>
-  <rect x="146.75" y="39.84" width="69.41" height="93.38" fill="#2ab7a9"/>
-  <rect x="146.75" y="141.22" width="69.41" height="38.08" fill="#6cc551"/>
-  <rect x="146.75" y="187.30" width="69.41" height="28.86" fill="#9b6ce0"/>
+  <!-- Même dessin que crates/scandisk-gui/src/icon.rs, dont un test vérifie ce fichier. -->
+  <rect width="256" height="256" rx="59.73" fill="#b8327a"/>
+  <path fill="#fff" fill-opacity="0.7" d="M121.60 50.61A77.65 77.65 0 0 0 121.60 205.39V162.40A34.99 34.99 0 0 1 121.60 93.60Z"/>
+  <path fill="#fff" d="M134.40 50.61A77.65 77.65 0 0 1 134.40 205.39V162.40A34.99 34.99 0 0 0 134.40 93.60Z"/>
 </svg>

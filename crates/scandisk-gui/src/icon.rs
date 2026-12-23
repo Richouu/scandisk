@@ -48,3 +48,46 @@ fn rounded_square(px: f32, py: f32, size: f32) -> f32 {
     let cy = py.clamp(radius, size - radius);
     coverage(radius - (px - cx).hypot(py - cy))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Même dessin en SVG, pour le menu des applications de Linux.
+    fn svg() -> String {
+        const SIZE: f32 = 256.0;
+        let [r, g, b] = BACKGROUND;
+        let (middle, cut) = (SIZE / 2.0, CUT * SIZE / 2.0);
+        let (inner, outer) = (RING[0] * SIZE, RING[1] * SIZE);
+        // Demi-anneau : de haut en bas par l'extérieur, retour par l'intérieur.
+        let half = |x: f32, sweep: u8, opacity: &str| {
+            let height = |radius: f32| (radius * radius - cut * cut).sqrt();
+            let (out, back) = (height(outer), height(inner));
+            format!(
+                "  <path fill=\"#fff\"{opacity} d=\"M{x:.2} {:.2}A{outer:.2} {outer:.2} 0 0 {sweep} \
+                 {x:.2} {:.2}V{:.2}A{inner:.2} {inner:.2} 0 0 {} {x:.2} {:.2}Z\"/>\n",
+                middle - out,
+                middle + out,
+                middle + back,
+                1 - sweep,
+                middle - back,
+            )
+        };
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" \
+             height=\"256\">\n  <!-- Même dessin que crates/scandisk-gui/src/icon.rs, dont un test \
+             vérifie ce fichier. -->\n  <rect width=\"256\" height=\"256\" rx=\"{:.2}\" \
+             fill=\"#{r:02x}{g:02x}{b:02x}\"/>\n{}{}</svg>\n",
+            RADIUS * SIZE,
+            half(middle - cut, 0, &format!(" fill-opacity=\"{PALE}\"")),
+            half(middle + cut, 1, ""),
+        )
+    }
+
+    /// L'icône du menu Linux était restée à l'ancien dessin.
+    #[test]
+    fn the_linux_menu_icon_is_the_same_drawing() {
+        let file = include_str!("../../../packaging/linux/org.scandisk.ScanDisk.svg");
+        assert_eq!(file.replace("\r\n", "\n"), svg());
+    }
+}
