@@ -79,6 +79,8 @@ pub struct BinContents {
     /// avant le parcours : elle est relue juste avant le vidage
     /// ([`recycle_bin_listing`]), qui n'a pas lieu si elle a changé.
     pub listing: u64,
+    /// Un point de montage se trouve dans la corbeille : la vider peut effacer ce qu'il montre.
+    pub mounted: bool,
 }
 
 /// Bilan de « Libérer de l'espace ».

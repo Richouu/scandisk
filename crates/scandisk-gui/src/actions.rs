@@ -166,6 +166,8 @@ pub struct TrashTarget {
     /// Contenu réel du dossier, lu à part, quand tout ou partie est visible par un autre chemin et
     /// compté là-bas.
     pub shared: Option<Content>,
+    /// Points de montage dans le dossier : ils partiraient avec lui.
+    pub mounts: Vec<PathBuf>,
 }
 
 /// Contenu d'un dossier lu à part.
@@ -260,6 +262,7 @@ pub fn trash_target(tree: &Tree, id: NodeId) -> Result<TrashTarget, &'static str
         path,
         id: entry,
         shared: None,
+        mounts: Vec::new(),
     })
 }
 
@@ -270,7 +273,8 @@ pub fn trash_target(tree: &Tree, id: NodeId) -> Result<TrashTarget, &'static str
 /// relancer l'analyse. Son identité est relevée ensuite, pour le clic. Si une partie du dossier
 /// est comptée à un autre endroit, il est aussi lu à part, sans suivre les liens (leur cible ne
 /// part pas avec eux) : la confirmation montre alors ce qui partirait, et dit si une partie n'a pas
-/// pu être lue. Un point de montage n'est pas un dossier à déplacer.
+/// pu être lue. Un point de montage n'est pas un dossier à déplacer ; ceux que contient le dossier
+/// sont relevés en dernier, même apparus depuis l'analyse, pour que la confirmation prévienne.
 pub fn open_target(
     tree: &Tree,
     id: NodeId,
@@ -303,6 +307,12 @@ pub fn open_target(
                 ..as_shown
             })?));
         }
+    }
+    if !node.flags.contains(NodeFlags::LINK) {
+        if platform::is_mounted(&target.path) {
+            return Err(text::GUI_TRASH_MOUNT.get());
+        }
+        target.mounts = platform::mounts_inside(&target.path);
     }
     Ok(target)
 }
@@ -689,6 +699,100 @@ SCANDISK_TEST_SHARED="$1/racine" exec setpriv --inh-caps=$no --bounding-set=$no 
         }
     }
 
+    /// Un point de montage part avec le dossier qui le contient, et vider la corbeille efface ce
+    /// qu'il montre : la confirmation le sait, même s'il est apparu après l'analyse ou après
+    /// l'ouverture. Dans un espace de noms de montage isolé ; sauté sans `unshare`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mounts_inside_a_folder_are_known_before_the_trash() {
+        use std::process::Command;
+        const INSIDE: &str = "SCANDISK_TEST_MOUNTS";
+        const NAME: &str = "actions::tests::mounts_inside_a_folder_are_known_before_the_trash";
+        if let Some(root) = std::env::var_os(INSIDE) {
+            return folder_with_mounts(Path::new(&root));
+        }
+        if !Command::new("unshare")
+            .args(["-rm", "true"])
+            .output()
+            .is_ok_and(|out| out.status.success())
+        {
+            eprintln!("sauté : pas d'unshare ici");
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("scandisk-montages-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        for dir in ["partage", "parent/alias", "parent/disque", "seul/vide"] {
+            fs::create_dir_all(base.join(dir)).expect("création");
+        }
+        fs::create_dir_all(base.join("donnees/Trash/files/ancien/alias")).expect("création");
+        fs::write(base.join("partage/grand.bin"), [1u8; 3000]).expect("écriture");
+        fs::write(base.join("parent/autre.bin"), [1u8; 500]).expect("écriture");
+        fs::write(base.join("seul/a.bin"), [1u8; 100]).expect("écriture");
+        let output = Command::new("unshare")
+            .args(["-rm", "--"])
+            .arg(std::env::current_exe().expect("exécutable"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env(INSIDE, &base)
+            .env("XDG_DATA_HOME", base.join("donnees"))
+            .output()
+            .expect("unshare");
+        fs::remove_dir_all(&base).expect("nettoyage");
+        let text = String::from_utf8_lossy(&output.stdout);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{text}\n{errors}");
+        assert!(text.contains("1 passed"), "{text}\n{errors}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[allow(clippy::expect_used)]
+    fn folder_with_mounts(root: &Path) {
+        use scandisk_core::platform;
+        let mount = |args: &[&str], place: &str| {
+            let mut mount = std::process::Command::new("mount");
+            let status = mount.args(args).arg(root.join(place)).status();
+            assert!(status.expect("mount").success(), "{place}");
+        };
+        let shared = root.join("partage");
+        let bind = ["--bind", shared.to_str().expect("chemin")];
+        let disk = ["-t", "tmpfs", "none"];
+        mount(&bind, "parent/alias");
+        mount(&disk, "parent/disque");
+        let options = ScanOptions::default();
+        let tree = scanned(root, &options);
+        let find = |path: &str| find_in(&tree, &root.join(path));
+
+        // Second chemin et autre disque.
+        let seen = open_target(&tree, find("parent"), &options).expect("cible");
+        let places = ["parent/alias", "parent/disque"].map(|place| root.join(place));
+        assert_eq!(seen.mounts, places);
+        let clicked = confirm_target(&tree, find("parent"), &seen, &options);
+        assert_eq!(clicked, Ok(seen));
+
+        // Un montage apparu entre l'ouverture et le clic : refusé, puis dit à la réouverture.
+        let alone = find("seul");
+        let seen = open_target(&tree, alone, &options).expect("cible");
+        assert!(seen.mounts.is_empty());
+        mount(&disk, "seul/vide");
+        assert_eq!(
+            confirm_target(&tree, alone, &seen, &options),
+            Err(text::GUI_TRASH_CHANGED.get())
+        );
+        let seen = open_target(&tree, alone, &options).expect("cible");
+        assert_eq!(seen.mounts, [root.join("seul/vide")]);
+
+        // Devenu lui-même un point de montage depuis l'analyse.
+        assert_eq!(
+            open_target(&tree, find("seul/vide"), &options),
+            Err(text::GUI_TRASH_MOUNT.get())
+        );
+
+        // Dans la corbeille, avant de la vider.
+        let mounted = || platform::recycle_bin_contents(root).map(|bin| bin.mounted);
+        assert!(!mounted().expect("corbeille"));
+        mount(&bind, "donnees/Trash/files/ancien/alias");
+        assert!(mounted().expect("corbeille"));
+    }
+
     #[cfg(target_os = "linux")]
     #[allow(clippy::expect_used)]
     fn scanned(root: &Path, options: &ScanOptions) -> Tree {
@@ -771,6 +875,7 @@ SCANDISK_TEST_SHARED="$1/racine" exec setpriv --inh-caps=$no --bounding-set=$no 
             path: base.join("g.txt"),
             id: scandisk_core::platform::entry_id(&base.join("g.txt")).expect("identité"),
             shared: None,
+            mounts: Vec::new(),
         };
         same_looking_copy(&base.join("g.txt"), &base.join("g.txt")).expect("copie");
         let trashed = super::trash(&target);

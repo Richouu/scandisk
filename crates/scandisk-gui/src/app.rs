@@ -1765,7 +1765,7 @@ impl ScanDiskApp {
             (outcome, recheck.other.display().to_string())
         });
         let comparing = matches!(compared, Some((None, _)));
-        let (path, size, is_dir, warning, installed) = {
+        let (path, size, is_dir, elsewhere, warning, installed) = {
             let tree = session.lock();
             let node = tree.get(id);
             let warning = crate::view::in_program_folder(&tree, id)
@@ -1778,6 +1778,7 @@ impl ScanDiskApp {
                 tree.path(id),
                 node.logical,
                 node.is_dir(),
+                node.flags.contains(scandisk_core::NodeFlags::SKIPPED),
                 warning,
                 installed,
             )
@@ -1785,6 +1786,8 @@ impl ScanDiskApp {
         self.trash_warning = warning;
         let warning = installed.or(warning.map(str::to_owned));
         let shared = self.trash_seen.as_ref().and_then(|target| target.shared);
+        let mounts = self.trash_seen.as_ref().map(|target| target.mounts.clone());
+        let mounts = mounts.unwrap_or_default();
         let no_bin = self.trash_no_bin;
         let again = self.trash_recheck.as_ref().is_some_and(|r| r.again);
         let (armed, first_frame) = if no_bin.is_some() || again {
@@ -1830,9 +1833,13 @@ impl ScanDiskApp {
                         let size = format_size(real.logical, self.display.units);
                         let counts = counts_label(real.files.into(), real.dirs.into());
                         ui.label(format!("{size} · {counts}"));
-                        ui.add_space(6.0);
-                        let note = egui::RichText::new(text::GUI_TRASH_SHARED.get());
-                        ui.label(note.color(ui.visuals().warn_fg_color));
+                        // Un second chemin monté dans le dossier garde son contenu à sa place
+                        // d'origine : c'est l'avertissement sur les montages qui vaut alors.
+                        if elsewhere || mounts.is_empty() {
+                            ui.add_space(6.0);
+                            let note = egui::RichText::new(text::GUI_TRASH_SHARED.get());
+                            ui.label(note.color(ui.visuals().warn_fg_color));
+                        }
                         if real.unread > 0 {
                             let note = egui::RichText::new(text::GUI_TRASH_SHARED_UNREAD.get());
                             ui.label(note.medium().color(ui.visuals().warn_fg_color));
@@ -1841,6 +1848,14 @@ impl ScanDiskApp {
                         ui.label(format_size(size, self.display.units));
                     }
                     ui.add_space(6.0);
+                    if !mounts.is_empty() {
+                        let note = egui::RichText::new(text::GUI_TRASH_MOUNTS.get());
+                        ui.label(note.medium().color(ui.visuals().warn_fg_color));
+                        for place in &mounts {
+                            ui.label(egui::RichText::new(place.to_string_lossy()).weak());
+                        }
+                        ui.add_space(6.0);
+                    }
                     if let Some(warning) = warning {
                         ui.label(egui::RichText::new(warning).color(ui.visuals().warn_fg_color));
                         ui.add_space(6.0);
@@ -1856,6 +1871,7 @@ impl ScanDiskApp {
                                 .strong()
                                 .color(ui.visuals().error_fg_color),
                         ),
+                        None if !mounts.is_empty() => ui.label(text::GUI_TRASH_MOUNTS_NOTE.get()),
                         None if is_dir => ui.label(text::GUI_TRASH_DIR_NOTE.get()),
                         None => ui.label(text::GUI_TRASH_FILE_NOTE.get()),
                     };
@@ -6711,6 +6727,41 @@ mod tests {
         assert!(texts.iter().any(|t| t == partial), "{texts:?}");
         let real = "3,0 Kio · 2 fichiers · 1 dossier";
         assert!(texts.iter().any(|t| t == real), "{texts:?}");
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Dossier qui contient un point de montage : la confirmation prévient, le nomme, et Entrée
+    /// annule. Le texte sur le second chemin, faux dans ce cas, n'apparaît pas.
+    #[test]
+    fn the_trash_confirmation_warns_about_mounts_inside() {
+        let dir = sample_dir("corbeille-montage");
+        let mut h = Harness::new(&dir);
+        let beta = h.id_of("Beta");
+        let ctx = h.ctx.clone();
+        let place = dir.join("Beta/disque");
+        let shown = |h: &mut Harness, text: &str| h.shown_texts().iter().any(|t| t == text);
+        h.app.handle_action(&ctx, ViewAction::Trash(beta));
+        h.frame(vec![]);
+        assert!(!shown(&mut h, text::GUI_TRASH_MOUNTS.get()));
+        let target = h.app.trash_seen.as_mut().expect("cible");
+        target.mounts = vec![place.clone()];
+        target.shared = Some(actions::Content {
+            logical: 3072,
+            files: 2,
+            dirs: 1,
+            unread: 0,
+            entries: 0,
+        });
+        h.frame(vec![]);
+        assert!(shown(&mut h, text::GUI_TRASH_MOUNTS.get()));
+        assert!(shown(&mut h, &place.to_string_lossy()));
+        assert!(shown(&mut h, text::GUI_TRASH_MOUNTS_NOTE.get()));
+        assert!(!shown(&mut h, text::GUI_TRASH_DIR_NOTE.get()));
+        assert!(!shown(&mut h, text::GUI_TRASH_SHARED.get()));
+        h.key(Key::Enter);
+        h.frame(vec![]);
+        assert_eq!(h.app.trash_request, None);
+        assert!(dir.join("Beta").exists());
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

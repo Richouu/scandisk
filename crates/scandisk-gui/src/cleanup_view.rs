@@ -377,6 +377,10 @@ impl CleanupView {
             )
         );
         ui.label(egui::RichText::new(&question).semibold());
+        if contents.mounted {
+            let note = egui::RichText::new(text::GUI_CLEAN_MOUNTED.get());
+            ui.label(note.medium().color(ui.visuals().warn_fg_color));
+        }
         ui.label(
             egui::RichText::new(format!(
                 "{} {} {}.",
@@ -634,6 +638,41 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Un point de montage dans la corbeille : la confirmation prévient avant de la vider.
+    #[test]
+    fn emptying_warns_about_a_mount_in_the_bin() {
+        let dir = std::env::temp_dir().join(format!("scandisk-bac-monte-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Trash/files")).expect("création");
+        fs::write(dir.join("Trash/files/a.jpg"), vec![1u8; 100]).expect("écriture");
+        let (cancel, progress) = (CancelToken::default(), Progress::default());
+        let out = scan(&dir, &ScanOptions::default(), &cancel, &progress);
+        let tree = out.expect("analyse").tree;
+        let shown = [false, true].map(|mounted| {
+            let mut view = CleanupView {
+                found: Some(vec![Found {
+                    category: Category::RecycleBin,
+                    items: vec![NodeId::ROOT],
+                    allocated: tree.get(NodeId::ROOT).allocated,
+                    files: 1,
+                }]),
+                confirm_empty: Some(BinContents {
+                    bytes: 100,
+                    items: 1,
+                    mounted,
+                    ..BinContents::default()
+                }),
+                ..CleanupView::default()
+            };
+            let ctx = egui::Context::default();
+            frame(&ctx, &mut view, &tree, vec![]);
+            assert!(view.confirm_text.is_some());
+            view.yes_button.expect("bouton Vider").top()
+        });
+        fs::remove_dir_all(&dir).expect("nettoyage");
+        assert!(shown[1] > shown[0] + 10.0, "{shown:?}");
+    }
+
     /// Le vidage suit la nouvelle mesure dans le même thread, sans attendre un affichage
     /// de l'écran : un résultat resté en attente (onglet quitté) ne peut pas déclencher de
     /// vidage plus tard, sans clic.
@@ -730,6 +769,7 @@ mod tests {
                     bytes: 2 << 20,
                     items: 2,
                     listing: 41,
+                    mounted: false,
                 })
             }),
             list_bin: Some(|_| Ok(42)),

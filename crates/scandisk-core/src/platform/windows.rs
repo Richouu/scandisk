@@ -356,6 +356,16 @@ pub fn default_excluded() -> Vec<PathBuf> {
     Vec::new()
 }
 
+/// Un dossier de montage est un point d'analyse, traité comme un lien : voir [`device_id`].
+pub fn is_mounted(_path: &Path) -> bool {
+    false
+}
+
+/// Aucun, pour la même raison.
+pub fn mounts_inside(_path: &Path) -> Vec<PathBuf> {
+    Vec::new()
+}
+
 /// Pas de table de montage à lire : voir [`device_id`].
 pub fn mount_table() -> MountTable {
     MountTable::default()
@@ -922,6 +932,7 @@ pub fn recycle_bin_contents(root: &Path) -> std::io::Result<BinContents> {
         bytes,
         items,
         listing: bytes.rotate_left(32) ^ items,
+        mounted: false,
     })
 }
 

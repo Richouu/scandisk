@@ -471,6 +471,15 @@ pub static GUI_TRASH_MOUNT: Tr = Tr::new(
         "ScanDisk can't move a mount point to the trash"
     },
 );
+pub static GUI_TRASH_MOUNTS: Tr = Tr::new(
+    "Ce dossier contient un ou plusieurs points de montage : un disque, un partage réseau ou un autre dossier y est rattaché. Si vous mettez ce dossier à la corbeille, les montages resteront rattachés à ce dossier. Vider ensuite la corbeille peut effacer définitivement les fichiers accessibles par ces montages. Pour les conserver, cliquez sur « Annuler », puis démontez les points de montage indiqués ci-dessous avant de réessayer. La taille affichée peut ne pas compter ces fichiers.",
+    "This folder contains one or more mount points: a drive, network share or another folder is mounted inside it. If you move this folder to the trash, its mount points will remain active. Emptying the trash later can permanently delete files on those mounts. To keep those files, click “Cancel”, then unmount the locations listed below before trying again. The size shown may not include those files.",
+);
+/// À la place de [`GUI_TRASH_DIR_NOTE`], dont la fin passerait pour une garantie.
+pub static GUI_TRASH_MOUNTS_NOTE: Tr = Tr::new(
+    "Cette étape déplace le dossier dans la corbeille sans la vider.",
+    "This step moves the folder to the trash without emptying it.",
+);
 pub static GUI_TRASH_SHARED: Tr = Tr::new(
     "Le même contenu est accessible par deux chemins. Si vous le mettez à la corbeille, il disparaîtra des deux. La taille et les nombres ci-dessus ont été recalculés pour ce dossier.",
     if cfg!(windows) {
@@ -1522,6 +1531,10 @@ pub static GUI_CLEAN_BIN_CHANGED: Tr = Tr::new(
     } else {
         "The size or number of items in the trash has changed since it was measured. Here is its new content: confirm again to empty it."
     },
+);
+pub static GUI_CLEAN_MOUNTED: Tr = Tr::new(
+    "Un disque, un partage réseau ou un autre dossier est encore monté à l'intérieur de la corbeille. Vider la corbeille peut effacer définitivement les fichiers accessibles par ce montage. Pour les conserver, cliquez sur « Annuler », puis démontez les emplacements concernés avant de réessayer.",
+    "A drive, network share or another folder is still mounted inside the trash. Emptying the trash can permanently delete files on that mount. To keep those files, click “Cancel”, then unmount the affected locations before trying again.",
 );
 pub static GUI_CLEAN_EMPTY_YES: Tr = Tr::new("Vider", "Empty");
 pub static GUI_CLEAN_EMPTY_NO: Tr = Tr::new("Annuler", "Cancel");

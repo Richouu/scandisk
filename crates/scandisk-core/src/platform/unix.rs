@@ -710,6 +710,29 @@ pub fn free_up_space(_path: &Path) -> std::io::Result<FreeUpCount> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
+/// Montages visibles, par leur chemin réel. Aucun si la table est illisible : la mise à la corbeille
+/// ([`trash_same_volume`]), qui la lit aussi, échoue alors d'elle-même.
+fn mounted_places() -> impl Iterator<Item = PathBuf> {
+    let content = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
+    visible_mounts(&content).into_keys()
+}
+
+/// L'élément est-il, en ce moment, un point de montage ?
+pub fn is_mounted(path: &Path) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|real| mounted_places().any(|place| place == real))
+}
+
+/// Points de montage sous `path`, en ce moment : second chemin, autre disque ou partage. Renommé, le
+/// dossier les emporte dans la corbeille, et la vider efface ce qu'ils montrent.
+pub fn mounts_inside(path: &Path) -> Vec<PathBuf> {
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return Vec::new();
+    };
+    mounted_places()
+        .filter(|place| place.starts_with(&real) && *place != real)
+        .collect()
+}
+
 /// Sous Linux, la mise à la corbeille ([`trash_same_volume`]) refuse plutôt que de
 /// supprimer : rien à vérifier avant (un refus est signalé tel quel, sans suppression).
 pub fn recycle_check(_path: &Path, _size: u64) -> Result<(), NoRecycleBin> {
@@ -992,6 +1015,9 @@ fn trash_contents(dirs: &[PathBuf]) -> std::io::Result<BinContents> {
     let mut seen = HashSet::new();
     let mut contents = BinContents {
         listing: top_level(dirs)?,
+        mounted: dirs
+            .iter()
+            .any(|dir| !mounts_inside(&dir.join("files")).is_empty()),
         ..BinContents::default()
     };
     for dir in dirs {
@@ -1390,6 +1416,7 @@ mod tests {
                     + blocks(disk.join(".Trash-1000/files/film.mkv")),
                 items: 3,
                 listing: top_level(&dirs).unwrap(),
+                mounted: false,
             }
         );
         let _ = std::fs::remove_dir_all(&base);
