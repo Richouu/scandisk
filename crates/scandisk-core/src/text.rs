@@ -375,6 +375,11 @@ pub static GUI_TRASH_PROGRAM_WARNING: Tr = Tr::new(
     "Mettre cet élément à la corbeille peut empêcher un programme installé de fonctionner. Pour retirer un programme, mieux vaut le désinstaller depuis Windows : Paramètres › Applications.",
     "Moving this item to the Recycle Bin may stop an installed program from working. To remove a program, use Windows Settings › Apps instead.",
 );
+/// Même conseil quand l'élément ne passe pas par la corbeille.
+pub static GUI_DELETE_PROGRAM_WARNING: Tr = Tr::new(
+    "Supprimer cet élément peut empêcher un programme installé de fonctionner. Pour retirer un programme, mieux vaut le désinstaller depuis Windows : Paramètres › Applications.",
+    "Deleting this item may stop an installed program from working. To remove a program, use Windows Settings › Apps instead.",
+);
 pub static GUI_TRASH_CONFIRM: Tr = Tr::new(
     "Envoyer à la corbeille",
     if cfg!(windows) {
@@ -2078,6 +2083,13 @@ pub static GUI_TRASH_INSTALLED_WARNING: Tr = Tr::new(
      Applications dans Windows.",
     "Moving this item to the Recycle Bin may stop an installed program from working. To remove \
      {}, uninstall it instead: Programs › Uninstall…, or Windows Settings › Apps.",
+);
+pub static GUI_DELETE_INSTALLED_WARNING: Tr = Tr::new(
+    "Supprimer cet élément peut empêcher un programme installé de fonctionner. Pour retirer {}, \
+     mieux vaut le désinstaller : Programmes › Désinstaller…, ou Paramètres › Applications dans \
+     Windows.",
+    "Deleting this item may stop an installed program from working. To remove {}, uninstall it \
+     instead: Programs › Uninstall…, or Windows Settings › Apps.",
 );
 
 pub static UNINSTALL_ITSELF: Tr = Tr::new(

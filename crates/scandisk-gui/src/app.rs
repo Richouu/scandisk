@@ -564,7 +564,7 @@ impl ScanDiskApp {
     }
 
     /// Liste des volumes dans un thread : un montage réseau lent ne fige pas l'interface.
-    /// La santé des disques locaux suit, une fois la liste affichée (smartctl est lent).
+    /// La santé des disques locaux suit, une fois la liste affichée (sa lecture peut être lente).
     fn refresh_volumes(&mut self) {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let (health_tx, health_rx) = crossbeam_channel::bounded(1);
@@ -1765,15 +1765,25 @@ impl ScanDiskApp {
             (outcome, recheck.other.display().to_string())
         });
         let comparing = matches!(compared, Some((None, _)));
+        let no_bin = self.trash_no_bin;
+        let (in_programs, of_program) = match no_bin {
+            Some(_) => (
+                &text::GUI_DELETE_PROGRAM_WARNING,
+                &text::GUI_DELETE_INSTALLED_WARNING,
+            ),
+            None => (
+                &text::GUI_TRASH_PROGRAM_WARNING,
+                &text::GUI_TRASH_INSTALLED_WARNING,
+            ),
+        };
         let (path, size, is_dir, elsewhere, warning, installed) = {
             let tree = session.lock();
             let node = tree.get(id);
-            let warning = crate::view::in_program_folder(&tree, id)
-                .then(|| text::GUI_TRASH_PROGRAM_WARNING.get());
+            let warning = crate::view::in_program_folder(&tree, id).then(|| in_programs.get());
             let installed = tree
                 .real_path(id)
                 .and_then(|real| self.programs.uninstallable_at(&real))
-                .map(|name| text::GUI_TRASH_INSTALLED_WARNING.fill(name));
+                .map(|name| of_program.fill(name));
             (
                 tree.path(id),
                 node.logical,
@@ -1788,7 +1798,6 @@ impl ScanDiskApp {
         let shared = self.trash_seen.as_ref().and_then(|target| target.shared);
         let mounts = self.trash_seen.as_ref().map(|target| target.mounts.clone());
         let mounts = mounts.unwrap_or_default();
-        let no_bin = self.trash_no_bin;
         let again = self.trash_recheck.as_ref().is_some_and(|r| r.again);
         let (armed, first_frame) = if no_bin.is_some() || again {
             let (now, held) = ctx.input(|i| {
@@ -6859,6 +6868,34 @@ mod tests {
         h.key(Key::Escape);
         assert_eq!(h.app.trash_request, None);
         assert!(dir.join("Gamma.txt").exists());
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Sans corbeille, l'avertissement parlait quand même de « mettre à la corbeille ».
+    #[test]
+    fn permanent_deletion_in_a_program_folder_does_not_speak_of_the_bin() {
+        let dir = sample_dir("programmes-sans-corbeille");
+        let mut h = Harness::new(&dir);
+        h.app.recycle_check = |_, _| Err(NoRecycleBin::Disabled);
+        let ctx = h.ctx.clone();
+        let gamma = h.id_of("Gamma.txt");
+        h.app.handle_action(&ctx, ViewAction::Trash(gamma));
+        h.session()
+            .lock()
+            .set_root_real(Some(PathBuf::from(r"C:\Program Files\Ancien logiciel")));
+        h.frame(vec![]);
+        assert_eq!(h.app.trash_no_bin, Some(NoRecycleBin::Disabled));
+        assert_eq!(
+            h.app.trash_warning,
+            Some(text::GUI_DELETE_PROGRAM_WARNING.get())
+        );
+        for warning in [
+            &text::GUI_DELETE_PROGRAM_WARNING,
+            &text::GUI_DELETE_INSTALLED_WARNING,
+        ] {
+            assert!(!warning.get().contains("corbeille"));
+        }
+        h.key(Key::Escape);
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
