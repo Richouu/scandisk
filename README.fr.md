@@ -38,9 +38,9 @@ Une analyse enregistrée sert à consulter et comparer, pas à agir : la mise à
 
 ![Carte des tailles en thème sombre : les fichiers sont regroupés par dossier. Les plus gros occupent les plus grands rectangles, et la couleur indique le type de fichier.](docs/images/carte-tailles-fr.png)
 
-**Comparer les copies avant de supprimer**
+**Voir où se trouvent les copies d'un même fichier**
 
-![Écran Doublons : des groupes de fichiers identiques, la place récupérable, et un groupe ouvert avec la copie à garder.](docs/images/doublons-fr.png)
+![Écran Doublons : liste des groupes et espace récupérable. Un groupe déplié montre le chemin de chaque copie, celle marquée « À garder » et les boutons « Corbeille » des autres.](docs/images/doublons-fr.png)
 
 ## Installation
 

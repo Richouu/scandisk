@@ -38,9 +38,9 @@ A saved scan is for viewing and comparing, not for acting on: moving items to th
 
 ![Size map in dark mode: files are grouped by folder. Larger files take up larger rectangles, and colors indicate file type.](docs/images/size-map-en.png)
 
-**Compare copies before deleting**
+**See where duplicate copies are stored**
 
-![Duplicates screen: groups of identical files, the space you can recover, and one open group showing the copy to keep.](docs/images/duplicates-en.png)
+![Duplicates screen: list of groups and recoverable space. One expanded group shows each copy's path, the copy marked 'Keep', and the 'Trash' buttons for the others.](docs/images/duplicates-en.png)
 
 ## Installation
 
