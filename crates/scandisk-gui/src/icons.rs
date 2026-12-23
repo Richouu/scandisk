@@ -129,13 +129,19 @@ pub fn large(ui: &mut egui::Ui, icon: Icon, text: &str) -> Response {
     response
 }
 
-/// « Annuler » d'une fenêtre interne, de la hauteur de l'action.
+/// « Annuler » d'une fenêtre interne, de la hauteur de l'action. Il a souvent le clavier : son
+/// fond reste alors celui d'un bouton, le cadre bleu suffit.
 pub fn wide(ui: &mut egui::Ui, text: &str) -> Response {
+    let palette = Palette::of(ui);
     let text = RichText::new(text)
         .size(style::BODY_SIZE)
         .semibold()
-        .color(Palette::of(ui).ink);
-    ui.add(egui::Button::new(text).min_size(Vec2::new(0.0, PRIMARY)))
+        .color(palette.ink);
+    let before = ui.style().clone();
+    ui.visuals_mut().widgets.active.weak_bg_fill = palette.card;
+    let response = ui.add(egui::Button::new(text).min_size(Vec2::new(0.0, PRIMARY)));
+    ui.set_style(before);
+    response
 }
 
 /// Suppression : texte et icône rouges, sans fond rouge.

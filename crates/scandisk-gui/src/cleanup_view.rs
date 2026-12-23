@@ -46,7 +46,7 @@ enum Emptying {
 /// État de l'écran.
 #[derive(Default)]
 pub struct CleanupView {
-    found: Option<Vec<Found>>,
+    pub(crate) found: Option<Vec<Found>>,
     pub selected: Option<Category>,
     pub list: FileList,
     /// Ce que le système viderait, mesuré après le clic sur « Vider la corbeille… » :
@@ -211,6 +211,19 @@ impl CleanupView {
             text::GUI_CLEAN_COL_WHAT.get(),
         );
         ui.spacing_mut().item_spacing.y = 0.0;
+        egui::ScrollArea::vertical()
+            .id_salt("cleanup-kinds")
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.kinds(ui, found, opts, label_width));
+    }
+
+    fn kinds(
+        &mut self,
+        ui: &mut egui::Ui,
+        found: &[Found],
+        opts: DisplayOptions,
+        label_width: f32,
+    ) {
         for entry in found {
             let selected = self.selected == Some(entry.category);
             let (rect, clicked) = kind_row(

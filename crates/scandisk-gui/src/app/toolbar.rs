@@ -16,7 +16,9 @@ use crate::widgets::{COMFORTABLE, checkbox, elide, page_margin, row};
 
 /// Largeur du menu des réglages.
 const SETTINGS_WIDTH: f32 = 316.0;
-const SETTINGS_MARGIN: f32 = 14.0;
+const SETTINGS_MARGIN: i8 = 14;
+/// Part de la marge droite laissée à la poignée de défilement.
+const SETTINGS_SCROLL: i8 = 10;
 /// Place gardée sous ce menu.
 const MENU_MARGIN: f32 = 40.0;
 /// Écart entre le titre et les boutons, et entre les diagrammes et les autres boutons.
@@ -277,18 +279,23 @@ impl ScanDiskApp {
         let response = names.button(ui, Button::Settings, true, Icon::Settings, label);
         // Petite fenêtre ou fort zoom : le menu défile, tous ses réglages restent accessibles.
         let height = ui.ctx().content_rect().bottom() - response.rect.bottom() - MENU_MARGIN;
-        let frame = egui::Frame::menu(ui.style()).inner_margin(SETTINGS_MARGIN);
+        let mut inside = egui::Margin::same(SETTINGS_MARGIN);
+        inside.right -= SETTINGS_SCROLL;
+        let frame = egui::Frame::menu(ui.style()).inner_margin(inside);
+        let width = SETTINGS_WIDTH + f32::from(SETTINGS_SCROLL);
         egui::Popup::menu(&response)
             .frame(frame)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .width(SETTINGS_WIDTH)
+            .width(width)
             .show(|ui| {
                 // Des boutons et des champs, pas les lignes d'un menu.
                 ui.set_style(ui.ctx().global_style());
                 // Sans cela, egui coupe le menu à 400 points même dans une grande fenêtre.
                 ui.set_max_height(height);
+                ui.set_width(width);
                 egui::ScrollArea::vertical()
                     .max_height(height)
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.set_width(SETTINGS_WIDTH);
                         section_title(ui, text::GUI_GROUP_LANGUAGE.get());
@@ -498,7 +505,7 @@ impl ScanDiskApp {
 
 /// Titre d'une partie du menu des réglages.
 fn section(ui: &mut egui::Ui, label: &str) {
-    ui.add_space(SETTINGS_MARGIN - ui.spacing().item_spacing.y);
+    ui.add_space(f32::from(SETTINGS_MARGIN) - ui.spacing().item_spacing.y);
     section_title(ui, label);
 }
 

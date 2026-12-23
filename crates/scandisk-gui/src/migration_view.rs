@@ -25,7 +25,7 @@ use crate::fonts::Weighted;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
-use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, empty_state};
+use crate::view::{DisplayOptions, HEADER_HEIGHT, MenuState, ROW_HEIGHT, ViewAction, empty_state};
 use crate::widgets::{FIELD, checkbox, elide_label, elided_label, row, whole_on_hover};
 
 /// Colonne du nombre d'éléments.
@@ -34,8 +34,11 @@ const COLUMNS: [f32; 1] = [90.0];
 const LABEL_MIN: f32 = 260.0;
 /// Hauteur ajoutée à une ligne par le texte discret sous son libellé.
 const DETAIL_HEIGHT: f32 = 17.0;
-/// Hauteur maximale de la liste des éléments à cocher (environ cinq lignes).
-const PICK_LIST_HEIGHT: f32 = 120.0;
+/// Éléments à cocher montrés d'abord, les plus gros ; un bouton montre les autres.
+const PICKS: usize = 8;
+/// Plus petite hauteur des problèmes de copie, sous l'estimation.
+const ISSUES_LEAST: f32 = 240.0;
+const EMPTY_LEAST: f32 = 120.0;
 
 /// Un type de problème de copie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +155,8 @@ pub struct MigrationView {
     issues: Option<CopyIssues>,
     /// Éléments de la racine décochés dans l'estimation de la copie.
     excluded: HashSet<NodeId>,
+    /// Tous les éléments à cocher sont montrés, pas seulement les plus gros.
+    pub(crate) all_picks: bool,
     /// Lignes à cocher au dernier affichage (tests).
     pub(crate) pick_rects: Vec<(NodeId, Rect)>,
     pub selected: Option<Issue>,
@@ -165,6 +170,7 @@ impl MigrationView {
     pub fn invalidate(&mut self) {
         self.issues = None;
         self.excluded.clear();
+        self.all_picks = false;
         self.check = None;
     }
 
@@ -284,11 +290,30 @@ impl MigrationView {
             }
         });
         ui.add_space(6.0);
-        if self.pane == Pane::After {
-            self.verification(ui, tree, opts, settings.scan);
-            return;
-        }
-        self.estimate(ui, tree, opts, settings.rates);
+        let view = ui.available_height();
+        egui::ScrollArea::vertical()
+            .id_salt(("migration", self.pane == Pane::After))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if self.pane == Pane::After {
+                    self.verification(ui, view, tree, opts, settings.scan);
+                } else {
+                    self.estimate(ui, tree, opts, settings.rates);
+                    self.problems(ui, view, tree, opts, menu, actions);
+                }
+            });
+    }
+
+    /// Volet « Avant la copie » : problèmes de copie, sous l'estimation.
+    fn problems(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: f32,
+        tree: &Tree,
+        opts: DisplayOptions,
+        menu: MenuState,
+        actions: &mut Vec<ViewAction>,
+    ) {
         ui.add_space(6.0);
         ui.separator();
         ui.label(egui::RichText::new(text::GUI_COPY_TITLE.get()).semibold());
@@ -298,12 +323,10 @@ impl MigrationView {
             .get_or_insert_with(|| copy_issues::find(tree, NodeId::ROOT))
             .clone();
         if issues.is_empty() {
-            empty_state(
-                ui,
-                Icon::Check,
-                text::GUI_COPY_NONE.get(),
-                Some(text::GUI_COPY_NONE_DETAIL.get()),
-            );
+            let detail = Some(text::GUI_COPY_NONE_DETAIL.get());
+            lower(ui, view, EMPTY_LEAST, |ui| {
+                empty_state(ui, Icon::Check, text::GUI_COPY_NONE.get(), detail);
+            });
             return;
         }
         if self.selected.is_none() {
@@ -311,7 +334,21 @@ impl MigrationView {
                 .into_iter()
                 .find(|issue| !issue.items(&issues).is_empty());
         }
+        lower(ui, view, ISSUES_LEAST, |ui| {
+            self.issue_columns(ui, &issues, tree, opts, menu, actions);
+        });
+    }
 
+    /// Types de problèmes à gauche, éléments concernés à droite.
+    fn issue_columns(
+        &mut self,
+        ui: &mut egui::Ui,
+        issues: &CopyIssues,
+        tree: &Tree,
+        opts: DisplayOptions,
+        menu: MenuState,
+        actions: &mut Vec<ViewAction>,
+    ) {
         let total_width = ui.available_width();
         let table_min = LABEL_MIN + COLUMNS.iter().sum::<f32>();
         let left = (total_width * 0.4)
@@ -324,7 +361,7 @@ impl MigrationView {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(left);
-                    self.table(ui, &issues);
+                    self.table(ui, issues);
                 },
             );
             ui.separator();
@@ -334,7 +371,7 @@ impl MigrationView {
                     ui.label(text::GUI_COPY_PICK.get());
                 }
                 Some(issue) => {
-                    let items = issue.items(&issues);
+                    let items = issue.items(issues);
                     ui.label(
                         egui::RichText::new(format!(
                             "{} ({})",
@@ -371,41 +408,39 @@ impl MigrationView {
                 self.excluded = children.iter().copied().collect();
             }
         });
-        egui::ScrollArea::vertical()
-            .id_salt("copy-estimate")
-            .max_height(PICK_LIST_HEIGHT)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                for &id in &children {
-                    let node = tree.get(id);
-                    let mut checked = !self.excluded.contains(&id);
-                    let response = ui
-                        .horizontal(|ui| {
-                            let response =
-                                checkbox(ui, &mut checked, node.name().to_string_lossy());
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.add_space(6.0);
-                                    ui.label(
-                                        egui::RichText::new(format_size(node.logical, opts.units))
-                                            .weak(),
-                                    );
-                                },
-                            );
-                            response
-                        })
-                        .inner;
-                    self.pick_rects.push((id, response.rect));
-                    if response.changed() {
-                        if checked {
-                            self.excluded.remove(&id);
-                        } else {
-                            self.excluded.insert(id);
-                        }
-                    }
+        let shown = if self.all_picks || children.len() <= PICKS + 2 {
+            children.len()
+        } else {
+            PICKS
+        };
+        for &id in &children[..shown] {
+            let node = tree.get(id);
+            let mut checked = !self.excluded.contains(&id);
+            let response = ui
+                .horizontal(|ui| {
+                    let response = checkbox(ui, &mut checked, node.name().to_string_lossy());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(format_size(node.logical, opts.units)).weak());
+                    });
+                    response
+                })
+                .inner;
+            self.pick_rects.push((id, response.rect));
+            if response.changed() {
+                if checked {
+                    self.excluded.remove(&id);
+                } else {
+                    self.excluded.insert(id);
                 }
-            });
+            }
+        }
+        if shown < children.len() {
+            let more = text::GUI_ESTIMATE_MORE.fill(format::count((children.len() - shown) as u64));
+            if icons::plain(ui, more).clicked() {
+                self.all_picks = true;
+            }
+        }
         let chosen = self.chosen(tree);
         ui.add_space(4.0);
         ui.label(format!(
@@ -448,6 +483,7 @@ impl MigrationView {
     fn verification(
         &mut self,
         ui: &mut egui::Ui,
+        view: f32,
         tree: &Tree,
         opts: DisplayOptions,
         scan_options: &ScanOptions,
@@ -559,9 +595,17 @@ impl MigrationView {
         );
         ui.add_space(6.0);
         if check.is_identical() {
-            empty_state(ui, Icon::Check, text::GUI_CHECK_IDENTICAL.get(), None);
+            lower(ui, view, EMPTY_LEAST, |ui| {
+                empty_state(ui, Icon::Check, text::GUI_CHECK_IDENTICAL.get(), None);
+            });
             return;
         }
+        let least = HEADER_HEIGHT + (Mismatch::ALL.len() + 1) as f32 * ROW_HEIGHT;
+        lower(ui, view, least, |ui| self.mismatches(ui, &check, opts));
+    }
+
+    /// Types d'écart à gauche, éléments concernés à droite.
+    fn mismatches(&mut self, ui: &mut egui::Ui, check: &CopyCheck, opts: DisplayOptions) {
         let total_width = ui.available_width();
         let table_min = LABEL_MIN + COLUMNS.iter().sum::<f32>();
         let left = (total_width * 0.4)
@@ -640,6 +684,16 @@ impl MigrationView {
             }
         }
     }
+}
+
+/// Bas d'une page qui défile : la hauteur encore visible sur `view`, au moins `least`.
+fn lower(ui: &mut egui::Ui, view: f32, least: f32, add: impl FnOnce(&mut egui::Ui)) {
+    let used = ui.min_rect().height() + ui.spacing().item_spacing.y + 1.0;
+    let size = Vec2::new(ui.available_width(), (view - used).max(least));
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_min_height(size.y);
+        add(ui);
+    });
 }
 
 /// Ligne d'un type (problème de copie, écart) : icône, libellé et nombre d'éléments, avec

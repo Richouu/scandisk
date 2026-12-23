@@ -131,6 +131,7 @@ pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, text: impl Into<String>) 
         w.fg_stroke = Stroke::new(2.0, Color32::WHITE);
     }
     let response = ui.checkbox(checked, text);
+    follow_focus(&response);
     ui.set_style(before);
     response
 }
@@ -326,6 +327,20 @@ pub fn together<R>(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui
 /// Dernier geste fait au clavier (Tab, flèches) plutôt qu'à la souris.
 fn keyboard_id() -> egui::Id {
     egui::Id::unique("keyboard-navigation")
+}
+
+/// Dans une zone qui défile : l'élément atteint au clavier est amené à l'écran.
+pub fn follow_focus(response: &Response) {
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+}
+
+/// Donne le clavier à `response` et le montre, même après un clic.
+pub fn focus(response: &Response) {
+    response.request_focus();
+    let shown = |data: &mut egui::util::IdTypeMap| data.insert_temp(keyboard_id(), true);
+    response.ctx.data_mut(shown);
 }
 
 /// Cadre autour de l'élément atteint au clavier ; rien après un clic. À appeler une fois

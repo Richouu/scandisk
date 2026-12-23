@@ -1245,6 +1245,7 @@ pub static GUI_COPY_NONE_DETAIL: Tr = Tr::new(
 pub static GUI_ESTIMATE_TITLE: Tr = Tr::new("Durée de la copie", "Copy time");
 pub static GUI_ESTIMATE_ALL: Tr = Tr::new("Tout cocher", "Check all");
 pub static GUI_ESTIMATE_NONE: Tr = Tr::new("Tout décocher", "Uncheck all");
+pub static GUI_ESTIMATE_MORE: Tr = Tr::new("Afficher les {} autres éléments", "Show {} more items");
 pub static GUI_ESTIMATE_SELECTION: Tr = Tr::new("Sélection", "Selection");
 pub static GUI_ESTIMATE_FILES: Tr = Tr::new("fichiers", "files");
 pub static GUI_ESTIMATE_DIRS: Tr = Tr::new("dossiers", "folders");

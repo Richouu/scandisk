@@ -101,8 +101,17 @@ pub fn apply(ctx: &egui::Context) {
 
 /// Voile derrière une fenêtre interne.
 pub fn veil() -> Color32 {
+    veil_of(153)
+}
+
+/// Voile plus léger, derrière la barre latérale ouverte par-dessus le contenu.
+pub fn light_veil() -> Color32 {
+    veil_of(102)
+}
+
+fn veil_of(alpha: u8) -> Color32 {
     let [r, g, b] = NAV_VEIL;
-    Color32::from_rgba_unmultiplied(r, g, b, 153)
+    Color32::from_rgba_unmultiplied(r, g, b, alpha)
 }
 
 /// Facteur de zoom minimal et maximal de l'interface (loupe, Ctrl + molette).

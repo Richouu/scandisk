@@ -54,8 +54,8 @@ use crate::types_view::TypesView;
 use crate::updates::{Choice, Updates};
 use crate::view::{DisplayOptions, MenuState, ReportFormat, TreeView, ViewAction};
 use crate::widgets::{
-    GAP, card, card_at, card_rest, dialog_buttons, elide, elided_label, focus_ring, modal, notice,
-    page_margin,
+    GAP, card, card_at, card_rest, dialog_buttons, elide, elided_label, focus, focus_ring, modal,
+    notice, page_margin,
 };
 use crate::window;
 use scandisk_core::chart::DiskShare;
@@ -1847,7 +1847,7 @@ impl ScanDiskApp {
                     // après un refus tardif : Entrée n'efface rien.
                     let cancel = icons::wide(ui, text::GUI_TRASH_CANCEL.get());
                     if first_frame || ui.memory(|m| m.focused().is_none()) {
-                        cancel.request_focus();
+                        focus(&cancel);
                     }
                     if cancel.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         decision = Some(false);
@@ -1863,7 +1863,7 @@ impl ScanDiskApp {
                 }
                 let cancel = icons::wide(ui, text::GUI_TRASH_CANCEL.get());
                 if ui.memory(|m| m.focused().is_none()) {
-                    cancel.request_focus();
+                    focus(&cancel);
                 }
                 if cancel.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     decision = Some(false);
@@ -5409,6 +5409,7 @@ mod tests {
             h.frame(vec![]);
         }
         let row = h.row_rect("Beta");
+        let selected = h.session().view.selected;
         let shown = |h: &mut Harness| h.text_center("Âge des fichiers").is_some();
         assert!(!shown(&mut h));
         let open = Pos2::new(32.0, 74.0);
@@ -5428,29 +5429,41 @@ mod tests {
         assert!(!shown(&mut h));
         assert!(focused(&h).contains(open), "{:?}", focused(&h));
         h.click(open, PointerButton::Primary);
-        h.click(Pos2::new(500.0, 200.0), PointerButton::Primary);
+        h.click(
+            row.right_center() - Vec2::new(20.0, 0.0),
+            PointerButton::Primary,
+        );
         assert!(!shown(&mut h), "clic ailleurs");
+        assert_eq!(h.session().view.selected, selected, "la ligne dessous");
         h.click(open, PointerButton::Primary);
         let types = h.app.screen_rects[1].1;
         h.click(types.center(), PointerButton::Primary);
         assert_eq!(h.session().tab, Tab::Types);
         assert!(!shown(&mut h), "écran choisi");
 
-        h.size.y = 700.0;
+        // « Actualiser » les lecteurs, au clavier : après les écrans, en défilant.
         h.click(open, PointerButton::Primary);
-        for _ in 0..500 {
-            h.frame(vec![]);
-            if h.app.volumes_rx.is_none() {
+        h.app.volumes_rx = None;
+        h.app.volumes = Some(Vec::new());
+        let (mut reached, mut seen) = (false, Vec::new());
+        for _ in 0..20 {
+            h.key(Key::Tab);
+            for _ in 0..10 {
+                h.frame(vec![]);
+            }
+            let button = focused(&h);
+            let title = h.text_center("Lecteurs");
+            reached = title.is_some_and(|at| button.y_range().contains(at.y));
+            seen.push(button);
+            if reached {
+                assert!(button.right() <= sidebar::WIDTH, "{button:?}");
+                assert!(button.bottom() <= h.size.y, "{button:?}");
                 break;
             }
-            std::thread::sleep(Duration::from_millis(5));
         }
-        h.app.volumes = Some(Vec::new());
-        let drives = h.text_center("Lecteurs").expect("titre des lecteurs");
-        h.click(
-            Pos2::new(sidebar::WIDTH - 26.0, drives.y),
-            PointerButton::Primary,
-        );
+        assert!(reached, "bouton des lecteurs : {seen:?}");
+        assert!(h.app.volumes_rx.is_none(), "pas encore demandé");
+        h.key(Key::Enter);
         let refreshed = h.app.volumes_rx.is_some() || h.app.volumes != Some(Vec::new());
         assert!(refreshed, "lecteurs actualisés");
         assert_eq!(h.app.prefs.sidebar_names, Some(true));
@@ -5491,6 +5504,108 @@ mod tests {
             h.click(bottom, PointerButton::Primary);
             assert!(h.session().chart.show_free, "{size:?} {toggle:?}");
         }
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    fn wheel(h: &mut Harness, pos: Pos2) {
+        h.frame(vec![
+            Event::PointerMoved(pos),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, -60.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        // egui étale le défilement sur plusieurs images.
+        for _ in 0..10 {
+            h.frame(vec![]);
+        }
+    }
+
+    /// Fenêtre basse et six catégories : la dernière s'atteint en défilant, et se choisit.
+    #[test]
+    fn the_last_cleanup_category_is_reached_in_a_low_window() {
+        use scandisk_core::cleanup::{Category, Found};
+        let dir = sample_dir("nettoyage-bas");
+        let mut h = Harness::new(&dir);
+        h.size = Vec2::new(900.0, 420.0);
+        let items = vec![h.id_of("Gamma.txt")];
+        let session = h.app.session.as_mut().expect("session");
+        session.tab = Tab::Cleanup;
+        let categories = [
+            Category::WindowsOld,
+            Category::BrowserCache,
+            Category::RecycleBin,
+            Category::Temp,
+            Category::WindowsUpdate,
+            Category::TeamsCache,
+        ];
+        let found = categories.map(|category| Found {
+            category,
+            items: items.clone(),
+            allocated: 4096,
+            files: 1,
+        });
+        session.cleanup.found = Some(found.to_vec());
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        let first = h.session().cleanup.rows[0].1;
+        for _ in 0..20 {
+            wheel(&mut h, first.center());
+        }
+        let (last, rect) = *h.session().cleanup.rows.last().expect("catégories");
+        assert_eq!(last, Category::TeamsCache);
+        h.click(rect.center(), PointerButton::Primary);
+        assert_eq!(h.session().cleanup.selected, Some(last), "{rect:?}");
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Migration : les huit plus gros éléments, les autres d'un clic, et la page défile jusqu'aux
+    /// problèmes de copie.
+    #[test]
+    fn the_migration_page_scrolls_down_to_the_copy_problems() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("migration-page");
+        for index in 0..27 {
+            fs::create_dir_all(dir.join(format!("dossier-{index}"))).expect("création");
+        }
+        let mut h = Harness::new(&dir);
+        h.size = Vec2::new(900.0, 420.0);
+        let private = h.id_of("dossier-3");
+        let session = h.app.session.as_mut().expect("session");
+        session.lock().mark_unreadable(private);
+        session.tree_changed();
+        session.tab = Tab::Migration;
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        assert_eq!(h.session().migration.pick_rects.len(), 8);
+        let over = h.session().migration.pick_rects[0].1.center();
+        let more = "Afficher les 22 autres éléments";
+        let mut button = None;
+        for _ in 0..20 {
+            button = h.text_center(more).filter(|at| at.y < h.size.y - 60.0);
+            if button.is_some() {
+                break;
+            }
+            wheel(&mut h, over);
+        }
+        h.click(button.expect("bouton"), PointerButton::Primary);
+        assert_eq!(h.session().migration.pick_rects.len(), 30);
+        for _ in 0..60 {
+            let row = h.session().migration.issue_rects[1].1;
+            if row.bottom() < h.size.y - 60.0 {
+                break;
+            }
+            wheel(&mut h, over);
+        }
+        let (issue, rect) = h.session().migration.issue_rects[1];
+        h.click(rect.center(), PointerButton::Primary);
+        assert_eq!(h.session().migration.selected, Some(issue), "{rect:?}");
+        assert_eq!(h.cut_texts(), Vec::<String>::new());
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

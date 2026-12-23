@@ -22,7 +22,7 @@ use crate::fonts::{Weight, Weighted};
 use crate::icons::{self, Icon};
 use crate::palette::Palette;
 use crate::view::{HEADER_HEIGHT, empty_state, sort_arrow};
-use crate::widgets::{FIELD, card, card_rest, dialog_buttons, field, modal, row};
+use crate::widgets::{FIELD, card, card_rest, dialog_buttons, field, focus, modal, row};
 use crate::{actions, format, style};
 
 /// Hauteur d'une ligne : elle contient un bouton.
@@ -955,7 +955,7 @@ fn confirmation(
             }
             let cancel = icons::wide(ui, text::GUI_CANCEL.get());
             if fresh || ui.memory(|m| m.focused().is_none()) {
-                cancel.request_focus();
+                focus(&cancel);
             }
             if cancel.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 decision = Some(false);
