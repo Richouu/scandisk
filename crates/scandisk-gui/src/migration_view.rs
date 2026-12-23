@@ -26,12 +26,14 @@ use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
 use crate::view::{DisplayOptions, MenuState, ROW_HEIGHT, ViewAction, empty_state};
-use crate::widgets::{checkbox, elide, elided_label, whole_on_hover};
+use crate::widgets::{FIELD, checkbox, elide_label, elided_label, row, whole_on_hover};
 
 /// Colonne du nombre d'éléments.
 const COLUMNS: [f32; 1] = [90.0];
 /// Largeur minimale du libellé d'un problème.
 const LABEL_MIN: f32 = 260.0;
+/// Hauteur ajoutée à une ligne par le texte discret sous son libellé.
+const DETAIL_HEIGHT: f32 = 17.0;
 /// Hauteur maximale de la liste des éléments à cocher (environ cinq lignes).
 const PICK_LIST_HEIGHT: f32 = 120.0;
 
@@ -360,12 +362,12 @@ impl MigrationView {
         rates: [CopyRate; 2],
     ) {
         let children = sorted_children(tree, NodeId::ROOT, SizeKind::Logical);
-        ui.horizontal(|ui| {
+        row(ui, FIELD, |ui| {
             ui.label(egui::RichText::new(text::GUI_ESTIMATE_TITLE.get()).semibold());
-            if ui.small_button(text::GUI_ESTIMATE_ALL.get()).clicked() {
+            if icons::plain(ui, text::GUI_ESTIMATE_ALL.get()).clicked() {
                 self.excluded.clear();
             }
-            if ui.small_button(text::GUI_ESTIMATE_NONE.get()).clicked() {
+            if icons::plain(ui, text::GUI_ESTIMATE_NONE.get()).clicked() {
                 self.excluded = children.iter().copied().collect();
             }
         });
@@ -592,6 +594,7 @@ impl MigrationView {
                             count,
                             selected,
                             label_width,
+                            None,
                         );
                         self.mismatch_rects.push((kind, rect));
                         if clicked {
@@ -628,6 +631,7 @@ impl MigrationView {
                 issue.items(issues).len(),
                 selected,
                 label_width,
+                None,
             );
             self.issue_rects.push((issue, rect));
             if clicked && !selected {
@@ -638,7 +642,8 @@ impl MigrationView {
     }
 }
 
-/// Ligne d'un type (problème de copie, écart) : icône, libellé et nombre d'éléments.
+/// Ligne d'un type (problème de copie, écart) : icône, libellé et nombre d'éléments, avec
+/// `detail` en texte discret sous le libellé.
 /// Rend son rectangle et si elle a été cliquée.
 pub(crate) fn kind_row(
     ui: &mut egui::Ui,
@@ -647,9 +652,12 @@ pub(crate) fn kind_row(
     count: usize,
     selected: bool,
     label_width: f32,
+    detail: Option<&str>,
 ) -> (Rect, bool) {
+    let height = ROW_HEIGHT + detail.map_or(0.0, |_| DETAIL_HEIGHT);
     let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), Sense::click());
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    let middle = rect.top() + ROW_HEIGHT / 2.0;
     let visuals = ui.visuals().clone();
     let painter = ui.painter_at(rect);
     row_background(&painter, rect, selected, response.hovered(), &visuals);
@@ -663,27 +671,30 @@ pub(crate) fn kind_row(
     let font = FontId::proportional(style::BODY_SIZE);
     icons::paint(
         &painter,
-        Rect::from_center_size(
-            Pos2::new(rect.left() + 14.0, rect.center().y),
-            Vec2::splat(16.0),
-        ),
+        Rect::from_center_size(Pos2::new(rect.left() + 14.0, middle), Vec2::splat(16.0)),
         icon,
         color,
     );
-    let shown = elide(&painter, label, &font, label_width - 34.0);
+    let shown = elide_label(&painter, label, &font, label_width - 34.0);
     whole_on_hover(&response, &shown, label);
     painter.text(
-        Pos2::new(rect.left() + 30.0, rect.center().y),
+        Pos2::new(rect.left() + 30.0, middle),
         Align2::LEFT_CENTER,
         shown,
         font.clone(),
         color,
     );
+    if let Some(detail) = detail {
+        painter.text(
+            Pos2::new(rect.left() + 30.0, middle + DETAIL_HEIGHT),
+            Align2::LEFT_CENTER,
+            detail,
+            FontId::proportional(style::SMALL_SIZE),
+            visuals.weak_text_color(),
+        );
+    }
     painter.text(
-        Pos2::new(
-            rect.left() + label_width + COLUMNS[0] - 6.0,
-            rect.center().y,
-        ),
+        Pos2::new(rect.left() + label_width + COLUMNS[0] - 6.0, middle),
         Align2::RIGHT_CENTER,
         format::count(count as u64),
         font,

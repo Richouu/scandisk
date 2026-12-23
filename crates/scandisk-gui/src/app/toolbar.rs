@@ -16,8 +16,9 @@ use crate::widgets::{COMFORTABLE, checkbox, elide, page_margin, row};
 
 /// Largeur du menu des réglages.
 const SETTINGS_WIDTH: f32 = 316.0;
+const SETTINGS_MARGIN: f32 = 14.0;
 /// Place gardée sous ce menu.
-const MENU_MARGIN: f32 = 24.0;
+const MENU_MARGIN: f32 = 40.0;
 /// Écart entre le titre et les boutons, et entre les diagrammes et les autres boutons.
 const TITLE_GAP: f32 = 16.0;
 const GROUP_GAP: f32 = 6.0;
@@ -276,7 +277,9 @@ impl ScanDiskApp {
         let response = names.button(ui, Button::Settings, true, Icon::Settings, label);
         // Petite fenêtre ou fort zoom : le menu défile, tous ses réglages restent accessibles.
         let height = ui.ctx().content_rect().bottom() - response.rect.bottom() - MENU_MARGIN;
+        let frame = egui::Frame::menu(ui.style()).inner_margin(SETTINGS_MARGIN);
         egui::Popup::menu(&response)
+            .frame(frame)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .width(SETTINGS_WIDTH)
             .show(|ui| {
@@ -288,7 +291,7 @@ impl ScanDiskApp {
                     .max_height(height)
                     .show(ui, |ui| {
                         ui.set_width(SETTINGS_WIDTH);
-                        section(ui, text::GUI_GROUP_LANGUAGE.get());
+                        section_title(ui, text::GUI_GROUP_LANGUAGE.get());
                         ui.horizontal(|ui| {
                             let chosen = self.prefs.language_choice();
                             for choice in LanguageChoice::ALL {
@@ -495,6 +498,10 @@ impl ScanDiskApp {
 
 /// Titre d'une partie du menu des réglages.
 fn section(ui: &mut egui::Ui, label: &str) {
-    ui.add_space(8.0);
+    ui.add_space(SETTINGS_MARGIN - ui.spacing().item_spacing.y);
+    section_title(ui, label);
+}
+
+fn section_title(ui: &mut egui::Ui, label: &str) {
     ui.label(RichText::new(label).small().weak());
 }

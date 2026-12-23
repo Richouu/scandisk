@@ -391,7 +391,8 @@ impl ScanDiskApp {
         let name_w = (width * 0.48).floor();
         let date_w = 96.0;
         let reveal_w = icons::BUTTON;
-        let folder_w = (width - name_w - date_w - reveal_w - 3.0 * 8.0).max(40.0);
+        let gaps = 3.0 * ui.spacing().item_spacing.x;
+        let folder_w = (width - name_w - date_w - reveal_w - gaps).max(40.0);
         ui.horizontal(|ui| {
             for (title, w) in [
                 (text::GUI_REPORT_COL_NAME.get(), name_w),
@@ -552,7 +553,8 @@ impl ScanDiskApp {
                 };
                 let row = |ui: &mut egui::Ui, name: &str, part: u64, color: Color32| {
                     ui.horizontal(|ui| {
-                        let name_w = ui.available_width() - PREVIEW_BAR - PREVIEW_SIZE - 16.0;
+                        let gaps = 2.0 * ui.spacing().item_spacing.x;
+                        let name_w = ui.available_width() - PREVIEW_BAR - PREVIEW_SIZE - gaps;
                         cell(ui, name_w.max(40.0), left(), |ui| {
                             ui.add(egui::Label::new(name).truncate());
                         });

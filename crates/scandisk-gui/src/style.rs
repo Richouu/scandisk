@@ -71,7 +71,7 @@ pub fn apply(ctx: &egui::Context) {
             v.weak_text_color = Some(palette.muted);
             v.warn_fg_color = palette.warning.ink;
             v.error_fg_color = palette.danger.ink;
-            v.window_stroke = Stroke::new(1.0, palette.line);
+            v.window_stroke = Stroke::new(1.0, palette.menu_line);
             v.popup_shadow = Shadow {
                 offset: [0, 4],
                 blur: 16,

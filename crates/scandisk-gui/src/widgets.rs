@@ -201,6 +201,18 @@ pub fn elide(painter: &Painter, text: &str, font: &FontId, width: f32) -> String
     middle(text, width, &measure).unwrap_or_else(|| start(text, width, &measure))
 }
 
+/// Un libellé, coupé à la fin : son début le fait reconnaître, et il n'a pas d'extension.
+pub fn elide_label(painter: &Painter, text: &str, font: &FontId, width: f32) -> String {
+    label(text, width, measure(painter, font))
+}
+
+fn label(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(text) <= width {
+        return text.to_owned();
+    }
+    start(text, width, measure)
+}
+
 /// Comme `elide`, mais rien si même la fin du nom ne tient pas dans `width`.
 pub fn elide_or_nothing(painter: &Painter, text: &str, font: &FontId, width: f32) -> String {
     middle(text, width, measure(painter, font)).unwrap_or_default()
@@ -348,10 +360,9 @@ pub fn focus_ring(ctx: &egui::Context) {
     } else {
         rect.expand(4.0)
     };
-    let sidebar = response.layer_id == egui::LayerId::background()
-        && ctx
-            .data(|data| data.get_temp::<Rect>(sidebar_id()))
-            .is_some_and(|area| area.contains_rect(rect));
+    let sidebar = ctx
+        .data(|data| data.get_temp::<(egui::LayerId, Rect)>(sidebar_id()))
+        .is_some_and(|(layer, area)| response.layer_id == layer && area.contains_rect(rect));
     let color = if sidebar {
         NAV_FOCUS
     } else {
@@ -370,8 +381,8 @@ fn sidebar_id() -> egui::Id {
     egui::Id::unique("sidebar-area")
 }
 
-pub fn set_sidebar(ctx: &egui::Context, area: Rect) {
-    ctx.data_mut(|data| data.insert_temp(sidebar_id(), area));
+pub fn set_sidebar(ctx: &egui::Context, layer: egui::LayerId, area: Rect) {
+    ctx.data_mut(|data| data.insert_temp(sidebar_id(), (layer, area)));
 }
 
 /// Maj + F10 ou touche Menu.
@@ -407,6 +418,18 @@ mod tests {
         let measure = |text: &str| text.chars().count() as f32;
         let width = width as f32;
         middle(text, width, measure).unwrap_or_else(|| start(text, width, measure))
+    }
+
+    #[test]
+    fn long_labels_keep_their_beginning() {
+        let cut = |width: usize| {
+            label("Images disque et machines", width as f32, |text| {
+                text.chars().count() as f32
+            })
+        };
+        assert_eq!(cut(25), "Images disque et machines");
+        assert_eq!(cut(18), "Images disque et…");
+        assert_eq!(cut(0), "");
     }
 
     #[test]

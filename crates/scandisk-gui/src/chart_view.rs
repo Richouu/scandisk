@@ -212,7 +212,6 @@ impl ChartView {
         self.header(ui, tree, opts, folder, events);
         ui.add_space(4.0);
         self.free_toggle = None;
-        let free_row = if can_show_free { FREE_ROW } else { 0.0 };
 
         // Répartition par type : elle parcourt tout le dossier en tenant l'arbre verrouillé,
         // ce qui ralentirait le scan ; elle attend donc la fin de l'analyse.
@@ -266,6 +265,16 @@ impl ChartView {
             start += sweep;
         }
 
+        // Très peu de hauteur (carte des tailles agrandie) : la case passe à gauche de l'anneau.
+        let margin = |height: f32| HOVER_GROW + (height / 30.0 - 2.0).clamp(0.0, 6.0);
+        let least = 2.0 * (MIN_RADIUS + margin(0.0)) + LEGEND_GAP / 2.0 + FREE_ROW;
+        let beside = can_show_free && area.height() < least;
+        let free_row = if can_show_free && !beside {
+            FREE_ROW
+        } else {
+            0.0
+        };
+
         let labels: Vec<[String; 2]> = self
             .placed
             .iter()
@@ -286,7 +295,7 @@ impl ChartView {
             legend_height
         };
         // Peu de hauteur : l'anneau garde seulement la place de sa part survolée.
-        let margin = HOVER_GROW + ((area.height() - free_row) / 30.0 - 2.0).clamp(0.0, 6.0);
+        let margin = margin(area.height() - free_row);
         let gap = if legend_height < self.legend_row {
             0.0
         } else {
@@ -296,9 +305,16 @@ impl ChartView {
             .min((area.height() - free_row - legend_height - gap) / 2.0 - margin)
             .clamp(MIN_RADIUS, MAX_RADIUS);
         self.center = Pos2::new(area.center().x, area.top() + margin + self.radius);
+        if beside {
+            self.radius = (area.height() / 2.0 - margin).clamp(0.0, MIN_RADIUS);
+            self.center.x = area.right() - margin - self.radius;
+            self.center.y = area.center().y;
+        }
         // Légende : seulement des lignes entières.
         let ring_bottom = self.center.y + self.radius + margin + LEGEND_GAP / 2.0;
-        if can_show_free {
+        if beside {
+            self.free_row(ui, area, area.center().y - FREE_ROW / 2.0);
+        } else if can_show_free {
             self.free_row(ui, area, ring_bottom);
         }
         let legend_top = ring_bottom + free_row;

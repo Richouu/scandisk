@@ -602,6 +602,8 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 - **Couleurs** (`palette.rs`) : le même bleu pour les boutons, la sélection et les graphiques. Le rose de ScanDisk ne sert qu'au logo et à l'icône de la page ouverte. L'orange et le rouge restent réservés aux alertes. Les couleurs des types de fichiers ne changent pas : elles servent aussi dans les rapports.
 - **Polices embarquées** (`fonts/`) : Inter (OFL-1.1), en trois graisses tirées d'un seul fichier variable, et les icônes Phosphor (MIT), qui remplacent celles tracées au `Painter`. Les fichiers sont réduits aux caractères utiles. Les chiffres d'Inter y ont tous la même largeur. Les polices d'egui prennent le relais pour les caractères absents d'Inter. Les textes des licences sont dans `LICENSE.dependencies` ou à côté de la licence de ScanDisk.
 - **Boutons du haut** : quand la place manque, les noms disparaissent un par un (graphique, réglages, rapport, administrateur, analyse) ; l'icône reste, avec le nom au survol. Aucun bouton n'est retiré.
+- **Barre latérale d'une fenêtre très étroite** : sous 700 points (petite fenêtre et zoom au-dessus de 100 %), elle reste réduite et s'ouvre par-dessus le contenu. Échap, un clic ailleurs ou le choix d'un écran la referme. Le choix enregistré pour les fenêtres plus larges ne change pas.
+- **Textes coupés** : un nom de fichier ou un chemin est coupé au milieu, pour garder son extension ; un libellé, comme un type de fichiers, est coupé à la fin.
 
 ## Pistes pour une prochaine version
 

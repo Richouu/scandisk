@@ -13,6 +13,7 @@ This file is shown as is in Settings › What's new: one "##" heading per versio
 - ScanDisk automatically checks GitHub at most once a day for new release announcements. You can turn this off in Settings › New versions.
 - Linux: scanning "/" now includes Btrfs subvolumes mounted under `/` on the same file system, such as `/home`. They used to be left out, so the total was far too small. If `/home` is on a different file system, scan it separately.
 - New look, shared with the other apps in the suite: dark blue sidebar, Inter font, content in cards. Features and shortcuts stay the same.
+- Recycle Bin and trash: if a folder's contents are also accessible through another path, the confirmation says so and recalculates the folder's size. It also warns you when ScanDisk couldn't read the entire folder. A mount point can't be moved to the Recycle Bin or the trash.
 - Home screen: "Choose a folder…" and "Open a scan…" are now on the page. On Linux, your home folder comes first, and "/" is called "Whole system".
 - An item ScanDisk couldn't read shows "—" instead of "0 B", and the summary says "partial total". Click the number of inaccessible items to see the list.
 - Long names are shortened in the middle, so the ending and the extension stay readable. The selected item's path appears at the bottom. The copy button copies the full path, even if it's shortened on screen.

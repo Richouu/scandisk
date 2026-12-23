@@ -19,7 +19,7 @@ use crate::style;
 use crate::view::{
     DisplayOptions, INDENT, MenuState, ROW_HEIGHT, ViewAction, empty_state, percent_bar, triangle,
 };
-use crate::widgets::{FIELD, elide, elided_label, field, row, whole_on_hover};
+use crate::widgets::{FIELD, elide_label, elided_label, field, row, whole_on_hover};
 
 /// Nombre de fichiers listés pour le type sélectionné.
 const FILES_SHOWN: usize = 200;
@@ -31,7 +31,7 @@ const NARROW_COLUMNS: [f32; 3] = [72.0, 98.0, 58.0];
 /// Côté de la pastille de couleur qui porte l'icône d'une catégorie.
 pub(crate) const CHIP: f32 = 20.0;
 /// Largeur du champ de recherche d'un type.
-const SEARCH_WIDTH: f32 = 260.0;
+const SEARCH_WIDTH: f32 = 300.0;
 /// Largeur de la colonne « Type » qui montre les libellés de catégorie complets, et
 /// largeur en dessous de laquelle elle ne descend pas (libellés coupés) quand la liste des
 /// fichiers manque de place (petit écran, à côté de la barre latérale).
@@ -433,7 +433,7 @@ impl TypesView {
             text_x += CHIP + 8.0;
         }
         let room = name_cell.right() - text_x - 4.0;
-        let shown = elide(&painter, &row.label, &font, room);
+        let shown = elide_label(&painter, &row.label, &font, room);
         whole_on_hover(&response, &shown, &row.label);
         name_painter.text(
             Pos2::new(text_x, rect.center().y),

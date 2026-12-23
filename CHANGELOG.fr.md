@@ -13,6 +13,7 @@ puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 - ScanDisk consulte automatiquement GitHub au plus une fois par jour pour signaler les nouvelles versions annoncées. Désactivable dans Réglages › Nouvelles versions.
 - Linux : l'analyse de « / » compte aussi les sous-volumes Btrfs montés sous `/` sur le même système de fichiers, par exemple `/home`. Avant, ils étaient laissés de côté et le total était bien trop petit. Si `/home` est sur un autre système de fichiers, il reste à analyser séparément.
 - Nouvelle présentation, commune aux logiciels de la suite : barre latérale bleu nuit, police Inter, contenu dans des cartes. Les fonctions et les raccourcis restent les mêmes.
+- Corbeille : si le contenu d'un dossier est aussi accessible par un autre chemin, la confirmation le dit et recalcule la taille du dossier. Elle prévient aussi quand ScanDisk n'a pas pu lire tout le dossier. Un point de montage ne peut pas être mis à la corbeille.
 - Accueil : « Choisir un dossier… » et « Ouvrir une analyse… » sont maintenant dans la page. Sous Linux, votre dossier personnel est proposé en premier, et « / » s'appelle « Tout le système ».
 - Un élément que ScanDisk n'a pas pu lire affiche « — » au lieu de « 0 o », et le résumé indique « total partiel ». Un clic sur le nombre d'éléments inaccessibles ouvre leur liste.
 - Les noms longs sont coupés au milieu : la fin et l'extension restent lisibles. Le chemin de l'élément choisi s'affiche en bas. Le bouton le copie en entier, même s'il est tronqué à l'écran.

@@ -352,6 +352,10 @@ pub struct ScanDiskApp {
     persist_prefs: bool,
     /// Les préférences ont changé depuis cet instant et ne sont pas encore écrites.
     prefs_dirty_since: Option<Instant>,
+    /// Barre latérale ouverte par-dessus le contenu d'une fenêtre étroite.
+    sidebar_over: bool,
+    /// Elle vient de s'ouvrir ou de se fermer : son bouton reçoit le clavier.
+    sidebar_moved: bool,
     /// Export en cours dans un autre thread : chemin écrit ou message d'erreur.
     /// Fichier écrit, ou fichier et cause de l'échec : le message est composé à la
     /// réception, dans la langue de ce moment.
@@ -460,6 +464,8 @@ impl ScanDiskApp {
             prefs_dirty_since: None,
             export_rx: None,
             auto_compare: None,
+            sidebar_over: false,
+            sidebar_moved: false,
             auto_verify: None,
             export_listing,
             export_selection: false,
@@ -5390,6 +5396,104 @@ mod tests {
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
+    /// Plus petite fenêtre au zoom 125 % : la barre s'ouvre par-dessus le contenu, avec les
+    /// noms et l'actualisation des lecteurs, sans changer le choix enregistré.
+    #[test]
+    fn the_sidebar_opens_above_a_very_narrow_window() {
+        let _fr = scandisk_core::lang::scoped(scandisk_core::lang::Lang::Fr);
+        let dir = sample_dir("barre-dessus");
+        let mut h = Harness::new(&dir);
+        h.size = Vec2::new(608.0, 336.0);
+        h.app.prefs.sidebar_names = Some(true);
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        let row = h.row_rect("Beta");
+        let shown = |h: &mut Harness| h.text_center("Âge des fichiers").is_some();
+        assert!(!shown(&mut h));
+        let open = Pos2::new(32.0, 74.0);
+        h.click(open, PointerButton::Primary);
+        assert!(shown(&mut h));
+        assert_eq!(h.row_rect("Beta"), row, "le contenu ne bouge pas");
+        assert_eq!(h.cut_texts(), Vec::<String>::new());
+        // Le clavier la suit : Tab passe de son bouton à « Analyser un dossier… ».
+        let focused = |h: &Harness| {
+            let id = h.ctx.memory(egui::Memory::focused).expect("clavier");
+            h.ctx.read_response(id).expect("élément").rect
+        };
+        h.key(Key::Tab);
+        let pick = h.text_rect("Analyser un dossier…").expect("bouton");
+        assert!(focused(&h).contains_rect(pick), "{:?}", focused(&h));
+        h.key(Key::Escape);
+        assert!(!shown(&mut h));
+        assert!(focused(&h).contains(open), "{:?}", focused(&h));
+        h.click(open, PointerButton::Primary);
+        h.click(Pos2::new(500.0, 200.0), PointerButton::Primary);
+        assert!(!shown(&mut h), "clic ailleurs");
+        h.click(open, PointerButton::Primary);
+        let types = h.app.screen_rects[1].1;
+        h.click(types.center(), PointerButton::Primary);
+        assert_eq!(h.session().tab, Tab::Types);
+        assert!(!shown(&mut h), "écran choisi");
+
+        h.size.y = 700.0;
+        h.click(open, PointerButton::Primary);
+        for _ in 0..500 {
+            h.frame(vec![]);
+            if h.app.volumes_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        h.app.volumes = Some(Vec::new());
+        let drives = h.text_center("Lecteurs").expect("titre des lecteurs");
+        h.click(
+            Pos2::new(sidebar::WIDTH - 26.0, drives.y),
+            PointerButton::Primary,
+        );
+        let refreshed = h.app.volumes_rx.is_some() || h.app.volumes != Some(Vec::new());
+        assert!(refreshed, "lecteurs actualisés");
+        assert_eq!(h.app.prefs.sidebar_names, Some(true));
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Carte des tailles agrandie au maximum : « Tout le lecteur » reste dans le graphique et
+    /// répond au clic.
+    #[test]
+    fn the_whole_drive_box_answers_above_a_large_size_map() {
+        let dir = sample_dir("lecteur-carte");
+        let mut h = Harness::new(&dir);
+        for size in [[900.0, 420.0], [1100.0, 700.0], [760.0, 420.0]] {
+            h.size = size.into();
+            let session = h.app.session.as_mut().expect("session");
+            session.disk = Some(DiskInfo {
+                mount: dir.clone(),
+                space: platform::Space {
+                    total: 1_000_000,
+                    free: 400_000,
+                },
+                whole: true,
+                network: false,
+            });
+            session.show_treemap = true;
+            session.treemap_ratio = 0.85;
+            session.chart.show_free = true;
+            for _ in 0..3 {
+                h.frame(vec![]);
+            }
+            let chart = &h.session().chart;
+            let toggle = chart.free_toggle.expect("case « Tout le lecteur »");
+            let ring = Rect::from_center_size(chart.center, Vec2::splat(2.0 * chart.radius));
+            assert!(!ring.intersects(toggle), "{size:?} {ring:?} {toggle:?}");
+            h.click(toggle.center(), PointerButton::Primary);
+            assert!(!h.session().chart.show_free, "{size:?} {toggle:?}");
+            let bottom = Pos2::new(toggle.left() + 8.0, toggle.bottom() - 1.0);
+            h.click(bottom, PointerButton::Primary);
+            assert!(h.session().chart.show_free, "{size:?} {toggle:?}");
+        }
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
     /// Accueil sous Linux : le dossier personnel d'abord, son bouton a le clavier, et « / »
     /// s'appelle « Tout le système », avec son chemin dessous.
     #[test]
@@ -5510,6 +5614,13 @@ mod tests {
         h.app.handle_action(&ctx, ViewAction::CopyPath(private));
         let copied = h.app.message.as_ref().map(|m| m.text.clone());
         assert!(copied.is_some_and(|text| text.ends_with(&path)));
+        // Dans une liste de fichiers aussi, sa taille n'est pas zéro.
+        h.app.session.as_mut().expect("session").tab = Tab::Migration;
+        h.size.y = 1000.0;
+        h.frame(vec![]);
+        let texts = h.shown_texts();
+        assert!(texts.iter().any(|t| t == "prive"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "—"), "{texts:?}");
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 
@@ -5605,6 +5716,7 @@ mod tests {
                 Tab::Duplicates,
                 Tab::Migration,
                 Tab::Cleanup,
+                Tab::Reports,
             ] {
                 h.app.session.as_mut().expect("session").tab = tab;
                 for _ in 0..4 {

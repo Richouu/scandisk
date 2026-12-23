@@ -10,7 +10,9 @@ use crate::fonts::Weight;
 use crate::format;
 use crate::icons::{self, Icon};
 use crate::style;
-use crate::view::{DisplayOptions, HEADER_HEIGHT, MenuState, ROW_HEIGHT, ViewAction, context_menu};
+use crate::view::{
+    DisplayOptions, HEADER_HEIGHT, MenuState, ROW_HEIGHT, UNKNOWN, ViewAction, context_menu, unread,
+};
 use crate::widgets::{elide, item_menu};
 
 /// Largeurs des colonnes : taille (ou taille allouée, selon le réglage) et date ; le nom
@@ -107,7 +109,11 @@ impl FileList {
                 Pos2::new(name_cell.left() + 16.0, rect.center().y),
                 Vec2::splat(icons::SIZE),
             ),
-            Icon::File,
+            if node.is_dir() {
+                Icon::Folder
+            } else {
+                Icon::File
+            },
             visuals.weak_text_color(),
         );
         let name = name_painter.text(
@@ -149,8 +155,10 @@ impl FileList {
             ),
             format::relative_date(node.modified_secs(), now_secs()),
         ];
+        let unread = unread(tree, id);
         let mut x = name_cell.right();
         for (i, value) in values.iter().enumerate() {
+            let value = if unread { UNKNOWN } else { value.as_str() };
             let cell = Rect::from_min_size(
                 Pos2::new(x, rect.top()),
                 Vec2::new(widths[i + 1], rect.height()),

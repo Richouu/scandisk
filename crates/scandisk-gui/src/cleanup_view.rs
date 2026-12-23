@@ -213,18 +213,14 @@ impl CleanupView {
         ui.spacing_mut().item_spacing.y = 0.0;
         for entry in found {
             let selected = self.selected == Some(entry.category);
-            let label = format!(
-                "{} · {}",
-                entry.category.label(),
-                format_size(entry.allocated, opts.units)
-            );
             let (rect, clicked) = kind_row(
                 ui,
                 icon(entry.category),
-                &label,
+                entry.category.label(),
                 entry.items.len(),
                 selected,
                 label_width,
+                Some(&format_size(entry.allocated, opts.units)),
             );
             self.rows.push((entry.category, rect));
             if clicked && !selected {

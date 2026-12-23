@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Frame, Margin, Painter, Rect, Role, Sense, Stroke, StrokeKind,
-    Vec2, WidgetInfo, pos2,
+    self, Align2, Color32, FontId, Frame, Key, Margin, Modifiers, Painter, Rect, Role, Sense,
+    Stroke, StrokeKind, Vec2, WidgetInfo, pos2,
 };
 use scandisk_core::health::{Health, Verdict};
 use scandisk_core::platform::Volume;
@@ -31,17 +31,23 @@ use crate::widgets::{SMALL, elide, gauge, set_sidebar};
 pub(super) const WIDTH: f32 = 204.0;
 pub(super) const COMPACT_WIDTH: f32 = 64.0;
 const COMPACT_BELOW: f32 = SMALL;
-/// Plus étroite encore, elle n'a pas la place de s'ouvrir.
+/// Plus étroite encore, elle s'ouvre par-dessus le contenu.
 const OPENS_FROM: f32 = 700.0;
 
 /// Largeur de la barre latérale pour une fenêtre de largeur `window` ; `names` : choix fait
-/// avec le bouton de la barre, qui passe avant la largeur tant que la barre peut s'ouvrir.
+/// avec le bouton de la barre, qui passe avant la largeur tant que le contenu garde sa place.
 pub(super) fn width(window: f32, names: Option<bool>) -> f32 {
     if window >= OPENS_FROM && names.unwrap_or(window >= COMPACT_BELOW) {
         WIDTH
     } else {
         COMPACT_WIDTH
     }
+}
+
+/// Place de la barre ouverte par-dessus le contenu.
+fn above(ctx: &egui::Context) -> Rect {
+    let screen = ctx.content_rect();
+    Rect::from_min_size(screen.min, Vec2::new(WIDTH, screen.height()))
 }
 
 /// La barre latérale est réduite aux icônes (libellés au survol).
@@ -473,16 +479,59 @@ impl ScanDiskApp {
     /// Barre latérale à gauche de la fenêtre.
     pub(super) fn sidebar_panel(&mut self, ui: &mut egui::Ui) {
         let nav = Palette::of(ui).nav;
+        let frame = Frame::new().fill(nav).inner_margin(Margin {
+            left: SIDE as i8,
+            ..Margin::ZERO
+        });
+        self.sidebar_over &= ui.available_width() < OPENS_FROM;
+        let above = above(ui.ctx());
+        if self.sidebar_over {
+            self.close_sidebar(ui.ctx(), above);
+        }
         let panel = egui::Panel::left("sidebar")
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(nav).inner_margin(Margin {
-                left: SIDE as i8,
-                ..Margin::ZERO
-            }))
+            .frame(frame)
             .exact_size(width(ui.available_width(), self.prefs.sidebar_names));
-        let response = panel.show(ui, |ui| self.sidebar(ui)).response;
-        set_sidebar(ui.ctx(), response.rect);
+        if self.sidebar_over {
+            panel.show(ui, |_| ());
+            self.sidebar_above(ui.ctx(), frame, above);
+        } else {
+            let response = panel.show(ui, |ui| self.sidebar(ui)).response;
+            set_sidebar(ui.ctx(), response.layer_id, response.rect);
+        }
+    }
+
+    /// Échap ou un clic ailleurs referme la barre ouverte par-dessus le contenu ; le choix
+    /// d'un écran aussi.
+    fn close_sidebar(&mut self, ctx: &egui::Context, rect: Rect) {
+        let escape = !self.dialog_open(ctx)
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+        let elsewhere = ctx.input(|input| {
+            let pos = input.pointer.interact_pos();
+            input.pointer.any_pressed() && pos.is_some_and(|pos| !rect.contains(pos))
+        });
+        if escape || elsewhere {
+            self.sidebar_over = false;
+            self.sidebar_moved = escape;
+        }
+    }
+
+    /// Barre ouverte par-dessus le contenu d'une fenêtre étroite.
+    fn sidebar_above(&mut self, ctx: &egui::Context, frame: Frame, rect: Rect) {
+        let area = egui::Area::new(egui::Id::unique("sidebar-over"))
+            .order(egui::Order::Middle)
+            .fixed_pos(rect.min)
+            .show(ctx, |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                    let frame = frame.shadow(ui.visuals().popup_shadow);
+                    frame.show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        self.sidebar(ui);
+                    });
+                });
+            });
+        set_sidebar(ctx, area.response.layer_id, rect);
     }
 
     /// Dessine la barre latérale et exécute l'action choisie.
@@ -520,23 +569,29 @@ impl ScanDiskApp {
     fn sidebar_top(&mut self, ui: &mut egui::Ui, busy: bool) {
         let compact = compact(ui);
         let size = Vec2::new(ui.available_width(), LOGO);
+        let moved = std::mem::take(&mut self.sidebar_moved);
+        let follow = |button: egui::Response| {
+            if moved {
+                button.request_focus();
+            }
+            button.clicked()
+        };
         let mut toggled = false;
         if compact {
             ui.add_space(17.0);
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             logo(ui, Rect::from_center_size(rect.center(), Vec2::splat(LOGO)));
             ui.add_space(10.0);
-            if ui.ctx().content_rect().width() >= OPENS_FROM {
-                let label = text::GUI_SIDE_EXPAND.get();
-                toggled = item(ui, State::Plain, true, Icon::Sidebar, label).clicked();
-            }
+            let label = text::GUI_SIDE_EXPAND.get();
+            toggled = follow(item(ui, State::Plain, true, Icon::Sidebar, label));
             ui.add_space(1.0);
         } else {
             ui.add_space(20.0);
             let layout = egui::Layout::right_to_left(egui::Align::Center);
             ui.allocate_ui_with_layout(size, layout, |ui| {
                 ui.set_min_height(size.y);
-                toggled = small_button(ui, Icon::Sidebar, text::GUI_SIDE_COLLAPSE.get()).clicked();
+                let label = text::GUI_SIDE_COLLAPSE.get();
+                toggled = follow(small_button(ui, Icon::Sidebar, label));
                 let left = ui.max_rect().left() + 8.0;
                 let middle = ui.max_rect().center().y;
                 let place =
@@ -555,7 +610,10 @@ impl ScanDiskApp {
         if pick_button(ui, !busy).clicked() {
             self.pick_folder();
         }
-        if toggled {
+        if toggled && ui.ctx().content_rect().width() < OPENS_FROM {
+            self.sidebar_over = compact;
+            self.sidebar_moved = true;
+        } else if toggled {
             self.prefs.sidebar_names = Some(compact);
             self.prefs_dirty_since
                 .get_or_insert_with(std::time::Instant::now);
@@ -580,6 +638,7 @@ impl ScanDiskApp {
             .clicked()
         {
             self.programs.open = false;
+            self.sidebar_over = false;
         }
         let current = self.session.as_ref().map(|s| s.tab);
         let has_changes = self
@@ -603,6 +662,7 @@ impl ScanDiskApp {
                     session.tab = tab;
                 }
                 self.programs.open = false;
+                self.sidebar_over = false;
             }
         }
         if self.programs_available
@@ -616,6 +676,7 @@ impl ScanDiskApp {
             .clicked()
         {
             self.programs.open = true;
+            self.sidebar_over = false;
         }
     }
 
