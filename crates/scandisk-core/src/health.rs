@@ -120,6 +120,8 @@ pub enum Unavailable {
     Unsupported,
     /// smartctl n'a pas répondu dans le délai (disque ou pont USB qui ne répond plus).
     NoAnswer,
+    /// Volume sur plusieurs disques dont un est absent ou n'a pas pu être identifié.
+    MissingDisk,
     /// Pas de disque derrière le dossier : partage réseau, système de fichiers virtuel
     /// (tmpfs, FUSE). La barre latérale n'affiche alors rien.
     NotADisk,
@@ -137,6 +139,7 @@ impl Unavailable {
             Unavailable::Asleep => text::HEALTH_ASLEEP.get(),
             Unavailable::Unsupported => text::HEALTH_UNSUPPORTED.get(),
             Unavailable::NoAnswer => text::HEALTH_NO_ANSWER.get(),
+            Unavailable::MissingDisk => text::HEALTH_MISSING_DISK.get(),
             Unavailable::NotADisk => text::HEALTH_NOT_A_DISK.get(),
         }
     }

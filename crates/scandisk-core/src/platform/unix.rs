@@ -563,18 +563,13 @@ pub fn disk_health(path: &Path) -> Health {
         .and_then(|dev| Some(dev.file_name()?.to_str()?.to_owned()))
         .ok_or(Unavailable::NotADisk)?;
     let sys = Path::new("/sys/class/block");
-    let mut disks = BTreeSet::new();
-    for member in btrfs_members(Path::new("/sys/fs/btrfs"), &name) {
-        physical_disks(sys, &member, 0, &mut disks);
-    }
-    if disks.is_empty() {
-        return Err(Unavailable::NotADisk);
-    }
+    let disks = disks_behind(sys, Path::new("/sys/fs/btrfs"), &name);
+    let hidden = disks.hidden()?;
     let udisks = Udisks::open();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() as i64);
-    health::worst(disks.into_iter().map(|name| {
+    let read = disks.found.into_iter().map(|name| {
         let describe = |file: &str| {
             std::fs::read_to_string(sys.join(&name).join("device").join(file)).unwrap_or_default()
         };
@@ -589,7 +584,8 @@ pub fn disk_health(path: &Path) -> Health {
             Err(_) => Answer::NoSmart,
         };
         first_proof(answer, || smartctl_health(&disk.name))
-    }))
+    });
+    health::worst(read.chain(hidden.map(Err)))
 }
 
 /// UDisks2 d'abord, smartctl s'il ne sait rien. Sans aucun des deux, la raison donnée est
@@ -651,14 +647,59 @@ fn output_within(mut command: Command, limit: Duration) -> std::io::Result<Optio
     Ok(Some(reader.and_then(|r| r.join().ok()).unwrap_or_default()))
 }
 
-/// Périphériques d'un système de fichiers btrfs (`btrfs` : `/sys/fs/btrfs`) dont `name` fait
-/// partie ; `name` seul pour les autres systèmes de fichiers.
-fn btrfs_members(btrfs: &Path, name: &str) -> Vec<String> {
-    names_in(btrfs)
+/// Disques d'un volume, et ce qui manque pour les connaître tous.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Disks {
+    found: BTreeSet<String>,
+    /// Une partie du volume n'est pas un disque (boucle, zram).
+    not_a_disk: bool,
+    /// Un membre est absent (RAID dégradé) ou introuvable.
+    missing: bool,
+}
+
+impl Disks {
+    /// Raison à ajouter à la santé des disques trouvés quand il en manque : ceux qui restent
+    /// ne prouvent rien pour le volume entier. `Err` : aucun disque à lire.
+    fn hidden(&self) -> Result<Option<Unavailable>, Unavailable> {
+        match (self.found.is_empty(), self.missing, self.not_a_disk) {
+            (true, false, _) => Err(Unavailable::NotADisk),
+            (true, true, _) => Err(Unavailable::MissingDisk),
+            (false, false, false) => Ok(None),
+            (false, _, _) => Ok(Some(Unavailable::MissingDisk)),
+        }
+    }
+}
+
+/// Disques entiers derrière le périphérique `name` (`sys` : `/sys/class/block`, `btrfs` :
+/// `/sys/fs/btrfs`).
+fn disks_behind(sys: &Path, btrfs: &Path, name: &str) -> Disks {
+    let mut disks = Disks::default();
+    let volume = names_in(btrfs)
         .into_iter()
-        .map(|id| names_in(&btrfs.join(id).join("devices")))
-        .find(|members| members.iter().any(|member| member == name))
-        .unwrap_or_else(|| vec![name.to_owned()])
+        .map(|id| btrfs.join(id))
+        .find(|volume| volume.join("devices").join(name).exists());
+    let Some(volume) = volume else {
+        physical_disks(sys, name, 0, &mut disks);
+        return disks;
+    };
+    let members = names_in(&volume.join("devices"));
+    let known = names_in(&volume.join("devinfo"));
+    disks.missing = known.len() > members.len()
+        || known
+            .iter()
+            .any(|id| counter(&volume.join("devinfo").join(id).join("missing")) > 0);
+    for member in members {
+        physical_disks(sys, &member, 0, &mut disks);
+    }
+    disks
+}
+
+/// Nombre écrit dans un fichier de sysfs ; 0 si le fichier n'existe pas.
+fn counter(file: &Path) -> u64 {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(0)
 }
 
 fn names_in(dir: &Path) -> Vec<String> {
@@ -672,25 +713,30 @@ fn names_in(dir: &Path) -> Vec<String> {
 
 /// Tous les disques entiers sous un périphérique bloc : un RAID logiciel ou un volume LVM en
 /// a souvent plusieurs.
-fn physical_disks(sys: &Path, name: &str, depth: usize, found: &mut BTreeSet<String>) {
-    if depth > 8 {
+fn physical_disks(sys: &Path, name: &str, depth: usize, disks: &mut Disks) {
+    let entry = sys.join(name);
+    if depth > 8 || !entry.exists() {
+        disks.missing = true;
         return;
     }
-    let entry = sys.join(name);
+    disks.missing |= counter(&entry.join("md/degraded")) > 0;
     let slaves = names_in(&entry.join("slaves"));
     if !slaves.is_empty() {
         for slave in slaves {
-            physical_disks(sys, &slave, depth + 1, found);
+            physical_disks(sys, &slave, depth + 1, disks);
         }
     } else if entry.join("partition").exists() {
         let parent = std::fs::canonicalize(&entry)
             .ok()
             .and_then(|path| Some(path.parent()?.file_name()?.to_str()?.to_owned()));
-        if let Some(parent) = parent {
-            physical_disks(sys, &parent, depth + 1, found);
+        match parent {
+            Some(parent) => physical_disks(sys, &parent, depth + 1, disks),
+            None => disks.missing = true,
         }
     } else if let Some(disk) = whole_disk(sys, name) {
-        found.insert(disk);
+        disks.found.insert(disk);
+    } else {
+        disks.not_a_disk = true;
     }
 }
 
@@ -1727,30 +1773,60 @@ mod tests {
         add("dm-1", &["dm-0"]);
         add("dm-0", &["sdb1"]);
         add("loop0", &[]);
-        let disks = |name: &str| {
-            let mut found = BTreeSet::new();
-            physical_disks(&class, name, 0, &mut found);
-            found.into_iter().collect::<Vec<_>>()
-        };
-        assert_eq!(disks("sda1"), ["sda"]);
-        assert_eq!(disks("md0"), ["sda", "sdb"]);
-        assert_eq!(disks("md0p1"), ["sda", "sdb"]);
-        assert_eq!(disks("dm-1"), ["sdb"]);
-        assert!(disks("loop0").is_empty());
-        assert!(disks("sdz").is_empty());
-
         let btrfs = root.join("btrfs");
-        for (id, devices) in [("un", vec!["sda1", "dm-1"]), ("deux", vec!["sdc1"])] {
+        let disks = |name: &str| {
+            let disks = disks_behind(&class, &btrfs, name);
+            let hidden = disks.hidden();
+            (disks.found.into_iter().collect::<Vec<_>>(), hidden)
+        };
+        let one = |disk: &str| (vec![disk.to_owned()], Ok(None));
+        let both = || (vec!["sda".to_owned(), "sdb".to_owned()], Ok(None));
+        assert_eq!(disks("sda1"), one("sda"));
+        assert_eq!(disks("md0"), both());
+        assert_eq!(disks("md0p1"), both());
+        assert_eq!(disks("dm-1"), one("sdb"));
+        assert_eq!(disks("loop0"), (vec![], Err(Unavailable::NotADisk)));
+        assert_eq!(disks("sdz"), (vec![], Err(Unavailable::MissingDisk)));
+
+        // Membre absent, inconnu ou virtuel : le disque restant ne prouve rien pour le volume.
+        let partial = || (vec!["sda".to_owned()], Ok(Some(Unavailable::MissingDisk)));
+        add("md1", &["sda1", "sdz1"]);
+        assert_eq!(disks("md1"), partial(), "membre introuvable");
+        add("md2", &["sda1", "loop0"]);
+        assert_eq!(disks("md2"), partial(), "membre virtuel");
+        let degraded = add("md3", &["sda1"]).join("md");
+        std::fs::create_dir_all(&degraded).unwrap();
+        std::fs::write(degraded.join("degraded"), "0\n").unwrap();
+        assert_eq!(disks("md3"), one("sda"));
+        std::fs::write(degraded.join("degraded"), "1\n").unwrap();
+        assert_eq!(disks("md3"), partial(), "RAID dégradé");
+
+        for (id, devices) in [("un", vec!["sda1", "dm-1"]), ("deux", vec!["sda2"])] {
             for device in devices {
                 std::fs::create_dir_all(btrfs.join(id).join("devices").join(device)).unwrap();
             }
         }
         std::fs::create_dir_all(btrfs.join("features")).unwrap();
-        let mut members = btrfs_members(&btrfs, "dm-1");
-        members.sort();
-        assert_eq!(members, ["dm-1", "sda1"]);
-        assert_eq!(btrfs_members(&btrfs, "sdd1"), ["sdd1"]);
-        assert_eq!(btrfs_members(&root.join("absent"), "sda1"), ["sda1"]);
+        std::fs::write(add("sda/sda2", &[]).join("partition"), "2").unwrap();
+        assert_eq!(disks("dm-1"), both(), "btrfs sur deux disques");
+        assert_eq!(disks("sda2"), one("sda"));
+        let info = btrfs.join("deux/devinfo");
+        std::fs::create_dir_all(info.join("1")).unwrap();
+        std::fs::write(info.join("1/missing"), "0\n").unwrap();
+        assert_eq!(disks("sda2"), one("sda"));
+        std::fs::create_dir_all(info.join("2")).unwrap();
+        assert_eq!(
+            disks("sda2"),
+            partial(),
+            "deux membres connus, un seul présent"
+        );
+        std::fs::create_dir_all(btrfs.join("deux/devices/sdb1")).unwrap();
+        std::fs::write(info.join("2/missing"), "1\n").unwrap();
+        assert_eq!(
+            disks("sda2"),
+            (both().0, Ok(Some(Unavailable::MissingDisk))),
+            "membre annoncé absent"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 

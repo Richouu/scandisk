@@ -160,15 +160,24 @@ fn find_drive<'a>(
                 .iter()
                 .find(|(path, _)| path.as_str() == drive.as_str())
         });
-    if linked.is_some() {
-        return linked;
-    }
-    if disk.serial.trim().is_empty() {
-        return None;
-    }
     let same = |properties: &Properties, name: &str, expected: &str| {
         get::<&str>(properties, name).is_some_and(|value| words(value).eq(words(expected)))
     };
+    let blank = |text: &str| words(text).next().is_none();
+    if let Some((_, interfaces)) = linked {
+        // Nom de périphérique repris entre-temps par un autre disque. Un boîtier USB peut
+        // donner son propre numéro de série au noyau : pas de comparaison dans ce cas.
+        let another = interfaces.get(DRIVE).is_some_and(|drive| {
+            get::<&str>(drive, "ConnectionBus") != Some("usb")
+                && !blank(&disk.serial)
+                && get::<&str>(drive, "Serial").is_some_and(|serial| !blank(serial))
+                && !same(drive, "Serial", &disk.serial)
+        });
+        return if another { None } else { linked };
+    }
+    if blank(&disk.serial) || blank(&disk.model) {
+        return None;
+    }
     let mut twins = objects.iter().filter(|(_, interfaces)| {
         interfaces.get(DRIVE).is_some_and(|drive| {
             same(drive, "Serial", &disk.serial) && same(drive, "Model", &disk.model)
@@ -210,9 +219,6 @@ fn from_ata(model: &str, ata: &Properties, table: &[RawAttribute], now: i64) -> 
         return Answer::NoSmart;
     };
     let counted = get::<i64>(ata, "SmartNumBadSectors").and_then(|n| u64::try_from(n).ok());
-    if table.is_empty() && counted.is_none() && !failing {
-        return Answer::NoSmart;
-    }
     // Heures et température : UDisks2 les donne à part, dans une unité connue.
     let attributes: Vec<AtaAttribute> = table
         .iter()
@@ -225,6 +231,9 @@ fn from_ata(model: &str, ata: &Properties, table: &[RawAttribute], now: i64) -> 
             })
         })
         .collect();
+    if attributes.is_empty() && counted.is_none() && !failing {
+        return Answer::NoSmart;
+    }
     let read = health::from_ata(model, &attributes, failing);
     Answer::Read(Ok(DiskHealth {
         hours: get::<u64>(ata, "SmartPowerOnSeconds")
@@ -409,6 +418,17 @@ mod tests {
         let mut silent = ata(NOW);
         silent.insert("SmartNumBadSectors".into(), (-1i64).into());
         assert_eq!(from_ata("", &silent, &[], NOW), Answer::NoSmart);
+        // Table présente, mais dont aucune valeur n'est lisible.
+        assert_eq!(
+            from_ata("", &silent, &[attribute(5, 100, -1)], NOW),
+            Answer::NoSmart
+        );
+        silent.insert("SmartFailing".into(), true.into());
+        assert_eq!(
+            read(from_ata("", &silent, &[attribute(5, 100, -1)], NOW)).verdict,
+            Verdict::Failing,
+            "une défaillance annoncée n'est jamais cachée"
+        );
         for missing in ["SmartFailing", "SmartEnabled", "SmartUpdated"] {
             let mut partial = ata(NOW);
             partial.remove(missing);
@@ -500,6 +520,26 @@ mod tests {
             None
         );
         assert_eq!(found(&objects, &disk("nvme1n1", "AUTRE", "N2")), None);
+        // Même nom de périphérique, mais un autre disque depuis.
+        assert_eq!(found(&objects, &disk("sda", "SSD", "S2")), None);
+        assert_eq!(
+            found(&objects, &disk("sda", "SSD", " S1 ")).as_deref(),
+            Some("/d/ssd")
+        );
+        let mut usb = drive("SSD", "S1");
+        usb.get_mut(DRIVE).unwrap().insert(
+            "ConnectionBus".into(),
+            Value::from("usb").try_to_owned().unwrap(),
+        );
+        objects.insert(path("/d/ssd"), usb);
+        assert_eq!(
+            found(&objects, &disk("sda", "SSD", "BOITIER")).as_deref(),
+            Some("/d/ssd")
+        );
+        // Identifiants vides une fois normalisés.
+        objects.insert(path("/d/vide"), drive("", "___"));
+        assert_eq!(found(&objects, &disk("nvme1n1", "", "_ _")), None);
+        assert_eq!(found(&objects, &disk("nvme1n1", "", "N2")), None);
         // Deux disques qui se disent identiques : aucun n'est choisi au hasard.
         objects.insert(path("/d/trois"), drive("NVME EXEMPLE 1T", "N2"));
         assert_eq!(found(&objects, &second), None);

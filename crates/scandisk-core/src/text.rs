@@ -1898,6 +1898,10 @@ pub static HEALTH_NO_ANSWER: Tr = Tr::new(
     "le disque n'a pas répondu en 10 s (smartctl arrêté)",
     "the disk did not answer within 10 s (smartctl stopped)",
 );
+pub static HEALTH_MISSING_DISK: Tr = Tr::new(
+    "un des disques de ce volume est absent ou n'a pas pu être identifié",
+    "one of this volume's disks is missing or couldn't be identified",
+);
 pub static HEALTH_NOT_A_DISK: Tr = Tr::new(
     "pas de disque physique derrière ce dossier (partage réseau, système de fichiers virtuel)",
     "no physical disk behind this folder (network share, virtual file system)",
