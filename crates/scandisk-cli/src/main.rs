@@ -24,7 +24,7 @@ use scandisk_core::export::{self, ExportMeta, flag_labels};
 use scandisk_core::filter::{DateFilter, FileFilter, NamePattern, age_stats, now_secs, search};
 use scandisk_core::pdf_report::write_pdf;
 use scandisk_core::report::{Listing, ReportInput, write_html};
-use scandisk_core::sides::Places;
+use scandisk_core::sides::{Places, Side};
 use scandisk_core::snapshot::{self, SnapshotMeta};
 use scandisk_core::units::{decimal_point, format_delta, format_percent, parse_size};
 use scandisk_core::{
@@ -827,9 +827,23 @@ fn print_duplicates(
     if show {
         eprint!("\r\x1b[2K");
     }
+    write_duplicates(out, tree, &report, args.top, view, start.elapsed())?;
+    Ok(report)
+}
+
+/// Fichiers personnels d'abord, puis les copies des programmes, avec les mêmes totaux que
+/// l'écran Doublons et les rapports.
+fn write_duplicates(
+    out: &mut impl Write,
+    tree: &Tree,
+    report: &DuplicateReport,
+    top: usize,
+    view: &View,
+    elapsed: Duration,
+) -> io::Result<()> {
     writeln!(
         out,
-        "\n{}{COLON}{} {}, {} {} ({} {}, {} {}{SEMICOLON}{} s)",
+        "\n{}{COLON}{} {} ({} {}, {} {}{SEMICOLON}{} s)",
         text::CLI_DUP_TITLE.get(),
         report.groups.len(),
         text::plural(
@@ -837,8 +851,6 @@ fn print_duplicates(
             &text::CLI_DUP_GROUP,
             &text::CLI_DUP_GROUPS
         ),
-        view.size(report.wasted()),
-        text::CLI_DUP_RECOVERABLE.get(),
         report.read_partial,
         text::plural(
             report.read_partial,
@@ -847,8 +859,13 @@ fn print_duplicates(
         ),
         report.read_full,
         text::CLI_DUP_READ_FULL.get(),
-        decimal_point(format!("{:.1}", start.elapsed().as_secs_f64()))
+        decimal_point(format!("{:.1}", elapsed.as_secs_f64()))
     )?;
+    if !report.groups.is_empty() {
+        for side in Side::ALL {
+            writeln!(out, "  {}", report.summary(side, view.units))?;
+        }
+    }
     if report.errors > 0 {
         writeln!(
             out,
@@ -861,19 +878,22 @@ fn print_duplicates(
             )
         )?;
     }
-    let shown = args.top.max(1);
-    for group in report.groups.iter().take(shown) {
+    let shown = top.max(1);
+    let groups = Side::ALL.into_iter().flat_map(|side| report.on(side));
+    for group in groups.take(shown) {
         writeln!(
             out,
             "\n{:>11}  {} {} {} · {}",
-            view.size(group.wasted()),
-            group.files.len(),
+            view.size(report.extra(group)),
+            report.copies(group),
             text::CLI_DUP_COPIES.get(),
             view.size(group.size),
             report.side(group).label()
         )?;
-        for &id in &group.files {
-            writeln!(out, "             {}", tree.path(id).display())?;
+        for id in report.present(tree, group) {
+            let why = report.why(id).map(|why| format!(" ({})", why.label()));
+            let why = why.unwrap_or_default();
+            writeln!(out, "             {}{why}", tree.path(id).display())?;
         }
     }
     if report.groups.len() > shown {
@@ -888,7 +908,7 @@ fn print_duplicates(
             )
         )?;
     }
-    Ok(report)
+    Ok(())
 }
 
 /// Lecture d'une taille en argument (« 100M », « 2 Go »…).
@@ -1180,5 +1200,70 @@ mod tests {
         );
         let other = anyhow::anyhow!("autre");
         assert_eq!(error_message(&other), "autre");
+    }
+
+    /// Mêmes totaux que l'écran Doublons : une copie de programme n'est jamais comptée comme
+    /// une copie en trop de l'utilisateur.
+    #[test]
+    fn duplicates_are_counted_like_the_reports() {
+        let _fr = lang::scoped(Lang::Fr);
+        let dir =
+            std::env::temp_dir().join(format!("scandisk-cli-doublons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, byte, size) in [
+            ("a/photo.jpg", 1u8, 4096),
+            ("b/photo.jpg", 1, 4096),
+            ("steamapps/photo.jpg", 1, 4096),
+            ("a/moteur.dll", 2, 8192),
+            ("b/moteur.dll", 2, 8192),
+        ] {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, vec![byte; size]).unwrap();
+        }
+        let scanned = scandisk_core::scan(
+            &dir,
+            &ScanOptions::default(),
+            &CancelToken::new(),
+            &scandisk_core::Progress::new(),
+        )
+        .unwrap();
+        let tree = &scanned.tree;
+        let options = DuplicateOptions { min_size: 1024 };
+        let mut report = find_duplicates(
+            collect_candidates(tree, NodeId::ROOT, options),
+            &CancelToken::new(),
+            &DuplicateProgress::default(),
+        );
+        let root = || vec![tree.root_path().to_path_buf()];
+        report.arrange(tree, &Places::new(root(), Vec::new(), root(), Vec::new()));
+        let view = View {
+            units: UnitSystem::Binary,
+            sort: SizeKind::Logical,
+        };
+        let mut out = Vec::new();
+        write_duplicates(&mut out, tree, &report, 10, &view, Duration::ZERO).unwrap();
+        let shown = String::from_utf8(out).unwrap().replace('\u{a0}', " ");
+        let lines: Vec<&str> = shown.lines().map(str::trim).collect();
+        assert!(
+            lines.contains(
+                &"Fichiers personnels · 1 groupe de doublons · 4,0 Kio de copies en trop"
+            ),
+            "{shown}"
+        );
+        assert!(
+            lines.contains(&"Programmes et autres · 1 groupe de doublons · 8,0 Kio de copies"),
+            "{shown}"
+        );
+        // Les fichiers personnels d'abord, même moins gros ; la copie du programme est dite.
+        let first = lines
+            .iter()
+            .position(|line| line.contains("2 exemplaires de 4,0 Kio"));
+        let second = lines
+            .iter()
+            .position(|line| line.contains("2 exemplaires de 8,0 Kio"));
+        assert!(first.is_some() && first < second, "{shown}");
+        assert!(shown.contains("photo.jpg (Dossier Steam)"), "{shown}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

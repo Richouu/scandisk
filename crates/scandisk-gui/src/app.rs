@@ -1776,7 +1776,7 @@ impl ScanDiskApp {
                 &text::GUI_TRASH_INSTALLED_WARNING,
             ),
         };
-        let (path, size, is_dir, elsewhere, warning, installed) = {
+        let (path, size, is_dir, elsewhere, warning, installed, poor, other_why) = {
             let tree = session.lock();
             let node = tree.get(id);
             let needed = self.trash_recheck.is_some() && session.duplicates.needed(id);
@@ -1789,6 +1789,9 @@ impl ScanDiskApp {
                 .real_path(id)
                 .and_then(|real| self.programs.uninstallable_at(&real))
                 .map(|name| of_program.fill(name));
+            let compared = self.trash_recheck.as_ref().map(|_| &session.duplicates);
+            let poor = compared.and_then(|view| view.poor_copy_left(&tree, id));
+            let other_why = compared.and_then(|view| view.other_why(&tree, id));
             (
                 tree.path(id),
                 node.logical,
@@ -1796,6 +1799,8 @@ impl ScanDiskApp {
                 node.flags.contains(scandisk_core::NodeFlags::SKIPPED),
                 warning,
                 installed,
+                poor,
+                other_why,
             )
         };
         self.trash_warning = warning;
@@ -1869,10 +1874,13 @@ impl ScanDiskApp {
                         ui.add_space(6.0);
                     }
                     if let Some((label, other)) = other {
-                        ui.label(egui::RichText::new(format!("{} {other}", label.get())).weak());
+                        let why = other_why.map(|why| format!(" ({})", why.label()));
+                        let why = why.unwrap_or_default();
+                        let line = format!("{} {other}{why}", label.get());
+                        ui.label(egui::RichText::new(line).weak());
                         ui.add_space(6.0);
                     }
-                    if let Some(warning) = warning {
+                    for warning in [poor, warning].into_iter().flatten() {
                         let tint = &Palette::of(ui).warning;
                         let frame = widgets::notice(tint);
                         widgets::message(ui, frame, Icon::Alert, tint.strong, tint.ink, &warning);
@@ -4703,6 +4711,114 @@ mod tests {
         h.click(group, PointerButton::Primary);
         assert_eq!(rows(&h).len(), 4);
         assert!(h.text_center(text::GUI_DUP_KEEP.get()).is_none());
+        fs::remove_dir_all(&dir).expect("nettoyage");
+    }
+
+    /// Seule copie personnelle, face à la corbeille ou à un programme : pas de « Corbeille »
+    /// directe, et la confirmation dit ce que vaut l'exemplaire qui resterait. De même pour un
+    /// groupe personnel dont on vient de retirer l'avant-dernière copie.
+    #[test]
+    fn the_only_personal_copy_is_not_offered_to_the_trash() {
+        use crate::duplicates_view::DupRow;
+        let dir = sample_dir("doublons-seule-copie");
+        for (path, byte, size) in [
+            ("alpha/photo.jpg", 1u8, 4000),
+            (".local/share/Trash/files/photo.jpg", 1, 4000),
+            ("alpha/logo.png", 2, 3000),
+            ("Beta/logo.png", 2, 3000),
+            (".local/share/Trash/files/logo.png", 2, 3000),
+            ("steamapps/logo.png", 2, 3000),
+        ] {
+            let path = dir.join(path);
+            fs::create_dir_all(path.parent().expect("dossier")).expect("création");
+            fs::write(&path, vec![byte; size]).expect("écriture");
+        }
+        let mut h = Harness::new(&dir);
+        h.app.session.as_mut().expect("session").tab = Tab::Duplicates;
+        h.app.session.as_mut().expect("session").duplicates.min_size = "2000".into();
+        h.frame(vec![]);
+        let start = h.text_center(text::GUI_DUP_START.get()).expect("bouton");
+        h.click(start, PointerButton::Primary);
+        for _ in 0..500 {
+            h.frame(vec![]);
+            if h.session().duplicates.current_report().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        h.frame(vec![]);
+        let find = |h: &Harness, name: &str| -> NodeId {
+            let tree = h.session().lock();
+            let mut files = tree.descendants(NodeId::ROOT);
+            files
+                .find(|&id| tree.path(id).ends_with(name))
+                .expect("fichier")
+        };
+        let (photo, logo, last_logo) = (
+            find(&h, "alpha/photo.jpg"),
+            find(&h, "alpha/logo.png"),
+            find(&h, "Beta/logo.png"),
+        );
+        let left = |h: &Harness, id: NodeId| {
+            let tree = h.session().lock();
+            h.session().duplicates.poor_copy_left(&tree, id)
+        };
+        assert_eq!(left(&h, logo), None, "une autre copie personnelle reste");
+
+        let programs = h.session().duplicates.side_rects[1].center();
+        h.click(programs, PointerButton::Primary);
+        h.frame(vec![]);
+        let group = h.session().duplicates.row_rects[0].1.center();
+        h.click(group, PointerButton::Primary);
+        let (row, rect) = h.session().duplicates.row_rects[1];
+        assert_eq!(row, DupRow::File(photo));
+        assert!(h.text_center(text::GUI_DUP_ONLY.get()).is_some());
+        let button = Pos2::new(rect.right() - 18.0, rect.center().y);
+        h.click(button, PointerButton::Primary);
+        assert_eq!(h.app.trash_request, None, "pas de bouton direct");
+        h.frame(vec![]);
+        let trash = h.text_center(text::GUI_MENU_TRASH.get()).expect("menu");
+        h.click(trash, PointerButton::Primary);
+        assert_eq!(h.app.trash_request, Some(photo));
+        let warning = format!(
+            "{} {}",
+            text::GUI_DUP_ONLY_WARNING.get(),
+            text::GUI_DUP_OTHER_IN_TRASH.get()
+        );
+        let named = format!("({})", Why::Trash.label());
+        let mut shown = Vec::new();
+        for _ in 0..500 {
+            h.frame(vec![]);
+            shown = h.shown_texts();
+            if shown.iter().any(|text| text.ends_with(&named)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(shown.contains(&warning), "{shown:?}");
+        assert!(shown.iter().any(|text| text.ends_with(&named)), "{shown:?}");
+        h.app.trash_request = None;
+        h.frame(vec![]);
+
+        // De deux copies personnelles à une : l'exemplaire du programme passe avant celui de
+        // la corbeille, sans devenir une copie personnelle.
+        forget_removed(h.app.session.as_mut().expect("session"), logo);
+        h.frame(vec![]);
+        let report = h.session().duplicates.current_report().expect("résultat");
+        assert_eq!(report.total(Side::Personal), (0, 0));
+        let warning = format!(
+            "{} {}",
+            text::GUI_DUP_ONLY_WARNING.get(),
+            text::GUI_DUP_OTHER_IN_PROGRAMS.get()
+        );
+        assert_eq!(left(&h, last_logo), Some(warning));
+        let steam = find(&h, "steamapps/logo.png");
+        let other = {
+            let tree = h.session().lock();
+            h.session().duplicates.other_copy(&tree, last_logo)
+        };
+        assert_eq!(other, Some(steam));
+        assert_eq!(left(&h, steam), None);
         fs::remove_dir_all(&dir).expect("nettoyage");
     }
 

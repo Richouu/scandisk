@@ -621,9 +621,10 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 - **Règles du tri** (`sides.rs`), la première qui convient, d'après le chemin complet : dossier de programme, de jeu ou du système ; bibliothèque ou pilote ; dossier personnel du compte (emplacement réel, pas son nom français) ; ailleurs, type clair seulement ; le reste va avec les programmes. Pas d'appel à pacman, dpkg ou rpm.
 - **Groupe des deux côtés** : personnel seulement avec deux copies personnelles au moins. Seules celles-ci comptent, « À garder » est la plus ancienne d'entre elles, et la relecture avant suppression compare avec une autre copie personnelle.
 - **Côté programmes** : pas de « À garder », la raison du classement après chaque chemin, un avertissement dans la confirmation sous Linux aussi. La confirmation nomme toujours la copie relue.
+- **Seule copie personnelle** : face à la corbeille ou à un programme, elle n'a pas de bouton « Corbeille » direct. La mise à la corbeille reste possible par le menu ; la confirmation dit que c'est la seule copie personnelle trouvée et où est l'autre. Un exemplaire déjà jeté n'est nommé comme « autre exemplaire » qu'en dernier recours.
 - **Migration en étapes** (choix de l'auteur) : avant la copie, la copie faite ailleurs, après la copie. Volume, durées et problèmes sont visibles sans défiler à 1100 × 700. Les problèmes suivent les cases cochées ; un bouton montre ceux de toute l'analyse sans rien recocher. Un élément qui a deux problèmes compte une fois.
 - **Une phrase par page** (choix de l'auteur, commun à la suite) : sous le titre, et à droite de la barre latérale au survol ou au clavier. Elle remplace les introductions ; la précision sur le vidage de la corbeille reste dans « Nettoyage ».
-- **Rapports HTML et PDF** : la recommandation « doublons » ne compte que les fichiers personnels ; les programmes ont leur propre ligne, « à laisser en place ».
+- **Rapports HTML et PDF** : la recommandation « doublons » ne compte que les fichiers personnels ; les programmes ont leur propre ligne, « à laisser en place ». `scandisk-cli --duplicates` donne les mêmes totaux, un par côté, et les fichiers personnels d'abord.
 - **Santé du disque** : un nombre et son unité ne sont plus séparés par un retour à la ligne.
 
 ## Pistes pour une prochaine version

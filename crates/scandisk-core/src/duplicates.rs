@@ -224,6 +224,19 @@ impl DuplicateReport {
         }
     }
 
+    /// Seule copie personnelle de son groupe encore dans l'arbre : les autres sont dans la
+    /// corbeille ou avec les programmes.
+    pub fn only_personal(&self, tree: &Tree, id: NodeId) -> bool {
+        let personal = |id: &NodeId| !self.programs.contains_key(id);
+        let mut groups = self.groups.iter();
+        let group = groups.find(|group| group.files.contains(&id));
+        personal(&id)
+            && group.is_some_and(|group| {
+                let mut others = group.files.iter().filter(|&&other| other != id);
+                !others.any(|other| personal(other) && tree.is_attached(*other))
+            })
+    }
+
     fn personal(&self, group: &DuplicateGroup) -> usize {
         let personal = |id: &&NodeId| !self.programs.contains_key(id);
         group.files.iter().filter(personal).count()
@@ -265,14 +278,19 @@ impl DuplicateReport {
             .filter(move |group| self.side(group) == side)
     }
 
-    /// Fichiers d'un groupe encore dans l'arbre : copies personnelles d'abord, de la plus
-    /// ancienne à la plus récente.
+    /// Fichiers d'un groupe encore dans l'arbre : copies personnelles d'abord, corbeille à la
+    /// fin, et de la plus ancienne à la plus récente.
     pub fn present(&self, tree: &Tree, group: &DuplicateGroup) -> Vec<NodeId> {
         let files = group.files.iter().copied();
         let mut present: Vec<NodeId> = files.filter(|&id| tree.is_attached(id)).collect();
         present.sort_by_key(|&id| {
             let date = tree.get(id).modified_secs().unwrap_or(i64::MAX);
-            (self.programs.contains_key(&id), date)
+            let rank = match self.why(id) {
+                None => 0,
+                Some(Why::Trash) => 2,
+                Some(_) => 1,
+            };
+            (rank, date)
         });
         present
     }

@@ -164,6 +164,32 @@ impl DuplicatesView {
         why.is_some_and(|why| why != Why::Trash)
     }
 
+    /// Ce que vaut l'exemplaire qui resterait, s'il ne remplace pas vraiment `id` : déjà dans
+    /// la corbeille, ou hors des fichiers personnels alors que `id` en est la seule copie.
+    pub fn poor_copy_left(&self, tree: &Tree, id: NodeId) -> Option<String> {
+        let report = self.report.as_ref()?;
+        let other = report.why(self.other_copy(tree, id)?);
+        if report.why(id) == Some(Why::Trash) {
+            return None;
+        }
+        let only = report.only_personal(tree, id);
+        let left = match other {
+            Some(Why::Trash) => Some(&text::GUI_DUP_OTHER_IN_TRASH),
+            _ => only.then_some(&text::GUI_DUP_OTHER_IN_PROGRAMS),
+        }?;
+        Some(if only {
+            format!("{} {}", text::GUI_DUP_ONLY_WARNING.get(), left.get())
+        } else {
+            left.get().to_owned()
+        })
+    }
+
+    /// Pourquoi l'exemplaire qui resterait n'est pas un fichier personnel.
+    pub fn other_why(&self, tree: &Tree, id: NodeId) -> Option<Why> {
+        let other = self.other_copy(tree, id)?;
+        self.report.as_ref()?.why(other)
+    }
+
     /// Démarre la recherche : relève les candidats (rapide, sous le verrou déjà pris
     /// par l'appelant), puis lit les fichiers dans un thread séparé.
     pub fn start(&mut self, tree: &Tree, ctx: &egui::Context) {
@@ -625,10 +651,13 @@ impl DuplicatesView {
                     Pos2::new(rect.right() - ACTION_WIDTH - DATE_WIDTH, rect.bottom()),
                 );
                 let shown = shown.to_string_lossy();
-                // Pourquoi ce fichier est du côté des programmes, à la suite de son chemin.
-                let why = report.why(id).map(|why| {
+                // Pourquoi ce fichier est du côté des programmes, à la suite de son chemin ; ou
+                // qu'aucune autre copie personnelle ne reste.
+                let only = report.only_personal(tree, id);
+                let note = report.why(id).map(Why::label);
+                let why = note.or(only.then(|| text::GUI_DUP_ONLY.get())).map(|note| {
                     painter.layout_no_wrap(
-                        why.label().to_owned(),
+                        note.to_owned(),
                         FontId::proportional(style::SMALL_SIZE),
                         visuals.weak_text_color(),
                     )
@@ -668,8 +697,9 @@ impl DuplicatesView {
                         visuals.weak_text_color(),
                     );
                     keep_label.on_hover_text(text::GUI_DUP_KEEP_HINT.get());
-                } else if self.side == Side::Personal && report.why(id).is_some() {
-                    // Copie d'un programme dans un groupe personnel : pas de bouton direct.
+                } else if only || (self.side == Side::Personal && report.why(id).is_some()) {
+                    // Copie d'un programme dans un groupe personnel, ou seule copie
+                    // personnelle : pas de bouton direct.
                     let more = Rect::from_center_size(
                         Pos2::new(right.x - 10.0, rect.center().y),
                         Vec2::new(28.0, action.height()),

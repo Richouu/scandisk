@@ -894,7 +894,6 @@ pub static CLI_DUP_GROUP: Tr = Tr::new("groupe", "group");
 /// Longueur d'un chemin trop long dans --copy-issues (« 263 car. »).
 pub static CLI_PATH_CHARS: Tr = Tr::new("car.", "chars");
 pub static CLI_DUP_GROUPS: Tr = Tr::new("groupes", "groups");
-pub static CLI_DUP_RECOVERABLE: Tr = Tr::new("récupérables", "recoverable");
 pub static CLI_DUP_READ: Tr = Tr::new(
     "fichiers comparés sur leurs 64 premiers Kio",
     "files checked by reading the first 64 KiB",
@@ -1001,6 +1000,27 @@ pub static GUI_DUP_PROGRAMS_NOTE: Tr = Tr::new(
 pub static GUI_DUP_NEEDED: Tr = Tr::new(
     "Un programme peut avoir besoin de ce fichier à cet endroit. Sans lui, il peut ne plus fonctionner.",
     "A program may need this file in this location. Without it, the program may stop working.",
+);
+/// À la suite du chemin, dans la liste des programmes.
+pub static GUI_DUP_ONLY: Tr = Tr::new(
+    "Seule copie personnelle trouvée",
+    "Only personal copy found",
+);
+pub static GUI_DUP_ONLY_WARNING: Tr = Tr::new(
+    "C'est la seule copie trouvée parmi vos fichiers personnels.",
+    "This is the only copy found among your personal files.",
+);
+pub static GUI_DUP_OTHER_IN_PROGRAMS: Tr = Tr::new(
+    "L'exemplaire comparé figure dans la liste « Programmes et autres ». Ne comptez pas sur lui comme sauvegarde.",
+    "The copy used for comparison is listed under “Programs and other files”. Don't rely on it as a backup.",
+);
+pub static GUI_DUP_OTHER_IN_TRASH: Tr = Tr::new(
+    "L'exemplaire comparé est déjà dans la corbeille. Le vidage de la corbeille le supprimera définitivement.",
+    if cfg!(windows) {
+        "The copy used for comparison is already in the Recycle Bin. Emptying the Recycle Bin will permanently delete it."
+    } else {
+        "The copy used for comparison is already in the trash. Emptying the trash will permanently delete it."
+    },
 );
 pub static GUI_DUP_NONE_PERSONAL: Tr = Tr::new(
     "Aucun doublon parmi vos fichiers personnels",
@@ -1443,8 +1463,8 @@ pub static COPY_LONG_PATHS_NONE: Tr = Tr::new(
     "No paths longer than 259 characters",
 );
 pub static COPY_LONG_PATHS_HINT: Tr = Tr::new(
-    "Tout le contenu des dossiers listés est concerné. Vous pouvez aussi copier avec un outil qui gère les chemins longs, comme Robocopy.",
-    "Everything in the listed folders is affected. You can also use a copy tool that supports long paths, such as Robocopy.",
+    "Si un dossier est listé, son contenu peut aussi être difficile à copier. Sous Windows, vous pouvez utiliser un outil qui prend en charge les chemins longs, comme Robocopy.",
+    "If a folder is listed, its contents may also be difficult to copy. On Windows, you can use a tool that supports long paths, such as Robocopy.",
 );
 pub static COPY_LARGE_FILES: Tr = Tr::new("Fichiers de 4 Gio ou plus", "Files of 4 GiB or more");
 pub static COPY_LARGE_FILES_SHORT: Tr = Tr::new(
@@ -1456,8 +1476,8 @@ pub static COPY_LARGE_FILES_NONE: Tr = Tr::new(
     "No files of 4 GiB or more",
 );
 pub static COPY_LARGE_FILES_HINT: Tr = Tr::new(
-    "Avant de formater une clé ou un disque en exFAT ou en NTFS, sauvegardez ses fichiers : le formatage efface tout.",
-    "Before formatting a drive as exFAT or NTFS, back up its files: formatting erases everything.",
+    "Si possible, utilisez un lecteur déjà formaté en exFAT ou en NTFS. Si vous devez reformater la destination, sauvegardez d'abord ses fichiers ailleurs et vérifiez la sauvegarde : le formatage efface les données du volume choisi.",
+    "If possible, use a drive that's already formatted as exFAT or NTFS. If you need to reformat the destination, back up its files somewhere else and check the backup first: formatting erases the data on the selected volume.",
 );
 pub static COPY_BAD_NAMES: Tr = Tr::new("Noms refusés par OneDrive", "Names refused by OneDrive");
 pub static COPY_BAD_NAMES_SHORT: Tr = Tr::new(
