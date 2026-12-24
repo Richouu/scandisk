@@ -432,13 +432,17 @@ pub fn recheck(target: &Path, other: &Path, cancel: &CancelToken) -> Option<Rech
 }
 
 /// Empreinte d'un fichier : les `limit` premiers octets (ou tout le fichier).
-/// Échoue si la taille a changé depuis le scan (fichier modifié entre-temps).
+/// Échoue si la taille a changé depuis le scan (fichier modifié entre-temps), ou si le contenu
+/// n'est plus qu'en ligne : le lire le téléchargerait.
 fn hash_file(
     path: &PathBuf,
     expected: u64,
     limit: Option<usize>,
     progress: &DuplicateProgress,
 ) -> io::Result<[u8; 32]> {
+    if platform::online_only(&std::fs::symlink_metadata(path)?) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
     let mut file = File::open(path)?;
     if file.metadata()?.len() != expected {
         return Err(io::Error::other(text::DUP_ERR_SIZE_CHANGED.get()));

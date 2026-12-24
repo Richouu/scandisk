@@ -299,6 +299,30 @@ fn duplicates_ignore_files_changed_or_removed_after_the_scan() {
     );
 }
 
+/// Un fichier passé « en ligne uniquement » après l'analyse n'est pas lu : Windows le
+/// téléchargerait.
+#[cfg(windows)]
+#[test]
+fn duplicates_do_not_read_a_file_moved_online_after_the_scan() {
+    let tmp = TempDir::new();
+    for name in ["a.bin", "b.bin", "c.bin"] {
+        fs::write(tmp.path().join(name), vec![5u8; 4_000]).unwrap();
+    }
+    let tree = scan_tree(tmp.path());
+    let candidates = collect_candidates(&tree, NodeId::ROOT, DuplicateOptions::default());
+    assert_eq!(candidates.len(), 3);
+    let offline = std::process::Command::new("attrib")
+        .arg("+O")
+        .arg(tmp.path().join("c.bin"))
+        .status();
+    assert!(offline.unwrap().success());
+    let progress = DuplicateProgress::default();
+    let report = find_duplicates(candidates, &CancelToken::new(), &progress);
+    assert_eq!(report.errors, 1);
+    assert_eq!(report.groups.len(), 1);
+    assert_eq!(report.groups[0].files.len(), 2);
+}
+
 /// Deux exemplaires, puis un retiré de l'arbre : plus aucun groupe dans le résultat ni dans le
 /// rapport.
 #[test]

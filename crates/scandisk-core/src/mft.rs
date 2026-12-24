@@ -77,6 +77,8 @@ pub struct MftEntry {
     pub wof_allocated: u64,
     /// Étiquette de point d'analyse (0 : aucun).
     pub reparse_tag: u32,
+    /// Point d'analyse rangé hors de l'enregistrement, donc étiquette inconnue.
+    pub reparse_elsewhere: bool,
     /// Attributs de fichier Windows (`$STANDARD_INFORMATION`).
     pub attributes: u32,
 }
@@ -87,11 +89,15 @@ impl MftEntry {
         self.reparse_tag & REPARSE_NAME_SURROGATE != 0
     }
 
-    /// Contenu absent du disque : placeholder OneDrive (point d'analyse cloud) ou fichier
-    /// marqué hors ligne / à rappeler (attributs).
+    /// Contenu absent du disque, en entier ou en partie : fichier marqué hors ligne ou à
+    /// rappeler (attributs), ou fichier d'un service en ligne (point d'analyse cloud) qui
+    /// n'occupe pas toute sa taille. Un fichier de OneDrive présent sur le disque garde ce point
+    /// d'analyse, sans les attributs.
     pub fn is_cloud(&self) -> bool {
-        self.reparse_tag & REPARSE_CLOUD_MASK == REPARSE_CLOUD
-            || self.attributes & CLOUD_ATTRIBUTES != 0
+        let service =
+            self.reparse_elsewhere || self.reparse_tag & REPARSE_CLOUD_MASK == REPARSE_CLOUD;
+        self.attributes & CLOUD_ATTRIBUTES != 0
+            || (service && self.total_allocated() < self.logical)
     }
 
     /// Taille allouée réelle : flux principal, plus les données compressées WOF.
@@ -317,6 +323,7 @@ fn parse_attribute(attr: &[u8], kind: u32, entry: &mut MftEntry) {
                 entry.reparse_tag = tag;
             }
         }
+        ATTR_REPARSE_POINT => entry.reparse_elsewhere = true,
         _ => {}
     }
 }
@@ -337,6 +344,7 @@ pub fn merge_into(base: &mut MftEntry, ext: MftEntry) {
     if base.modified.is_none() {
         base.modified = ext.modified;
     }
+    base.reparse_elsewhere |= ext.reparse_elsewhere;
     base.attributes |= ext.attributes;
 }
 
@@ -813,6 +821,42 @@ mod tests {
         for attributes in [0x0004_0020, 0x0004_0620] {
             assert!(!with_attributes(attributes).is_cloud(), "{attributes:#x}");
         }
+    }
+
+    /// Fichier d'un service en ligne, reconnu à son seul point d'analyse, rangé dans un
+    /// enregistrement d'extension ou hors de la MFT : en ligne s'il manque du contenu sur le
+    /// disque, sinon présent.
+    #[test]
+    fn a_cloud_reparse_point_is_found_wherever_it_is() {
+        let base = || MftEntry {
+            logical: 5_000,
+            ..with_attributes(0x0420)
+        };
+        let present = |entry: &MftEntry| MftEntry {
+            allocated: 8_192,
+            ..entry.clone()
+        };
+        assert!(!base().is_cloud());
+        for tag in [0x9000_001Au32, 0x9000_F01A] {
+            let mut point = vec![0u8; 8];
+            point[0..4].copy_from_slice(&tag.to_le_bytes());
+            let extension = RecordBuilder::new(RECORD_IN_USE, 77)
+                .resident(ATTR_REPARSE_POINT, &point)
+                .finish();
+            let mut entry = base();
+            merge_into(&mut entry, parse(extension).entry);
+            assert!(entry.is_cloud(), "{tag:#x}");
+            assert!(!present(&entry).is_cloud(), "{tag:#x}");
+        }
+        let mut body = vec![0u8; 0x48];
+        body[8] = 1;
+        let elsewhere = RecordBuilder::new(RECORD_IN_USE, 77)
+            .attr(ATTR_REPARSE_POINT, &body)
+            .finish();
+        let mut entry = base();
+        merge_into(&mut entry, parse(elsewhere).entry);
+        assert!(entry.is_cloud());
+        assert!(!present(&entry).is_cloud());
     }
 
     fn with_attributes(attributes: u32) -> MftEntry {
