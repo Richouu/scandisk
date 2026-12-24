@@ -272,13 +272,13 @@ $out = & $Cli --lang fr $d --depth 0 --top 0 -q --duplicates --min-size 1 | Out-
 # Seule la section des doublons compte (la liste des plus gros fichiers cite tout).
 $start = $out.IndexOf('Fichiers en double')
 $dups = if ($start -ge 0) { $out.Substring($start) } else { '' }
-$groups = if ($dups -match 'Fichiers en double : (\d+) groupes?,') { [int]$Matches[1] } else { -1 }
+$groups = if ($dups -match 'Fichiers en double : (\d+) groupes? \(') { [int]$Matches[1] } else { -1 }
 Check 'Doublons : copie trouvée, faux doublon écarté' (($groups -eq 1) -and ($dups -match 'copie.bin') -and ($dups -notmatch 'faux.bin')) "$groups groupe(s)"
-Check 'Doublons : « 1 groupe » au singulier' ($dups -match 'Fichiers en double : 1 groupe,') ''
+Check 'Doublons : « 1 groupe » au singulier' ($dups -match 'Fichiers en double : 1 groupe \(') ''
 # Langues : --lang en impose l'anglais ; sans --lang, la langue de l'interface de Windows
 # (français si elle est française, anglais sinon).
 $en = & $Cli --lang en $d --depth 0 --top 0 -q --duplicates --min-size 1 | Out-String
-Check 'CLI en anglais (--lang en)' (($en -match '(?m)^Folder\s') -and ($en -match 'Duplicate files: 1 group,') -and ($en -notmatch 'Dossier|groupe')) ''
+Check 'CLI en anglais (--lang en)' (($en -match '(?m)^Folder\s') -and ($en -match 'Duplicate files: 1 group \(') -and ($en -notmatch 'Dossier|groupe')) ''
 $uiCulture = (Get-UICulture).Name
 $expected = if ($uiCulture -like 'fr*') { 'Dossier' } else { 'Folder' }
 $system = & $Cli $d --depth 0 --top 0 -q | Out-String
