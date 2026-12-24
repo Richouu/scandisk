@@ -14,7 +14,7 @@ use scandisk_core::analysis::{error_nodes, online_sizes, sorted_children};
 use scandisk_core::categories::type_stats;
 use scandisk_core::cleanup;
 use scandisk_core::compare::{ChangeKind, CompareOptions, DiffNode, compare};
-use scandisk_core::copy_check::{self, Online, Verdict};
+use scandisk_core::copy_check::{self, Online, Refusal, Verdict};
 use scandisk_core::copy_estimate::{self, CopyRate};
 use scandisk_core::copy_issues;
 use scandisk_core::duplicates::{
@@ -542,27 +542,23 @@ fn print_copy_check(
     .with_context(|| format!("{} {}", text::CLI_VERIFY_FAILED.get(), copy_root.display()))?;
     let (mut check, same) = copy_check::check(tree, &outcome.tree);
     if let Some(download) = content {
-        let online = copy_check::online_candidates(&check, &same);
-        let too_little = online
-            .too_little_space(tree.root_path(), Some(&copy_root))
-            .filter(|_| download);
-        if let Some(free) = too_little {
-            let free = view.size(free);
-            eprintln!(
-                "{}",
-                text::GUI_CHECK_DOWNLOAD_SPACE.get().replace("{}", &free)
-            );
-        }
         let done = std::sync::atomic::AtomicU64::new(0);
         copy_check::compare_contents(
             &mut check,
             &same,
             tree.root_path(),
             &copy_root,
-            (download && too_little.is_none()).then_some(u64::MAX),
+            download.then_some(u64::MAX),
             &cancel,
             &done,
         );
+        if let Some(Refusal::Space(free)) = check.refused {
+            let free = view.size(free);
+            eprintln!(
+                "{}",
+                text::GUI_CHECK_DOWNLOAD_SPACE.get().replace("{}", &free)
+            );
+        }
     }
     let mut out = BufWriter::new(io::stdout().lock());
     writeln!(

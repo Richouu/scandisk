@@ -13,7 +13,7 @@ use crossbeam_channel::Receiver;
 use eframe::egui::text::CCursor;
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Vec2, WidgetInfo};
 use scandisk_core::analysis::sorted_children;
-use scandisk_core::copy_check::{self, CopyCheck, Mismatch, Online, Verdict};
+use scandisk_core::copy_check::{self, CopyCheck, Mismatch, Online, Refusal, Verdict};
 use scandisk_core::copy_estimate::{self, CopyRate, Volume};
 use scandisk_core::copy_issues::{self, CopyIssues};
 use scandisk_core::{
@@ -194,17 +194,33 @@ struct ToDownload {
     copy_root: Option<PathBuf>,
     online: Online,
     too_little: Option<u64>,
+    /// Lecture de la place libre en cours ; `None` avant la première.
+    reading: Option<Receiver<Option<u64>>>,
 }
 
 impl ToDownload {
-    /// Relit la place libre.
-    fn read_space(&mut self, tree: &Tree) {
-        self.too_little = (self.online.files > 0)
-            .then(|| {
-                let copy = self.copy_root.as_deref();
-                self.online.too_little_space(tree.root_path(), copy)
-            })
-            .flatten();
+    /// Relit la place libre, dans un thread : un lecteur réseau déconnecté peut faire attendre.
+    fn read_space(&mut self, tree: &Tree, ctx: &egui::Context) {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let (online, ctx) = (self.online, ctx.clone());
+        let (source, copy) = (tree.root_path().to_path_buf(), self.copy_root.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(online.too_little_space(&source, copy.as_deref()));
+            ctx.request_repaint();
+        });
+        self.reading = Some(rx);
+    }
+
+    /// Prend la dernière lecture finie, et en lance une première s'il n'y en a pas eu.
+    fn follow_space(&mut self, tree: &Tree, ctx: &egui::Context) {
+        match &self.reading {
+            None => self.read_space(tree, ctx),
+            Some(reading) => {
+                if let Ok(too_little) = reading.try_recv() {
+                    self.too_little = too_little;
+                }
+            }
+        }
     }
 
     /// Libellé de la case, avec « {size} » à remplacer.
@@ -320,13 +336,12 @@ impl MigrationView {
                 .map(|check| Online::among(&check.online))
                 .filter(|online| online.files > 0);
             let online = left.unwrap_or_else(|| Online::in_source(tree));
-            let mut found = ToDownload {
+            ToDownload {
                 copy_root: copy_root.clone(),
                 online,
                 too_little: None,
-            };
-            found.read_space(tree);
-            found
+                reading: None,
+            }
         })
     }
 
@@ -338,7 +353,9 @@ impl MigrationView {
     /// Comme si le disque était plein à la dernière lecture.
     #[cfg(test)]
     pub(crate) fn pretend_full(&mut self, tree: &Tree) {
-        self.online_files(tree).too_little = Some(0);
+        let found = self.online_files(tree);
+        found.too_little = Some(0);
+        found.reading = Some(crossbeam_channel::never());
     }
 
     /// Lance la vérification de `copy_root` contre `tree` (la source) : la copie est
@@ -418,9 +435,11 @@ impl MigrationView {
                 .as_ref()
                 .ok()
                 .and_then(|check| check.kinds().find(|&kind| !check.items(kind).is_empty()));
+            let check = result.as_ref().ok();
             self.more_to_download =
-                job.download && result.as_ref().is_ok_and(|check| !check.online.is_empty());
-            self.download &= !self.more_to_download;
+                check.is_some_and(|check| check.refused == Some(Refusal::Larger));
+            // Accord non utilisé en entier : à redonner pour ce qui reste.
+            self.download &= !(job.download && check.is_some_and(|check| !check.online.is_empty()));
             self.to_download = None;
             self.check = Some((root, result));
             self.check_arrived = true;
@@ -1074,10 +1093,12 @@ impl MigrationView {
             let focused = |event: &egui::Event| matches!(event, egui::Event::WindowFocused(true));
             input.events.iter().any(focused)
         });
+        let found = self.online_files(tree);
         if ticked || back {
-            self.online_files(tree).read_space(tree);
+            found.read_space(tree, ui.ctx());
         }
-        let too_little = self.online_files(tree).too_little;
+        found.follow_space(tree, ui.ctx());
+        let too_little = found.too_little;
         let hint = text::GUI_CHECK_DOWNLOAD_HINT.get();
         ui.label(egui::RichText::new(hint).weak().small());
         let tint = &Palette::of(ui).warning;

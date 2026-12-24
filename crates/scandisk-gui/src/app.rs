@@ -4522,6 +4522,13 @@ mod tests {
         let migration = &mut h.app.session.as_mut().expect("session").migration;
         migration.pretend_full(&tree);
         h.frame(vec![Event::WindowFocused(true)]);
+        for _ in 0..1000 {
+            if !blocked(&mut h) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            h.frame(vec![]);
+        }
         assert!(!blocked(&mut h), "place relue au retour");
         assert_eq!(verdict(&mut h), Verdict::Complete);
         fs::remove_dir_all(&dir).expect("nettoyage");
