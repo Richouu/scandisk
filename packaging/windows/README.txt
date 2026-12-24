@@ -20,7 +20,8 @@ Tips
   it walks the folders as usual. Items it cannot open are reported.
 - "Move to Recycle Bin" asks for confirmation. Emptying the Recycle Bin permanently
   deletes its contents.
-- OneDrive "online-only" files are never downloaded.
+- ScanDisk doesn't download online-only OneDrive files unless you enable downloads when
+  comparing the contents of a copy.
 - "Reports" screen: "Generate report…" for a PDF or HTML report to give to the
   client, "Export data…" for a CSV table (Excel) or JSON data. "Selected folder"
   exports a single tree (for example C:\Users); right-click on a folder: "Export this

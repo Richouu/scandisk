@@ -22,7 +22,8 @@ Conseils
   signalés.
 - La mise à la corbeille demande confirmation. Vider la corbeille supprime
   définitivement son contenu.
-- Les fichiers OneDrive « en ligne uniquement » ne sont jamais téléchargés.
+- ScanDisk ne télécharge pas les fichiers OneDrive disponibles uniquement en ligne, sauf si
+  vous l'autorisez pour comparer le contenu d'une copie.
 - Écran « Rapports » : « Générer le rapport… » pour un rapport PDF ou HTML à remettre
   au client, « Exporter les données… » pour un tableau CSV (Excel) ou des données JSON.
   « Dossier sélectionné » n'exporte qu'une arborescence (par exemple C:\Users) ; clic
