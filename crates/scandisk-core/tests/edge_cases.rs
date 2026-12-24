@@ -311,11 +311,16 @@ fn duplicates_do_not_read_a_file_moved_online_after_the_scan() {
     let tree = scan_tree(tmp.path());
     let candidates = collect_candidates(&tree, NodeId::ROOT, DuplicateOptions::default());
     assert_eq!(candidates.len(), 3);
-    let offline = std::process::Command::new("attrib")
-        .arg("+O")
-        .arg(tmp.path().join("c.bin"))
+    // Par .NET : `attrib +O` n'existe pas sur toutes les versions de Windows.
+    let moved = tmp.path().join("c.bin");
+    let script = format!("[IO.File]::SetAttributes('{}', 'Offline')", moved.display());
+    let set = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-Command", &script])
         .status();
-    assert!(offline.unwrap().success());
+    assert!(set.unwrap().success());
+    let attributes =
+        std::os::windows::fs::MetadataExt::file_attributes(&fs::metadata(&moved).unwrap());
+    assert_ne!(attributes & 0x1000, 0, "attribut hors connexion posé");
     let progress = DuplicateProgress::default();
     let report = find_duplicates(candidates, &CancelToken::new(), &progress);
     assert_eq!(report.errors, 1);

@@ -5247,9 +5247,11 @@ mod tests {
         let button = h.text_center(label).expect("bouton affiché");
         h.click(button, PointerButton::Primary);
         assert_eq!(h.app.trash_request, Some(target), "toujours ouverte");
+        // Attente sans dessiner : une image avance l'horloge simulée, et le bouton serait
+        // réarmé avant le second appui si la lecture durait.
         for _ in 0..500 {
-            h.frame(vec![]);
-            if h.text_center(running).is_none() {
+            let recheck = h.app.trash_recheck.as_mut().expect("relecture");
+            if recheck.outcome().is_some() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
