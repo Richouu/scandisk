@@ -25,8 +25,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::model::{Node, NodeFlags, NodeId, Tree};
 use crate::nfd::nfd;
+use crate::platform;
 use crate::progress::CancelToken;
 use crate::text;
+use crate::units::format_count;
 
 /// Écart de date toléré, en secondes.
 pub const DATE_TOLERANCE_SECS: i64 = 2;
@@ -49,9 +51,12 @@ pub enum Mismatch {
     TooDeep,
     Case,
     Unicode,
+    /// Fichier en ligne uniquement, dont le contenu n'a pas été comparé.
+    Online,
 }
 
 impl Mismatch {
+    /// [`Mismatch::Online`] à part : il ne s'affiche que s'il y en a.
     pub const ALL: [Mismatch; 10] = [
         Mismatch::Missing,
         Mismatch::Link,
@@ -77,6 +82,7 @@ impl Mismatch {
             Mismatch::TooDeep => text::CHECK_TOO_DEEP.get(),
             Mismatch::Case => text::CHECK_CASE.get(),
             Mismatch::Unicode => text::CHECK_UNICODE.get(),
+            Mismatch::Online => text::CHECK_ONLINE.get(),
         }
     }
 
@@ -92,6 +98,7 @@ impl Mismatch {
             Mismatch::TooDeep => text::CHECK_TOO_DEEP_HINT.get(),
             Mismatch::Case => text::CHECK_CASE_HINT.get(),
             Mismatch::Unicode => text::CHECK_UNICODE_HINT.get(),
+            Mismatch::Online => text::CHECK_ONLINE_HINT.get(),
         }
     }
 }
@@ -102,6 +109,8 @@ pub struct Side {
     pub size: u64,
     pub modified: Option<i64>,
     pub files: u64,
+    /// Fichier en ligne uniquement : le lire le téléchargerait.
+    pub online: bool,
 }
 
 /// Élément en écart, désigné par son chemin relatif aux deux racines.
@@ -132,10 +141,88 @@ pub struct CopyCheck {
     pub case: Vec<Entry>,
     /// Éléments retrouvés sous un nom de forme Unicode différente (NFC et NFD).
     pub unicode: Vec<Entry>,
+    /// Fichiers en ligne uniquement, d'un côté au moins : leur taille et leur date sont
+    /// comparées, pas leur contenu, qui était demandé.
+    pub online: Vec<Entry>,
     /// Fichiers présents des deux côtés.
     pub compared: u64,
     /// Le contenu des fichiers de même taille et de même date a été relu et comparé.
     pub content_checked: bool,
+}
+
+/// Réponse de la vérification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Complete,
+    /// Aucun écart, mais le contenu demandé n'a pas été comparé partout.
+    Partial,
+    Incomplete,
+}
+
+/// Fichiers en ligne uniquement (OneDrive…) à télécharger pour comparer leur contenu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Online {
+    pub files: u64,
+    /// Octets à télécharger de chaque côté.
+    pub source: u64,
+    pub copy: u64,
+}
+
+impl Online {
+    /// Ceux de l'analyse d'origine, avant de connaître la copie.
+    pub fn in_source(tree: &Tree) -> Online {
+        let mut online = Online::default();
+        for (id, node) in tree.iter() {
+            let counted = !node.is_dir() && node.flags.contains(NodeFlags::CLOUD);
+            if counted && tree.is_attached(id) {
+                online.files += 1;
+                online.source += node.logical;
+            }
+        }
+        online
+    }
+
+    pub fn among<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Online {
+        let size = |side: Option<Side>| side.filter(|s| s.online).map_or(0, |s| s.size);
+        let mut online = Online::default();
+        for entry in entries.into_iter().filter(|entry| entry.is_online()) {
+            online.files += 1;
+            online.source += size(entry.source);
+            online.copy += size(entry.copy);
+        }
+        online
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.source + self.copy
+    }
+
+    /// Place libre, si elle ne suffit pas pour tout télécharger.
+    pub fn too_little_space(&self, source: &Path, copy: Option<&Path>) -> Option<u64> {
+        let source = platform::space_of_path(source);
+        let copy = copy.and_then(platform::space_of_path);
+        // Même volume des deux côtés : les deux téléchargements s'y ajoutent.
+        let shared = source.is_some() && source == copy;
+        let (first, second) = if shared {
+            (self.bytes(), 0)
+        } else {
+            (self.source, self.copy)
+        };
+        [(source, first), (copy, second)]
+            .into_iter()
+            .filter_map(|(space, needed)| Some((space?.free, needed)))
+            .find(|&(free, needed)| free < needed)
+            .map(|(free, _)| free)
+    }
+}
+
+impl Entry {
+    pub fn is_online(&self) -> bool {
+        [self.source, self.copy]
+            .into_iter()
+            .flatten()
+            .any(|side| side.online)
+    }
 }
 
 impl CopyCheck {
@@ -151,6 +238,7 @@ impl CopyCheck {
             Mismatch::TooDeep => &self.too_deep,
             Mismatch::Case => &self.case,
             Mismatch::Unicode => &self.unicode,
+            Mismatch::Online => &self.online,
         }
     }
 
@@ -169,9 +257,81 @@ impl CopyCheck {
     }
 
     pub fn is_identical(&self) -> bool {
-        Mismatch::ALL
-            .into_iter()
-            .all(|kind| self.items(kind).is_empty())
+        self.kinds().all(|kind| self.items(kind).is_empty())
+    }
+
+    /// Types d'écart à montrer.
+    pub fn kinds(&self) -> impl Iterator<Item = Mismatch> + use<> {
+        let online = !self.online.is_empty();
+        Mismatch::ALL.into_iter().flat_map(move |kind| {
+            let next = (online && kind == Mismatch::TooDeep).then_some(Mismatch::Online);
+            std::iter::once(kind).chain(next)
+        })
+    }
+
+    pub fn verdict(&self) -> Verdict {
+        if !self.is_complete() {
+            Verdict::Incomplete
+        } else if self.online.is_empty() {
+            Verdict::Complete
+        } else {
+            Verdict::Partial
+        }
+    }
+
+    /// Réponse et ce qui a été comparé, en une ligne.
+    pub fn title(&self) -> String {
+        let answer = match self.verdict() {
+            Verdict::Complete => text::GUI_CHECK_COMPLETE.get(),
+            Verdict::Partial => {
+                let read = self.compared.saturating_sub(self.online.len() as u64);
+                return text::plural(read, &text::GUI_CHECK_PARTIAL_ONE, &text::GUI_CHECK_PARTIAL)
+                    .replace("{read}", &format_count(read))
+                    .replace("{all}", &format_count(self.compared));
+            }
+            Verdict::Incomplete => text::GUI_CHECK_INCOMPLETE.get(),
+        };
+        let method = if !self.content_checked {
+            text::GUI_CHECK_BY_SIZE_DATE.get()
+        } else if self.online.is_empty() {
+            text::GUI_CHECK_BY_CONTENT.get()
+        } else {
+            text::GUI_CHECK_BY_CONTENT_PARTLY.get()
+        };
+        let compared = text::plural(
+            self.compared,
+            &text::GUI_CHECK_COMPARED_ONE,
+            &text::GUI_CHECK_COMPARED,
+        );
+        format!(
+            "{answer} · {} {compared} · {method}",
+            format_count(self.compared)
+        )
+    }
+
+    /// Explication d'un type d'écart ; pour la date, selon ce que l'on sait du contenu.
+    pub fn hint(&self, kind: Mismatch) -> &'static str {
+        match kind {
+            Mismatch::Date if !self.content_checked => kind.hint(),
+            Mismatch::Date if !self.online.is_empty() && self.date.iter().any(Entry::is_online) => {
+                text::CHECK_DATE_ONLINE_HINT.get()
+            }
+            Mismatch::Date => text::CHECK_DATE_SAME_HINT.get(),
+            _ => kind.hint(),
+        }
+    }
+
+    /// Phrase sur les fichiers en ligne dont le contenu n'a pas été comparé.
+    pub fn online_note(&self) -> Option<String> {
+        let count = self.online.len() as u64;
+        (count > 0).then(|| {
+            text::plural(
+                count,
+                &text::CHECK_ONLINE_NOTE_ONE,
+                &text::CHECK_ONLINE_NOTE,
+            )
+            .replace("{}", &format_count(count))
+        })
     }
 }
 
@@ -255,6 +415,7 @@ fn side(tree: &Tree, id: NodeId) -> Side {
         } else {
             1
         },
+        online: !node.is_dir() && node.flags.contains(NodeFlags::CLOUD),
     }
 }
 
@@ -416,34 +577,48 @@ pub fn content_candidates(check: &CopyCheck, same: &[Entry]) -> usize {
     same.len() + check.date.len()
 }
 
+/// Ceux de ces fichiers qui sont en ligne uniquement.
+pub fn online_candidates(check: &CopyCheck, same: &[Entry]) -> Online {
+    Online::among(same.iter().chain(&check.date))
+}
+
 /// Relit, sous `source_root` et `copy_root`, les fichiers `same` et ceux de date
 /// différente (voir [`content_candidates`]), et range dans `check` ceux dont le contenu
 /// diffère (un fichier de date différente passe alors dans « contenu différent ») ou qui
-/// sont illisibles. `done` compte les fichiers relus. Arrêt possible par `cancel`.
+/// sont illisibles. Le lire télécharge un fichier en ligne uniquement, à l'analyse ou depuis : il ne
+/// l'est que si `agreed`, les octets acceptés, couvre tous ceux de [`online_candidates`].
+/// `done` compte les fichiers traités. Arrêt possible par `cancel`.
 pub fn compare_contents(
     check: &mut CopyCheck,
     same: &[Entry],
     source_root: &Path,
     copy_root: &Path,
+    agreed: Option<u64>,
     cancel: &CancelToken,
     done: &AtomicU64,
 ) {
+    let needed = online_candidates(check, same).bytes();
+    let download = agreed.is_some_and(|agreed| needed <= agreed);
     let dated = std::mem::take(&mut check.date);
     for (entry, was_dated) in same
         .iter()
         .map(|e| (e, false))
         .chain(dated.iter().map(|e| (e, true)))
     {
+        let copy = entry.copy_path.as_ref().unwrap_or(&entry.path);
+        let (source, copy) = (source_root.join(&entry.path), copy_root.join(copy));
+        let skipped = if download || cancel.is_cancelled() {
+            None
+        } else {
+            unread_online(entry, &source, &copy)
+        };
         let outcome = if cancel.is_cancelled() {
             Ok(true)
+        } else if let Some(entry) = skipped {
+            check.online.push(entry);
+            Ok(true)
         } else {
-            let copy = entry.copy_path.as_ref().unwrap_or(&entry.path);
-            same_content(
-                &source_root.join(&entry.path),
-                &copy_root.join(copy),
-                cancel,
-            )
-            .map(|same| same.unwrap_or(true))
+            same_content(&source, &copy, cancel).map(|same| same.unwrap_or(true))
         };
         match outcome {
             Ok(false) => check.content.push(entry.clone()),
@@ -456,6 +631,20 @@ pub fn compare_contents(
         }
     }
     check.content_checked = !cancel.is_cancelled();
+}
+
+/// `entry`, s'il est en ligne uniquement à l'analyse ou depuis, d'un côté ou de l'autre.
+fn unread_online(entry: &Entry, source: &Path, copy: &Path) -> Option<Entry> {
+    let now = |path: &Path| {
+        std::fs::symlink_metadata(path).is_ok_and(|meta| platform::online_only(&meta))
+    };
+    let mut entry = entry.clone();
+    for (side, path) in [(&mut entry.source, source), (&mut entry.copy, copy)] {
+        if let Some(side) = side {
+            side.online |= now(path);
+        }
+    }
+    entry.is_online().then_some(entry)
 }
 
 /// Les deux fichiers ont-ils le même contenu ? `None` si `cancel` a arrêté la lecture.
@@ -633,6 +822,7 @@ mod tests {
             &same,
             &src,
             &dst,
+            None,
             &CancelToken::default(),
             &AtomicU64::new(0),
         );
@@ -729,6 +919,7 @@ mod tests {
             &same,
             &src,
             &dst,
+            None,
             &CancelToken::default(),
             &done,
         );
@@ -750,6 +941,7 @@ mod tests {
             &dated_same,
             &src,
             &dst,
+            None,
             &CancelToken::default(),
             &AtomicU64::new(0),
         );
@@ -759,7 +951,75 @@ mod tests {
             "même contenu : reste un écart de date"
         );
         assert_eq!(paths(&dated.content), ["abime.bin"]);
+        assert_ne!(dated.hint(Mismatch::Date), Mismatch::Date.hint());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Un fichier en ligne uniquement n'est lu que si toute la taille à télécharger est
+    /// acceptée ; sinon la copie n'est jamais annoncée complète.
+    #[test]
+    fn online_files_are_read_only_when_the_download_is_agreed() {
+        let base = std::env::temp_dir().join(format!("scandisk-online-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("source"), base.join("copie"));
+        for (root, text) in [(&src, b"AAAA"), (&dst, b"AAAB")] {
+            fs::create_dir_all(root).expect("création");
+            fs::write(root.join("nuage.bin"), text).expect("écriture");
+            fs::write(root.join("local.bin"), b"identique").expect("écriture");
+            set_time(&root.join("nuage.bin"), 1_700_000_000);
+            set_time(&root.join("local.bin"), 1_700_000_000);
+        }
+        let online_tree = |dir: &Path| {
+            let mut tree = tree(dir);
+            let id = tree
+                .iter()
+                .find(|(_, node)| node.logical == 4 && !node.is_dir())
+                .map(|(id, _)| id)
+                .expect("nuage.bin");
+            tree.add_flags(id, NodeFlags::CLOUD);
+            tree
+        };
+        let (source, copy) = (online_tree(&src), online_tree(&dst));
+        let run = |agreed, missing: bool| {
+            let (mut result, same) = check(&source, &copy);
+            assert_eq!(online_candidates(&result, &same).bytes(), 8);
+            if missing {
+                result.missing.push(same[0].clone());
+            }
+            let cancel = CancelToken::default();
+            let done = AtomicU64::new(0);
+            compare_contents(&mut result, &same, &src, &dst, agreed, &cancel, &done);
+            result
+        };
+        assert_eq!(Online::in_source(&source).source, 4);
+        for agreed in [None, Some(4)] {
+            let result = run(agreed, false);
+            assert_eq!(paths(&result.online), ["nuage.bin"], "{agreed:?}");
+            assert!(result.content.is_empty(), "pas lu : {agreed:?}");
+            assert_eq!(result.verdict(), Verdict::Partial);
+            assert!(result.title().contains('1') && result.title().contains('2'));
+            assert!(!result.is_identical() && result.online_note().is_some());
+            assert!(result.kinds().any(|kind| kind == Mismatch::Online));
+            assert_eq!(Online::among(&result.online).bytes(), 8);
+        }
+        assert_eq!(run(None, true).verdict(), Verdict::Incomplete);
+        let result = run(Some(8), false);
+        assert_eq!(paths(&result.content), ["nuage.bin"], "lu et comparé");
+        assert!(result.online.is_empty());
+        assert_eq!(result.verdict(), Verdict::Incomplete);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn too_little_space_is_reported() {
+        let here = std::env::temp_dir();
+        let huge = Online {
+            files: 1,
+            source: u64::MAX / 2,
+            copy: 0,
+        };
+        assert!(huge.too_little_space(&here, None).is_some());
+        assert_eq!(Online::default().too_little_space(&here, Some(&here)), None);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use crossbeam_channel::Receiver;
 use eframe::egui::text::CCursor;
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Vec2, WidgetInfo};
 use scandisk_core::analysis::sorted_children;
-use scandisk_core::copy_check::{self, CopyCheck, Entry, Mismatch};
+use scandisk_core::copy_check::{self, CopyCheck, Mismatch, Online, Verdict};
 use scandisk_core::copy_estimate::{self, CopyRate, Volume};
 use scandisk_core::copy_issues::{self, CopyIssues};
 use scandisk_core::{
@@ -183,7 +183,40 @@ struct CheckJob {
     /// Fichiers relus, sur `total` (relecture du contenu).
     done: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
+    /// Le téléchargement des fichiers en ligne a été accepté.
+    download: bool,
     result: Receiver<Result<CopyCheck, ScanError>>,
+}
+
+/// Fichiers en ligne uniquement à télécharger pour comparer leur contenu avec `copy_root`, et
+/// place libre si elle ne suffit pas.
+struct ToDownload {
+    copy_root: Option<PathBuf>,
+    online: Online,
+    too_little: Option<u64>,
+}
+
+impl ToDownload {
+    /// Relit la place libre.
+    fn read_space(&mut self, tree: &Tree) {
+        self.too_little = (self.online.files > 0)
+            .then(|| {
+                let copy = self.copy_root.as_deref();
+                self.online.too_little_space(tree.root_path(), copy)
+            })
+            .flatten();
+    }
+
+    /// Libellé de la case, avec « {size} » à remplacer.
+    fn label(&self) -> String {
+        let files = self.online.files;
+        text::plural(
+            files,
+            &text::GUI_CHECK_DOWNLOAD_ONE,
+            &text::GUI_CHECK_DOWNLOAD,
+        )
+        .replace("{n}", &format::count(files))
+    }
 }
 
 /// Lignes de résultat affichées au plus par type d'écart.
@@ -201,6 +234,7 @@ fn mismatch_icon(kind: Mismatch) -> Icon {
         Mismatch::TooDeep => Icon::Info,
         Mismatch::Case => Icon::Compare,
         Mismatch::Unicode => Icon::Compare,
+        Mismatch::Online => Icon::Globe,
     }
 }
 
@@ -211,6 +245,11 @@ pub struct MigrationView {
     /// Dossier de la copie à vérifier, et option de relecture du contenu.
     pub copy_root: Option<PathBuf>,
     pub verify_content: bool,
+    /// Fichiers en ligne uniquement téléchargés pour comparer leur contenu ; jamais d'office.
+    pub download: bool,
+    to_download: Option<ToDownload>,
+    /// La dernière vérification avait plus à télécharger que la taille acceptée.
+    more_to_download: bool,
     check_job: Option<CheckJob>,
     /// Dernière vérification : copie vérifiée et résultat (ou erreur, mise en texte à
     /// l'affichage, dans la langue de ce moment).
@@ -253,6 +292,53 @@ impl MigrationView {
         self.all_picks = false;
         self.focus_pick = None;
         self.check = None;
+        self.forget_download();
+    }
+
+    fn forget_download(&mut self) {
+        self.download = false;
+        self.to_download = None;
+        self.more_to_download = false;
+    }
+
+    /// Fichiers à télécharger : ceux que la dernière vérification a laissés, sinon ceux de
+    /// l'analyse d'origine, la copie n'étant pas encore connue.
+    fn online_files(&mut self, tree: &Tree) -> &mut ToDownload {
+        if self
+            .to_download
+            .as_ref()
+            .is_some_and(|known| known.copy_root != self.copy_root)
+        {
+            self.forget_download();
+        }
+        let (copy_root, check) = (&self.copy_root, &self.check);
+        self.to_download.get_or_insert_with(|| {
+            let left = check
+                .as_ref()
+                .filter(|(root, _)| Some(root) == copy_root.as_ref())
+                .and_then(|(_, result)| result.as_ref().ok())
+                .map(|check| Online::among(&check.online))
+                .filter(|online| online.files > 0);
+            let online = left.unwrap_or_else(|| Online::in_source(tree));
+            let mut found = ToDownload {
+                copy_root: copy_root.clone(),
+                online,
+                too_little: None,
+            };
+            found.read_space(tree);
+            found
+        })
+    }
+
+    /// Le téléchargement est demandé, mais la place manque.
+    pub(crate) fn download_blocked(&mut self, tree: &Tree) -> bool {
+        self.verify_content && self.download && self.online_files(tree).too_little.is_some()
+    }
+
+    /// Comme si le disque était plein à la dernière lecture.
+    #[cfg(test)]
+    pub(crate) fn pretend_full(&mut self, tree: &Tree) {
+        self.online_files(tree).too_little = Some(0);
     }
 
     /// Lance la vérification de `copy_root` contre `tree` (la source) : la copie est
@@ -262,6 +348,13 @@ impl MigrationView {
             return;
         };
         self.stop_check();
+        let online = self.online_files(tree).online;
+        let download = self.verify_content
+            && self.download
+            && online.files > 0
+            && !self.download_blocked(tree);
+        let agreed = download.then(|| online.bytes());
+        self.more_to_download = false;
         let (cancel, scan_progress) = (CancelToken::new(), Arc::new(Progress::new()));
         let (done, total) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
         let (tx, rx) = crossbeam_channel::bounded(1);
@@ -286,6 +379,7 @@ impl MigrationView {
                         &same,
                         source.root_path(),
                         &copy_root,
+                        agreed,
                         &cancel,
                         &done,
                     );
@@ -302,6 +396,7 @@ impl MigrationView {
             scan: scan_progress,
             done,
             total,
+            download,
             result: rx,
         });
         self.check = None;
@@ -319,11 +414,14 @@ impl MigrationView {
         let Some(job) = &self.check_job else { return };
         if let Ok(result) = job.result.try_recv() {
             let root = self.copy_root.clone().unwrap_or_default();
-            self.check_selected = result.as_ref().ok().and_then(|check| {
-                Mismatch::ALL
-                    .into_iter()
-                    .find(|&kind| !check.items(kind).is_empty())
-            });
+            self.check_selected = result
+                .as_ref()
+                .ok()
+                .and_then(|check| check.kinds().find(|&kind| !check.items(kind).is_empty()));
+            self.more_to_download =
+                job.download && result.as_ref().is_ok_and(|check| !check.online.is_empty());
+            self.download &= !self.more_to_download;
+            self.to_download = None;
             self.check = Some((root, result));
             self.check_arrived = true;
             self.check_job = None;
@@ -852,6 +950,9 @@ impl MigrationView {
             };
             egui::Frame::new().inner_margin(margin).show(ui, |ui| {
                 ui.label(egui::RichText::new(hint).weak().small());
+                if self.verify_content {
+                    self.download_choice(ui, tree, opts);
+                }
             });
         });
         ui.add_space(4.0);
@@ -861,7 +962,8 @@ impl MigrationView {
                     self.stop_check();
                 }
             } else {
-                let run = ui.add_enabled_ui(self.copy_root.is_some(), |ui| {
+                let ready = self.copy_root.is_some() && !self.download_blocked(tree);
+                let run = ui.add_enabled_ui(ready, |ui| {
                     icons::primary(ui, Some(Icon::Check), text::GUI_CHECK_RUN.get())
                 });
                 if run.inner.clicked() {
@@ -899,6 +1001,7 @@ impl MigrationView {
         let Some((copy_root, result)) = &self.check else {
             return;
         };
+        let copy_root = &copy_root.clone();
         let arrived = std::mem::take(&mut self.check_arrived);
         let check = match result {
             Ok(check) => check.clone(),
@@ -914,32 +1017,16 @@ impl MigrationView {
             }
         };
         let palette = Palette::of(ui);
-        let (verdict, icon, strong, ink) = if check.is_complete() {
-            let good = palette.good;
-            (text::GUI_CHECK_COMPLETE.get(), Icon::Check, good, good)
-        } else {
-            let tint = &palette.warning;
-            let verdict = text::GUI_CHECK_INCOMPLETE.get();
-            (verdict, Icon::Alert, tint.strong, tint.ink)
+        let warning = &palette.warning;
+        let (icon, strong, ink) = match check.verdict() {
+            Verdict::Complete => (Icon::Check, palette.good, palette.good),
+            Verdict::Partial => (Icon::Info, palette.accent_ink, palette.accent_ink),
+            Verdict::Incomplete => (Icon::Alert, warning.strong, warning.ink),
         };
-        let method = if check.content_checked {
-            text::GUI_CHECK_BY_CONTENT.get()
-        } else {
-            text::GUI_CHECK_BY_SIZE_DATE.get()
-        };
-        let title = format!(
-            "{verdict} · {} {} · {method}",
-            format::count(check.compared),
-            text::plural(
-                check.compared,
-                &text::GUI_CHECK_COMPARED_ONE,
-                &text::GUI_CHECK_COMPARED
-            ),
-        );
         let title = ui.horizontal_top(|ui| {
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(icons::SIZE), Sense::hover());
             icons::paint(ui.painter(), rect, icon, strong);
-            let title = egui::RichText::new(title).semibold().color(ink);
+            let title = egui::RichText::new(check.title()).semibold().color(ink);
             ui.add(egui::Label::new(title).wrap());
         });
         if arrived {
@@ -950,6 +1037,17 @@ impl MigrationView {
                 .weak()
                 .small(),
         );
+        if let Some(mut note) = check.online_note() {
+            if self.verify_content && self.copy_root.as_ref() == Some(copy_root) {
+                let label = self.online_files(tree).label().replace(" ({size})", "");
+                let place = text::GUI_CHECK_DOWNLOAD_WHERE
+                    .get()
+                    .replace("{box}", &label);
+                note.push(' ');
+                note.push_str(&place.replace("{run}", text::GUI_CHECK_RUN.get()));
+            }
+            ui.add(egui::Label::new(note).wrap());
+        }
         ui.add_space(6.0);
         if check.is_identical() {
             lower(ui, view, EMPTY_LEAST, |ui| {
@@ -957,8 +1055,44 @@ impl MigrationView {
             });
             return;
         }
-        let least = HEADER_HEIGHT + (Mismatch::ALL.len() + 1) as f32 * ROW_HEIGHT;
+        let least = HEADER_HEIGHT + (check.kinds().count() + 1) as f32 * ROW_HEIGHT;
         lower(ui, view, least, |ui| self.mismatches(ui, &check, opts));
+    }
+
+    /// Sous l'option du contenu, s'il y a des fichiers en ligne uniquement : les télécharger ou non.
+    fn download_choice(&mut self, ui: &mut egui::Ui, tree: &Tree, opts: DisplayOptions) {
+        let found = self.online_files(tree);
+        if found.online.files == 0 {
+            return;
+        }
+        let size = |bytes| format_size(bytes, opts.units);
+        let label = found.label().replace("{size}", &size(found.online.bytes()));
+        ui.add_space(4.0);
+        let ticked = checkbox(ui, &mut self.download, label).changed();
+        // De la place a pu être libérée entre-temps.
+        let back = ui.input(|input| {
+            let focused = |event: &egui::Event| matches!(event, egui::Event::WindowFocused(true));
+            input.events.iter().any(focused)
+        });
+        if ticked || back {
+            self.online_files(tree).read_space(tree);
+        }
+        let too_little = self.online_files(tree).too_little;
+        let hint = text::GUI_CHECK_DOWNLOAD_HINT.get();
+        ui.label(egui::RichText::new(hint).weak().small());
+        let tint = &Palette::of(ui).warning;
+        let space = too_little.map(|free| {
+            let space = text::GUI_CHECK_DOWNLOAD_SPACE.get();
+            space.replace("{}", &size(free))
+        });
+        let more = self
+            .more_to_download
+            .then(|| text::GUI_CHECK_DOWNLOAD_MORE.get().to_owned());
+        for warning in space.into_iter().chain(more) {
+            ui.add_space(4.0);
+            let frame = widgets::notice(tint);
+            widgets::message(ui, frame, Icon::Alert, tint.strong, tint.ink, &warning);
+        }
     }
 
     /// Types d'écart à gauche, éléments concernés à droite.
@@ -985,7 +1119,7 @@ impl MigrationView {
                         text::GUI_COL_GAP.get(),
                     );
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    for kind in Mismatch::ALL {
+                    for kind in check.kinds() {
                         let selected = self.check_selected == Some(kind);
                         let count = check.items(kind).len();
                         let (rect, clicked) = kind_row(
@@ -1007,7 +1141,7 @@ impl MigrationView {
             ui.separator();
             ui.vertical(|ui| {
                 if let Some(kind) = self.check_selected {
-                    entries(ui, kind, check.items(kind), opts);
+                    entries(ui, kind, check, opts);
                 }
             });
         });
@@ -1234,7 +1368,8 @@ pub(crate) fn kind_row(
 }
 
 /// Éléments d'un type d'écart : chemin relatif, taille dans la source et dans la copie.
-fn entries(ui: &mut egui::Ui, kind: Mismatch, items: &[Entry], opts: DisplayOptions) {
+fn entries(ui: &mut egui::Ui, kind: Mismatch, check: &CopyCheck, opts: DisplayOptions) {
+    let items = check.items(kind);
     ui.label(
         egui::RichText::new(format!(
             "{} ({})",
@@ -1243,7 +1378,7 @@ fn entries(ui: &mut egui::Ui, kind: Mismatch, items: &[Entry], opts: DisplayOpti
         ))
         .semibold(),
     );
-    ui.label(egui::RichText::new(kind.hint()).weak());
+    ui.label(egui::RichText::new(check.hint(kind)).weak());
     ui.add_space(6.0);
     let side = |side: Option<copy_check::Side>| {
         side.map_or("—".to_string(), |s| {

@@ -119,9 +119,9 @@ scandisk-cli /srv/ancien --verify-copy /mnt/nouveau --verify-content
 
 Un partage réseau s'analyse par son chemin (`\\serveur\partage` sous Windows, point de montage sous Linux) ou par son adresse `smb://serveur/partage`, avec l'interface comme avec `scandisk-cli`. Sous Windows, l'adresse devient `\\serveur\partage`. Sous Linux, ScanDisk prend le partage déjà ouvert par le gestionnaire de fichiers (gvfs, kio-fuse) ou monté en CIFS ; sinon, il demande de l'ouvrir d'abord, sans le monter lui-même.
 
-Options : `--depth`, `--top` (10 par défaut), `--json`, `--csv`, `--html`, `--pdf` (`-` écrit JSON et CSV sur la sortie standard), `--full-tree`, `--with-files`, `--tree-depth`, `--save`, `--compare`, `--cross-mounts`, `--follow-links`, `--decimal`, `--allocated`, `--threads`, `--show-errors`, `--types`, `--ages`, `--duplicates`, `--copy-issues`, `--copy-time`, `--verify-copy`, `--verify-content`, `--cleanup`, `--health`, `--pattern`, `--min-size`, `--older-than`, `--newer-than`, `--no-mft`, `--quiet`. Détail : `scandisk-cli --help`.
+Options : `--depth`, `--top` (10 par défaut), `--json`, `--csv`, `--html`, `--pdf` (`-` écrit JSON et CSV sur la sortie standard), `--full-tree`, `--with-files`, `--tree-depth`, `--save`, `--compare`, `--cross-mounts`, `--follow-links`, `--decimal`, `--allocated`, `--threads`, `--show-errors`, `--types`, `--ages`, `--duplicates`, `--copy-issues`, `--copy-time`, `--verify-copy`, `--verify-content`, `--download-online`, `--cleanup`, `--health`, `--pattern`, `--min-size`, `--older-than`, `--newer-than`, `--no-mft`, `--quiet`. Détail : `scandisk-cli --help`.
 
-Codes de sortie : 0 si tout s'est bien passé, 1 en cas d'erreur (dossier ou copie introuvable, export impossible), 2 quand `--verify-copy` trouve la copie incomplète. Un script de migration peut donc s'arrêter sur un code non nul.
+Codes de sortie : 0 si tout s'est bien passé, 1 en cas d'erreur (dossier ou copie introuvable, export impossible), 2 quand `--verify-copy` trouve la copie incomplète, 3 quand `--verify-content` ne trouve pas la copie incomplète, mais que le contenu de fichiers en ligne uniquement (OneDrive…) n'a pas été comparé. Pour autoriser leur téléchargement et comparer aussi ces fichiers, ajoutez `--download-online`. Un script de migration peut donc s'arrêter sur un code non nul.
 
 ## Construire depuis les sources
 

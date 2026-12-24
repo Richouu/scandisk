@@ -787,8 +787,17 @@ pub static CLI_ARG_VERIFY_COPY: Tr = Tr::new(
     "Check a copy of the scanned folder: missing or extra items, items with a different size or date. Exit code 2 if the copy is incomplete",
 );
 pub static CLI_ARG_VERIFY_CONTENT: Tr = Tr::new(
-    "Avec --verify-copy : relire aussi le contenu des fichiers de même taille et de même date (plus lent)",
-    "With --verify-copy: also read back the content of files with the same size and date (slower)",
+    "Avec --verify-copy : relire aussi le contenu des fichiers de même taille (plus lent). Sans --download-online, le contenu des fichiers en ligne uniquement n'est pas comparé. Si la copie n'est pas incomplète mais qu'au moins un de ces fichiers n'a pas été comparé, code de sortie 3",
+    "With --verify-copy: also read back the content of files with the same size (slower). Without --download-online, online-only files are skipped during content comparison. If the copy is not incomplete but at least one file's contents were skipped, the exit code is 3",
+);
+pub static CLI_ARG_DOWNLOAD_ONLINE: Tr = Tr::new(
+    "Avec --verify-content : télécharger les fichiers en ligne uniquement (OneDrive…) pour comparer aussi leur contenu",
+    "With --verify-content: download online-only files (OneDrive…) to compare their content too",
+);
+/// « {} » : taille à télécharger.
+pub static CLI_VERIFY_DOWNLOAD: Tr = Tr::new(
+    "Pour comparer aussi ce contenu, ajouter --download-online ({} à télécharger).",
+    "To compare the contents too, add --download-online ({} to download).",
 );
 pub static CLI_VERIFY_TITLE: Tr = Tr::new("Vérification de la copie", "Copy check");
 pub static CLI_VERIFY_FAILED: Tr =
@@ -1869,6 +1878,16 @@ pub static CHECK_DATE_HINT: Tr = Tr::new(
     "Même taille, mais une date de modification différente de plus de 2 secondes : fichier modifié depuis, ou outil de copie qui ne garde pas les dates. Le contenu peut être identique ; cocher « Vérifier aussi le contenu » pour le savoir.",
     "Same size, but a modification date that differs by more than 2 seconds: file changed since, or a copy tool that does not keep dates. The content may be identical; tick “Also check the content” to find out.",
 );
+/// Contenu comparé et identique.
+pub static CHECK_DATE_SAME_HINT: Tr = Tr::new(
+    "Même taille et même contenu, mais les dates de modification diffèrent de plus de 2 secondes. L'outil de copie n'a peut-être pas conservé la date d'origine.",
+    "Same size and contents, but the modification times differ by more than 2 seconds. The copy tool may not have preserved the original timestamp.",
+);
+/// Contenu demandé, mais fichiers en ligne non comparés.
+pub static CHECK_DATE_ONLINE_HINT: Tr = Tr::new(
+    "Même taille, mais les dates de modification diffèrent de plus de 2 secondes. Sans comparer le contenu, ScanDisk ne peut pas dire s'il est identique.",
+    "Same size, but the modification times differ by more than 2 seconds. Without comparing the contents, ScanDisk can't tell whether they match.",
+);
 pub static CHECK_CONTENT: Tr = Tr::new("Contenu différent", "Different content");
 pub static CHECK_CONTENT_HINT: Tr = Tr::new(
     "Même taille et même date de modification, mais un contenu différent. Vérifier quel exemplaire est le bon avant de le recopier.",
@@ -1884,6 +1903,22 @@ pub static CHECK_UNICODE: Tr = Tr::new("Forme Unicode différente", "Different U
 pub static CHECK_UNICODE_HINT: Tr = Tr::new(
     "Même nom à l'écran, mais les lettres accentuées sont codées autrement (précomposées d'un côté, lettre et accent séparés de l'autre, comme sur un Mac ou certains NAS). Les données sont là ; certains logiciels peuvent pourtant ne pas reconnaître le nom.",
     "Same name on screen, but accented letters are encoded differently (precomposed on one side, letter and accent separate on the other, as on a Mac or some NAS). The data is there; some software may still not recognize the name.",
+);
+pub static CHECK_ONLINE: Tr = Tr::new(
+    "En ligne : contenu non comparé",
+    "Online: contents not compared",
+);
+pub static CHECK_ONLINE_HINT: Tr = Tr::new(
+    "Ces fichiers sont gardés seulement en ligne (OneDrive…), d'un côté ou de l'autre : les lire les téléchargerait. Leur taille et leur date ont été comparées, pas leur contenu.",
+    "These files are kept only online (OneDrive…), on one side or the other: reading them would download them. Their size and date were compared, not their content.",
+);
+pub static CHECK_ONLINE_NOTE: Tr = Tr::new(
+    "Le contenu de {} fichiers en ligne uniquement n'a pas été comparé, pour ne pas les télécharger.",
+    "The content of {} online-only files was not compared, to avoid downloading them.",
+);
+pub static CHECK_ONLINE_NOTE_ONE: Tr = Tr::new(
+    "Le contenu de {} fichier en ligne uniquement n'a pas été comparé, pour ne pas le télécharger.",
+    "The content of {} online-only file was not compared, to avoid downloading it.",
 );
 pub static CHECK_TOO_DEEP: Tr = Tr::new("Non comparés (trop profonds)", "Not compared (too deep)");
 pub static CHECK_TOO_DEEP_HINT: Tr = Tr::new(
@@ -1920,9 +1955,49 @@ pub static GUI_CHECK_READING: Tr = Tr::new("Relecture du contenu", "Reading the 
 pub static GUI_CHECK_FAILED: Tr = Tr::new("Vérification impossible", "Cannot check");
 pub static GUI_CHECK_COMPLETE: Tr = Tr::new("Copie complète", "Copy complete");
 pub static GUI_CHECK_INCOMPLETE: Tr = Tr::new("Copie incomplète", "Copy incomplete");
+/// Aucun écart, contenu non comparé partout. « {read} » sur « {all} » fichiers.
+pub static GUI_CHECK_PARTIAL: Tr = Tr::new(
+    "Aucun fichier manquant · contenu comparé pour {read} fichiers sur {all}",
+    "No missing files · contents compared for {read} of {all} files",
+);
 pub static GUI_CHECK_COMPARED: Tr = Tr::new("fichiers comparés", "files compared");
 pub static GUI_CHECK_BY_CONTENT: Tr = Tr::new("taille, date et contenu", "size, date and content");
 pub static GUI_CHECK_BY_SIZE_DATE: Tr = Tr::new("taille et date seulement", "size and date only");
+pub static GUI_CHECK_BY_CONTENT_PARTLY: Tr = Tr::new(
+    "taille et date, contenu comparé en partie",
+    "size and modification date, some contents compared",
+);
+/// « {n} » : nombre de fichiers ; « {size} » : taille à télécharger.
+pub static GUI_CHECK_DOWNLOAD: Tr = Tr::new(
+    "Télécharger les {n} fichiers en ligne ({size})",
+    "Download {n} online-only files ({size})",
+);
+pub static GUI_CHECK_DOWNLOAD_ONE: Tr = Tr::new(
+    "Télécharger le fichier en ligne ({size})",
+    "Download the online-only file ({size})",
+);
+pub static GUI_CHECK_DOWNLOAD_HINT: Tr = Tr::new(
+    "Cochez cette case pour télécharger les fichiers conservés uniquement en ligne (par exemple dans OneDrive) et comparer leur contenu. Sinon, ScanDisk compare seulement leur taille et leur date de modification.",
+    "Select this option to download online-only files (for example, from OneDrive) and compare their contents. Otherwise, ScanDisk checks only their size and modification date.",
+);
+pub static GUI_CHECK_PARTIAL_ONE: Tr = Tr::new(
+    "Aucun fichier manquant · contenu comparé pour {read} fichier sur {all}",
+    "No missing files · contents compared for {read} of {all} files",
+);
+/// « {box} » : libellé de la case, sans la taille ; « {run} » : `GUI_CHECK_RUN`.
+pub static GUI_CHECK_DOWNLOAD_WHERE: Tr = Tr::new(
+    "Pour comparer aussi ce contenu, cochez « {box} » plus haut, puis cliquez sur « {run} ».",
+    "To compare the contents too, select “{box}” above, then click “{run}”.",
+);
+/// « {} » : place libre.
+pub static GUI_CHECK_DOWNLOAD_SPACE: Tr = Tr::new(
+    "Place libre insuffisante pour tout télécharger : {} libres.",
+    "Not enough free space to download everything: {} free.",
+);
+pub static GUI_CHECK_DOWNLOAD_MORE: Tr = Tr::new(
+    "La copie contient aussi des fichiers en ligne uniquement. Le téléchargement serait plus volumineux que prévu ; aucun fichier n'a été téléchargé. Cochez de nouveau la case pour accepter la nouvelle taille.",
+    "The copy also contains online-only files. The download would be larger than expected; no files were downloaded. Select the option again to accept the new download size.",
+);
 pub static GUI_CHECK_IDENTICAL: Tr = Tr::new(
     "Aucune différence trouvée dans les vérifications effectuées",
     "No differences found in the checks performed",

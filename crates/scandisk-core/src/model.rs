@@ -424,7 +424,7 @@ impl Tree {
         self.add_flags(id, NodeFlags::ERROR);
     }
 
-    pub(crate) fn add_flags(&mut self, id: NodeId, flags: NodeFlags) {
+    pub fn add_flags(&mut self, id: NodeId, flags: NodeFlags) {
         self.get_mut(id).flags.insert(flags);
     }
 

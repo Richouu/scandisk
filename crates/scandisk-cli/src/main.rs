@@ -14,7 +14,7 @@ use scandisk_core::analysis::{error_nodes, online_sizes, sorted_children};
 use scandisk_core::categories::type_stats;
 use scandisk_core::cleanup;
 use scandisk_core::compare::{ChangeKind, CompareOptions, DiffNode, compare};
-use scandisk_core::copy_check::{self, Mismatch};
+use scandisk_core::copy_check::{self, Online, Verdict};
 use scandisk_core::copy_estimate::{self, CopyRate};
 use scandisk_core::copy_issues;
 use scandisk_core::duplicates::{
@@ -71,6 +71,8 @@ struct Args {
     verify_copy: Option<PathBuf>,
     #[arg(long, requires = "verify_copy", help = text::CLI_ARG_VERIFY_CONTENT.get())]
     verify_content: bool,
+    #[arg(long, requires = "verify_content", help = text::CLI_ARG_DOWNLOAD_ONLINE.get())]
+    download_online: bool,
     #[arg(long, short = 'x', help = text::CLI_ARG_ONE_FS.get(), conflicts_with = "cross_mounts")]
     one_file_system: bool,
     #[arg(long, help = text::CLI_ARG_CROSS.get())]
@@ -204,6 +206,8 @@ fn io_error_text(kind: io::ErrorKind) -> Option<&'static str> {
 
 /// Code de sortie quand `--verify-copy` trouve la copie incomplète (1 : erreur).
 const EXIT_COPY_INCOMPLETE: u8 = 2;
+/// Aucun écart, mais des fichiers en ligne dont le contenu demandé n'a pas été comparé.
+const EXIT_CONTENT_NOT_COMPARED: u8 = 3;
 
 fn run() -> Result<ExitCode> {
     let raw = platform::command_line(std::env::args_os());
@@ -271,9 +275,12 @@ fn run() -> Result<ExitCode> {
     }
     let mut code = ExitCode::SUCCESS;
     if let Some(copy) = &args.verify_copy {
-        if !print_copy_check(&tree, copy, &options, args.verify_content, &view)? {
-            code = ExitCode::from(EXIT_COPY_INCOMPLETE);
-        }
+        let content = args.verify_content.then_some(args.download_online);
+        code = match print_copy_check(&tree, copy, &options, content, &view)? {
+            Verdict::Complete => ExitCode::SUCCESS,
+            Verdict::Partial => ExitCode::from(EXIT_CONTENT_NOT_COMPARED),
+            Verdict::Incomplete => ExitCode::from(EXIT_COPY_INCOMPLETE),
+        };
     }
     if let Some(path) = &args.save {
         let snap = SnapshotMeta {
@@ -515,14 +522,15 @@ const COMPARE_CHILDREN: usize = 10;
 /// Compare l'analyse courante avec une analyse enregistrée et affiche les écarts, avec le
 /// poste et la session de chacune.
 /// Vérification de la copie `copy_arg` contre la source analysée (`tree`) : la copie est
-/// analysée avec les mêmes options, puis confrontée ; son contenu est relu si demandé.
+/// analysée avec les mêmes options, puis confrontée ; son contenu est relu si `content`, avec
+/// téléchargement des fichiers en ligne uniquement ou non.
 fn print_copy_check(
     tree: &Tree,
     copy_arg: &Path,
     options: &ScanOptions,
-    content: bool,
+    content: Option<bool>,
     view: &View,
-) -> Result<bool> {
+) -> Result<Verdict> {
     let copy_root = platform::resolve_arg(copy_arg)?;
     let cancel = CancelToken::new();
     let outcome = scandisk_core::scan(
@@ -533,13 +541,25 @@ fn print_copy_check(
     )
     .with_context(|| format!("{} {}", text::CLI_VERIFY_FAILED.get(), copy_root.display()))?;
     let (mut check, same) = copy_check::check(tree, &outcome.tree);
-    if content {
+    if let Some(download) = content {
+        let online = copy_check::online_candidates(&check, &same);
+        let too_little = online
+            .too_little_space(tree.root_path(), Some(&copy_root))
+            .filter(|_| download);
+        if let Some(free) = too_little {
+            let free = view.size(free);
+            eprintln!(
+                "{}",
+                text::GUI_CHECK_DOWNLOAD_SPACE.get().replace("{}", &free)
+            );
+        }
         let done = std::sync::atomic::AtomicU64::new(0);
         copy_check::compare_contents(
             &mut check,
             &same,
             tree.root_path(),
             &copy_root,
+            (download && too_little.is_none()).then_some(u64::MAX),
             &cancel,
             &done,
         );
@@ -551,27 +571,17 @@ fn print_copy_check(
         text::CLI_VERIFY_TITLE.get(),
         copy_root.display()
     )?;
-    let verdict = if check.is_complete() {
-        text::GUI_CHECK_COMPLETE.get()
-    } else {
-        text::GUI_CHECK_INCOMPLETE.get()
-    };
-    let method = if check.content_checked {
-        text::GUI_CHECK_BY_CONTENT.get()
-    } else {
-        text::GUI_CHECK_BY_SIZE_DATE.get()
-    };
-    writeln!(
-        out,
-        "  {verdict} · {} {} · {method}",
-        scandisk_core::units::format_count(check.compared),
-        text::plural(
-            check.compared,
-            &text::GUI_CHECK_COMPARED_ONE,
-            &text::GUI_CHECK_COMPARED
-        )
-    )?;
-    for kind in Mismatch::ALL {
+    let verdict = check.verdict();
+    writeln!(out, "  {}", check.title())?;
+    if let Some(note) = check.online_note() {
+        let size = view.size(Online::among(&check.online).bytes());
+        let more = match content {
+            Some(true) => String::new(),
+            _ => text::CLI_VERIFY_DOWNLOAD.get().replace("{}", &size),
+        };
+        writeln!(out, "  {}", format!("{note} {more}").trim_end())?;
+    }
+    for kind in check.kinds() {
         let items = check.items(kind);
         if items.is_empty() {
             continue;
@@ -609,7 +619,7 @@ fn print_copy_check(
         }
     }
     out.flush()?;
-    Ok(check.is_complete())
+    Ok(verdict)
 }
 
 fn print_comparison(tree: &Tree, machine: &Machine, old_path: &Path, view: &View) -> Result<()> {

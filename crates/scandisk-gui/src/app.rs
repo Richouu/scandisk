@@ -4417,6 +4417,118 @@ mod tests {
     }
 
     #[test]
+    fn online_files_are_downloaded_only_with_the_box() {
+        use crate::migration_view::Pane;
+        use scandisk_core::NodeFlags;
+        use scandisk_core::copy_check::Verdict;
+        use scandisk_core::lang::{Lang, scoped};
+        let _fr = scoped(Lang::Fr);
+        let dir = sample_dir("enligne-source");
+        let copy = sample_dir("enligne-copie");
+        let mut h = Harness::new(&dir);
+        h.size = Vec2::new(1100.0, 700.0);
+        {
+            let session = h.app.session.as_mut().expect("session");
+            session.tab = Tab::Migration;
+            session.migration.pane = Pane::After;
+            session.migration.copy_root = Some(copy.clone());
+        }
+        let label = "Télécharger le fichier en ligne";
+        let offered = |h: &mut Harness| {
+            h.settle();
+            h.shown_texts().iter().any(|text| text.starts_with(label))
+        };
+        h.app
+            .session
+            .as_mut()
+            .expect("session")
+            .migration
+            .verify_content = true;
+        assert!(!offered(&mut h), "aucun fichier en ligne");
+        {
+            let session = h.app.session.as_mut().expect("session");
+            let mut tree = session.lock();
+            let id = tree
+                .iter()
+                .find(|(_, node)| node.logical == 100 && !node.is_dir())
+                .map(|(id, _)| id)
+                .expect("Gamma.txt");
+            tree.add_flags(id, NodeFlags::CLOUD);
+            drop(tree);
+            session.migration.invalidate();
+            session.migration.verify_content = false;
+        }
+        assert!(!offered(&mut h), "contenu non demandé");
+        h.app
+            .session
+            .as_mut()
+            .expect("session")
+            .migration
+            .verify_content = true;
+        assert!(offered(&mut h));
+        let verdict = |h: &mut Harness| {
+            let tree = h.session().lock().clone();
+            let options = h.app.options.clone();
+            let ctx = h.ctx.clone();
+            let session = h.app.session.as_mut().expect("session");
+            session.migration.start_check(&tree, options, &ctx);
+            for _ in 0..1000 {
+                h.frame(vec![]);
+                if h.session().migration.check.is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            h.settle();
+            let (_, result) = h.session().migration.check.as_ref().expect("résultat");
+            result.as_ref().expect("vérification").verdict()
+        };
+        assert!(!h.session().migration.download, "jamais cochée d'office");
+        assert_eq!(verdict(&mut h), Verdict::Partial);
+        assert!(
+            h.shown_texts().iter().any(
+                |text| text == "Aucun fichier manquant · contenu comparé pour 2 fichiers sur 3"
+            )
+        );
+        // La page a défilé jusqu'au résultat : la case est au-dessus.
+        let pos = Pos2::new(h.size.x * 0.6, h.size.y / 2.0);
+        for _ in 0..20 {
+            h.frame(vec![
+                Event::PointerMoved(pos),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, 100.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        assert!(offered(&mut h));
+        // Place manquante : rien ne se lance avant d'en avoir libéré et d'être revenu.
+        let blocked = |h: &mut Harness| {
+            let tree = h.session().lock().clone();
+            let session = h.app.session.as_mut().expect("session");
+            session.migration.download_blocked(&tree)
+        };
+        let tree = h.session().lock().clone();
+        let migration = &mut h.app.session.as_mut().expect("session").migration;
+        migration.pretend_full(&tree);
+        assert!(!blocked(&mut h), "case non cochée");
+        h.app.session.as_mut().expect("session").migration.download = true;
+        h.settle();
+        assert!(blocked(&mut h));
+        assert_eq!(verdict(&mut h), Verdict::Partial);
+        let migration = &mut h.app.session.as_mut().expect("session").migration;
+        migration.pretend_full(&tree);
+        h.frame(vec![Event::WindowFocused(true)]);
+        assert!(!blocked(&mut h), "place relue au retour");
+        assert_eq!(verdict(&mut h), Verdict::Complete);
+        fs::remove_dir_all(&dir).expect("nettoyage");
+        fs::remove_dir_all(&copy).expect("nettoyage");
+    }
+
+    #[test]
     fn a_failed_copy_check_is_written_in_the_language_shown() {
         use crate::migration_view::Pane;
         use scandisk_core::lang::{Lang, scoped};

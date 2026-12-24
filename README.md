@@ -119,9 +119,9 @@ scandisk-cli /srv/old --verify-copy /mnt/new --verify-content
 
 A network share is scanned by its path (`\\server\share` on Windows, its mount point on Linux) or by its `smb://server/share` address, in the interface as with `scandisk-cli`. On Windows, the address becomes `\\server\share`. On Linux, ScanDisk uses the share already opened by the file manager (gvfs, kio-fuse) or mounted as CIFS; otherwise it asks you to open it first, and does not mount it itself.
 
-Options: `--depth`, `--top` (10 by default), `--json`, `--csv`, `--html`, `--pdf` (`-` writes JSON and CSV to standard output), `--full-tree`, `--with-files`, `--tree-depth`, `--save`, `--compare`, `--cross-mounts`, `--follow-links`, `--decimal`, `--allocated`, `--threads`, `--show-errors`, `--types`, `--ages`, `--duplicates`, `--copy-issues`, `--copy-time`, `--verify-copy`, `--verify-content`, `--cleanup`, `--health`, `--pattern`, `--min-size`, `--older-than`, `--newer-than`, `--no-mft`, `--quiet`. Details: `scandisk-cli --help`.
+Options: `--depth`, `--top` (10 by default), `--json`, `--csv`, `--html`, `--pdf` (`-` writes JSON and CSV to standard output), `--full-tree`, `--with-files`, `--tree-depth`, `--save`, `--compare`, `--cross-mounts`, `--follow-links`, `--decimal`, `--allocated`, `--threads`, `--show-errors`, `--types`, `--ages`, `--duplicates`, `--copy-issues`, `--copy-time`, `--verify-copy`, `--verify-content`, `--download-online`, `--cleanup`, `--health`, `--pattern`, `--min-size`, `--older-than`, `--newer-than`, `--no-mft`, `--quiet`. Details: `scandisk-cli --help`.
 
-Exit codes: 0 if everything went well, 1 on error (folder or copy not found, export failed), 2 when `--verify-copy` finds the copy incomplete. A migration script can therefore stop on a non-zero code.
+Exit codes: 0 if everything went well, 1 on error (folder or copy not found, export failed), 2 when `--verify-copy` finds the copy incomplete, 3 when `--verify-content` does not find the copy incomplete, but some online-only files (OneDrive…) were skipped during content comparison. To allow downloads and compare those files too, add `--download-online`. A migration script can therefore stop on a non-zero code.
 
 ## Building from source
 
