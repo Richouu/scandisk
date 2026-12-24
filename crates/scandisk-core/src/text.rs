@@ -1415,7 +1415,7 @@ pub static PAGE_SIZE_MAP: Tr = Tr::new(
 
 // --- Migration : problèmes de copie ------------------------------------------------------
 
-pub static GUI_COPY_TITLE: Tr = Tr::new("À vérifier selon la destination", "Potential copy issues");
+pub static GUI_COPY_TITLE: Tr = Tr::new("Problèmes de copie possibles", "Potential copy issues");
 pub static GUI_COPY_WAIT: Tr = Tr::new(
     "Les problèmes de copie seront cherchés à la fin de l'analyse.",
     "Copy problems will be checked when the scan finishes.",
@@ -1486,7 +1486,7 @@ pub static COPY_LONG_PATHS_HINT: Tr = Tr::new(
 );
 pub static COPY_LARGE_FILES: Tr = Tr::new("Fichiers de 4 Gio ou plus", "Files of 4 GiB or more");
 pub static COPY_LARGE_FILES_SHORT: Tr = Tr::new(
-    "Une clé formatée en FAT32 les refuse. Aucun souci en exFAT ou NTFS.",
+    "Ces fichiers sont trop gros pour FAT32. Cette limite ne s'applique pas à exFAT ni à NTFS.",
     "These files are too large for FAT32. This limit doesn't apply to exFAT or NTFS.",
 );
 pub static COPY_LARGE_FILES_NONE: Tr = Tr::new(
@@ -1909,7 +1909,7 @@ pub static GUI_CHECK_PICK: Tr = Tr::new("Choisir la copie…", "Choose the copy�
 pub static GUI_CHECK_NO_COPY: Tr = Tr::new("Aucune copie choisie", "No copy chosen");
 pub static GUI_CHECK_CONTENT: Tr = Tr::new("Vérifier aussi le contenu", "Also check the content");
 pub static GUI_CHECK_CONTENT_HINT: Tr = Tr::new(
-    "Plus sûr mais plus lent : chaque fichier est relu des deux côtés.",
+    "ScanDisk compare aussi le contenu des fichiers présents des deux côtés. Cette vérification prend plus de temps.",
     "ScanDisk also compares the contents of files found on both sides. This check takes longer.",
 );
 pub static GUI_CHECK_RUN: Tr = Tr::new("Vérifier", "Check");
