@@ -322,7 +322,9 @@ const UNC: &str = r"\\";
 fn names(path: &Path) -> Vec<String> {
     let text = path.to_string_lossy();
     if text.starts_with('/') && !text.starts_with("//") {
-        let names = text.split('/').filter(|name| !name.is_empty());
+        // Une analyse faite sous Linux et ouverte sous Windows : `/home/marie\Images`.
+        let between = |c: char| c == '/' || (cfg!(windows) && c == '\\');
+        let names = text.split(between).filter(|name| !name.is_empty());
         return names.map(str::to_lowercase).collect();
     }
     let text = text.replace('/', r"\");
