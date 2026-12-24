@@ -626,6 +626,8 @@ Choix de l'auteur sur la maquette : la variante **Sobre** (façon Windows 11), a
 - **Une phrase par page** (choix de l'auteur, commun à la suite) : sous le titre, et à droite de la barre latérale au survol ou au clavier. Elle remplace les introductions ; la précision sur le vidage de la corbeille reste dans « Nettoyage ».
 - **Rapports HTML et PDF** : la recommandation « doublons » ne compte que les fichiers personnels ; les programmes ont leur propre ligne, « à laisser en place ». `scandisk-cli --duplicates` donne les mêmes totaux, un par côté, et les fichiers personnels d'abord.
 - **Santé du disque** : un nombre et son unité ne sont plus séparés par un retour à la ligne.
+- **« En ligne uniquement » dans la lecture directe NTFS** : l'attribut 0x0004_0000 n'est plus pris en compte. Windows lui donne deux sens : « rappel à l'ouverture » quand il liste un dossier, « attributs étendus » sur le disque. Relevé dans la MFT de Server 2022 et 2025 : tous les fichiers qui le portent ont des attributs étendus, soit 17 353 fichiers sur environ 131 000 pour 2025. Le parcours classique, qui liste les dossiers, garde les trois attributs.
+- **Nettoyage dans une fenêtre basse** : sous 300 points de haut, toute la page défile et la liste des catégories n'a plus sa propre barre.
 
 ## Pistes pour une prochaine version
 

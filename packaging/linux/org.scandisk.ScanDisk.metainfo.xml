@@ -25,6 +25,18 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.7.0" date="2026-12-24">
+      <description>
+        <p>Duplicates are split between personal files, shown first, and programs and other
+          files. The Migration page guides you before and after copying, with the size, estimated
+          copy times and potential issues of the selected items. A short sentence under each
+          page title explains what the page is for.</p>
+        <p xml:lang="fr">Les doublons sont répartis entre les fichiers personnels, affichés en
+          premier, et les programmes et autres fichiers. La page Migration vous guide avant et
+          après la copie, avec la taille, les durées estimées et les problèmes possibles des
+          éléments choisis. Une phrase courte sous le titre explique à quoi sert chaque page.</p>
+      </description>
+    </release>
     <release version="0.6.1" date="2026-12-24">
       <description>
         <p>On Linux, when UDisks2 has a SMART reading for a disk, ScanDisk can show its health

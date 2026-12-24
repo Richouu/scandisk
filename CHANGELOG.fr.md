@@ -3,6 +3,19 @@
 Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
 puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 
+## 0.7.0 — 24 décembre 2026
+
+- Doublons : les groupes sont répartis entre « Fichiers personnels », affiché en premier, et « Programmes et autres ». Cette seconde liste regroupe notamment les copies du système, des jeux et des logiciels, ainsi que les fichiers que ScanDisk ne sait pas classer avec certitude. Chaque liste indique le nombre de groupes et la taille des copies supplémentaires.
+- Doublons : dans « Programmes et autres », ScanDisk dit pourquoi chaque fichier est rangé là. Avant d'en supprimer un, il prévient qu'un programme peut en avoir besoin.
+- Doublons : quand ScanDisk ne trouve qu'une seule copie personnelle dans un groupe, il la signale. L'action reste dans le menu « ⋯ » et demande une confirmation.
+- Migration : avant la copie, choisissez les éléments à copier pour voir leur taille, les durées estimées et les problèmes possibles. Copiez avec votre outil habituel. Ensuite, ScanDisk compare la copie à toute l'analyse d'origine, y compris aux éléments décochés.
+- Migration : les problèmes affichés sont ceux des éléments cochés. Un bouton montre ceux de toute l'analyse.
+- Une phrase courte sous le titre explique à quoi sert chaque page. Elle est aussi accessible au survol ou au clavier dans la barre latérale.
+- Rapports HTML et PDF : les doublons personnels sont séparés de ceux de la liste « Programmes et autres ». Le rapport ne suggère de trier que les doublons personnels.
+- Ligne de commande : `--duplicates` sépare aussi les deux listes, avec un total pour chacune.
+- Windows : lors d'une analyse lancée en tant qu'administrateur, certains fichiers de Windows présents sur le disque étaient pris pour des fichiers en ligne uniquement et ignorés par la recherche de doublons. ScanDisk les inclut désormais dans cette recherche.
+- Nettoyage : dans une fenêtre très basse, toute la page défile, et chaque catégorie reste accessible.
+
 ## 0.6.1 — 24 décembre 2026
 
 - Linux : quand UDisks2 dispose d'un relevé SMART pour un disque, ScanDisk peut afficher son état de santé sans droits root. Il lit le dernier relevé enregistré par le service sans réveiller le disque. Si ce relevé date de plus de 30 minutes, son heure est affichée. Si UDisks2 est absent ou ne connaît pas l'état du disque, ScanDisk essaie smartctl, comme avant.

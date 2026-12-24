@@ -3,6 +3,19 @@
 This file is shown as is in Settings › What's new: one "##" heading per version, then one
 "-" line per change. French version: CHANGELOG.fr.md.
 
+## 0.7.0 — December 24, 2026
+
+- Duplicates: groups are split between "Personal files", shown first, and "Programs and other files". The second list includes system, game, and app copies, along with files ScanDisk can't confidently classify. Each list shows the number of groups and the size of the additional copies.
+- Duplicates: under "Programs and other files", ScanDisk says why each file is listed there. Before you delete one, it warns you that a program may need it.
+- Duplicates: if ScanDisk finds only one personal copy in a group, it flags that copy. The action is still available in the "⋯" menu and requires confirmation.
+- Migration: before copying, select the items you want to copy to see their size, estimated copy times, and potential issues. Copy them with your usual tool. Then ScanDisk compares the copy with the entire original scan, including unchecked items.
+- Migration: the problems shown are those of the checked items. A button shows the problems for the whole scan.
+- A short sentence under each page title explains what the page is for. A description is also available on hover or with the keyboard in the sidebar.
+- HTML and PDF reports: personal duplicates are shown separately from "Programs and other files". The report only suggests reviewing personal duplicates for removal.
+- Command line: `--duplicates` also separates the two lists and shows a total for each.
+- Windows: when scanning as administrator, some Windows files stored on the drive were mistaken for online-only files and skipped by the duplicate search. ScanDisk now includes them in the search.
+- Cleanup: when the window is too short to show all categories, you can scroll to reach them.
+
 ## 0.6.1 — December 24, 2026
 
 - Linux: when UDisks2 has a SMART reading for a disk, ScanDisk can show its health without root privileges. It uses the service's last recorded reading without waking the disk. If that data is more than 30 minutes old, its time is shown. If UDisks2 is missing or doesn't know the disk's condition, ScanDisk tries smartctl, as before.
