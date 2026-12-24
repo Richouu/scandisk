@@ -111,7 +111,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/org.scandisk.S
 %{_metainfodir}/org.scandisk.ScanDisk.metainfo.xml
 
 %changelog
-* Thu Dec 24 2026 ScanDisk <scandisk@localhost> - 0.7.0-1
+* Fri Dec 25 2026 ScanDisk <scandisk@localhost> - 0.7.0-1
 - Doublons : fichiers personnels d'abord, programmes et autres dans une liste à part
 - Migration : étapes avant et après la copie, taille, durées et problèmes visibles tout de suite
 - Une phrase sous le titre de chaque page

@@ -25,7 +25,7 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.7.0" date="2026-12-24">
+    <release version="0.7.0" date="2026-12-25">
       <description>
         <p>Duplicates are split between personal files, shown first, and programs and other
           files. The Migration page guides you before and after copying, with the size, estimated

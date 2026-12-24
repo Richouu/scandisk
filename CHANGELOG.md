@@ -3,7 +3,7 @@
 This file is shown as is in Settings › What's new: one "##" heading per version, then one
 "-" line per change. French version: CHANGELOG.fr.md.
 
-## 0.7.0 — December 24, 2026
+## 0.7.0 — December 25, 2026
 
 - Duplicates: groups are split between "Personal files", shown first, and "Programs and other files". The second list includes system, game, and app copies, along with files ScanDisk can't confidently classify. Each list shows the number of groups and the size of the additional copies.
 - Duplicates: under "Programs and other files", ScanDisk says why each file is listed there. Before you delete one, it warns you that a program may need it.

@@ -3,7 +3,7 @@
 Ce fichier est affiché tel quel dans Réglages › Nouveautés : un titre « ## » par version,
 puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 
-## 0.7.0 — 24 décembre 2026
+## 0.7.0 — 25 décembre 2026
 
 - Doublons : les groupes sont répartis entre « Fichiers personnels », affiché en premier, et « Programmes et autres ». Cette seconde liste regroupe notamment les copies du système, des jeux et des logiciels, ainsi que les fichiers que ScanDisk ne sait pas classer avec certitude. Chaque liste indique le nombre de groupes et la taille des copies supplémentaires.
 - Doublons : dans « Programmes et autres », ScanDisk dit pourquoi chaque fichier est rangé là. Avant d'en supprimer un, il prévient qu'un programme peut en avoir besoin.
