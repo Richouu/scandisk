@@ -14,6 +14,9 @@ This file is shown as is in Settings › What's new: one "##" heading per versio
 - HTML and PDF reports: personal duplicates are shown separately from "Programs and other files". The report only suggests reviewing personal duplicates for removal.
 - Command line: `--duplicates` also separates the two lists and shows a total for each.
 - Windows: when scanning as administrator, some Windows files stored on the drive were mistaken for online-only files and skipped by the duplicate search. ScanDisk now includes them in the search.
+- Windows: when scanning as administrator, OneDrive files stored on the drive could be shown as online-only. This is fixed.
+- Migration: "Also check the content" no longer downloads online-only files (OneDrive…). ScanDisk compares their size and date, and shows how many files were skipped during content comparison. If there are any, an unchecked box offers to download them and shows their number and size.
+- Scripts using `--verify-content`: if the copy is not incomplete but some online-only files were skipped during content comparison, the command now exits with 3 instead of 0. Handle exit code 3 separately: the content check was partial. To allow downloads and compare those files too, add `--download-online`.
 - Cleanup: when the window is too short to show all categories, you can scroll to reach them.
 
 ## 0.6.1 — December 24, 2026

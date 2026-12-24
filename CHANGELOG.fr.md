@@ -14,6 +14,9 @@ puis une ligne « - » par changement. Version anglaise : CHANGELOG.md.
 - Rapports HTML et PDF : les doublons personnels sont séparés de ceux de la liste « Programmes et autres ». Le rapport ne suggère de trier que les doublons personnels.
 - Ligne de commande : `--duplicates` sépare aussi les deux listes, avec un total pour chacune.
 - Windows : lors d'une analyse lancée en tant qu'administrateur, certains fichiers de Windows présents sur le disque étaient pris pour des fichiers en ligne uniquement et ignorés par la recherche de doublons. ScanDisk les inclut désormais dans cette recherche.
+- Windows : lors d'une analyse lancée en tant qu'administrateur, des fichiers OneDrive présents sur le disque pouvaient être indiqués « en ligne uniquement ». C'est corrigé.
+- Migration : « Vérifier aussi le contenu » ne télécharge plus les fichiers en ligne uniquement (OneDrive…). ScanDisk compare leur taille et leur date, et indique le nombre de fichiers dont le contenu n'a pas été comparé. S'il y en a, une case non cochée propose de les télécharger, avec leur nombre et leur taille.
+- Scripts utilisant `--verify-content` : si la copie n'est pas incomplète mais que des fichiers en ligne uniquement n'ont pas pu être comparés sans téléchargement, la commande renvoie désormais 3 au lieu de 0. Prévoyez un traitement distinct pour le code 3 : le contenu n'a été vérifié qu'en partie. Pour autoriser les téléchargements et comparer aussi ces fichiers, ajoutez `--download-online`.
 - Nettoyage : dans une fenêtre très basse, toute la page défile, et chaque catégorie reste accessible.
 
 ## 0.6.1 — 24 décembre 2026
