@@ -41,8 +41,11 @@ const REPARSE_TAG_WOF: u32 = 0x8000_0017;
 /// Étiquettes des fichiers « à la demande » (OneDrive) : famille 0x9000_x01A.
 const REPARSE_CLOUD_MASK: u32 = 0xF000_0FFF;
 const REPARSE_CLOUD: u32 = 0x9000_001A;
-/// Attributs « hors ligne », « rappel à l'ouverture », « rappel à l'accès » (winnt.h).
-const CLOUD_ATTRIBUTES: u32 = 0x0000_1000 | 0x0004_0000 | 0x0040_0000;
+/// Attributs « hors ligne » et « rappel à l'accès » (winnt.h). « Rappel à l'ouverture » n'en
+/// est pas : Windows ne l'indique qu'en listant un dossier. Sur le disque, le même bit
+/// (0x0004_0000) dit que le fichier a des attributs étendus, comme une bonne part des fichiers
+/// de Windows et leurs copies.
+const CLOUD_ATTRIBUTES: u32 = 0x0000_1000 | 0x0040_0000;
 /// Flux nommé où la compression WOF/CompactOS range les données compressées.
 const WOF_STREAM: &str = "WofCompressedData";
 
@@ -799,13 +802,27 @@ mod tests {
 
     #[test]
     fn offline_attribute_is_cloud() {
+        assert!(with_attributes(0x1000).is_cloud());
+        assert!(with_attributes(0x0040_0000).is_cloud());
+    }
+
+    /// Bibliothèque de System32 copiée ailleurs : elle garde ses attributs étendus, et son
+    /// contenu est bien sur le disque.
+    #[test]
+    fn extended_attributes_are_not_cloud() {
+        for attributes in [0x0004_0020, 0x0004_0620] {
+            assert!(!with_attributes(attributes).is_cloud(), "{attributes:#x}");
+        }
+    }
+
+    fn with_attributes(attributes: u32) -> MftEntry {
         let mut info = vec![0u8; 0x30];
-        info[0x20..0x24].copy_from_slice(&0x1000u32.to_le_bytes());
+        info[0x20..0x24].copy_from_slice(&attributes.to_le_bytes());
         let rec = RecordBuilder::new(RECORD_IN_USE, 0)
             .resident(ATTR_STANDARD_INFORMATION, &info)
             .file_name(40, "o.bin", 1)
             .finish();
-        assert!(parse(rec).entry.is_cloud());
+        parse(rec).entry
     }
 
     #[test]
