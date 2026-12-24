@@ -4291,8 +4291,9 @@ mod tests {
         assert!((all.y - title.center().y).abs() < 2.0, "{all:?} {title:?}");
         assert!(all.x > title.right(), "{all:?} {title:?}");
         // La pastille du nombre garde sa hauteur, centrée elle aussi.
-        let count = h.text_rect("1\u{a0}élément").expect("pastille");
+        let count = h.session().migration.count_rect.expect("pastille");
         assert!((all.y - count.center().y).abs() < 2.0, "{all:?} {count:?}");
+        assert!(count.height() < 24.0, "{count:?}");
         h.click(all, PointerButton::Primary);
         h.settle();
         assert_eq!(listed(&h), 2);

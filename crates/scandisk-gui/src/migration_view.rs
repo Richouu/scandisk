@@ -238,8 +238,9 @@ pub struct MigrationView {
     first_unfolded: bool,
     /// Élément choisi parmi ceux du problème déplié.
     pub list: FileList,
-    /// Rectangles des lignes au dernier affichage (tests).
+    /// Rectangles des lignes et du nombre au dernier affichage (tests).
     pub(crate) issue_rects: Vec<(Issue, Rect)>,
+    pub(crate) count_rect: Option<Rect>,
 }
 
 impl MigrationView {
@@ -606,7 +607,7 @@ impl MigrationView {
                 ui.spacing_mut().interact_size.y = height;
                 ui.label(egui::RichText::new(text::GUI_COPY_TITLE.get()).semibold());
                 if shown.count > 0 {
-                    count_pill(ui, shown.count as u64);
+                    self.count_rect = Some(count_pill(ui, shown.count as u64));
                 }
                 if !hidden {
                     return;
@@ -1056,19 +1057,22 @@ fn tiles(ui: &mut egui::Ui, values: &[(&str, String)]) {
 }
 
 /// Nombre d'éléments à vérifier, dans une pastille orange.
-fn count_pill(ui: &mut egui::Ui, count: u64) {
+fn count_pill(ui: &mut egui::Ui, count: u64) -> Rect {
     let tint = &Palette::of(ui).warning;
     let word = text::plural(count, &text::ITEM_ONE, &text::GUI_CHECK_ITEMS);
     let text = format!("{}\u{a0}{word}", format::count(count));
-    egui::Frame::new()
-        .fill(tint.background)
-        .stroke(egui::Stroke::new(1.0, tint.line))
-        .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(9, 1))
-        .show(ui, |ui| {
-            let text = egui::RichText::new(text).small().medium();
-            ui.label(text.color(tint.ink));
-        });
+    // Peinte à sa taille : un cadre prendrait toute la hauteur de la ligne.
+    let font = Weight::Medium.font(style::SMALL_SIZE);
+    let shown = ui.painter().layout_no_wrap(text.clone(), font, tint.ink);
+    let size = shown.size() + Vec2::new(20.0, 4.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, &text));
+    let line = egui::Stroke::new(1.0, tint.line);
+    let inside = egui::StrokeKind::Inside;
+    ui.painter().rect(rect, 10.0, tint.background, line, inside);
+    ui.painter()
+        .galley(rect.min + Vec2::new(10.0, 2.0), shown, tint.ink);
+    rect
 }
 
 /// Contrôle sans problème : une coche verte et une phrase discrète.
