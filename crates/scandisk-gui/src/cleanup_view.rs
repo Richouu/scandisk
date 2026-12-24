@@ -25,6 +25,10 @@ use crate::widgets::follow_focus;
 const COLUMNS: [f32; 1] = [100.0];
 /// Largeur minimale du libellé d'une catégorie.
 const LABEL_MIN: f32 = 240.0;
+/// Hauteur sous laquelle toute la page défile, au lieu de la seule liste des catégories.
+const LOW_PAGE: f32 = 300.0;
+/// Hauteur gardée alors par le détail d'une catégorie.
+const DETAIL_MIN: f32 = 240.0;
 
 fn icon(category: Category) -> Icon {
     match category {
@@ -139,6 +143,30 @@ impl CleanupView {
                 .rect
             }
         });
+        if ui.available_height() >= LOW_PAGE {
+            self.places(ui, tree, opts, menu, actions, false);
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("cleanup-page")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.places(ui, tree, opts, menu, actions, true);
+                follow_focus(ui);
+            });
+    }
+
+    /// Les emplacements trouvés, et le détail de celui qui est choisi. `low` : la page défile,
+    /// et toutes les catégories sont affichées.
+    fn places(
+        &mut self,
+        ui: &mut egui::Ui,
+        tree: &Tree,
+        opts: DisplayOptions,
+        menu: MenuState,
+        actions: &mut Vec<ViewAction>,
+        low: bool,
+    ) {
         let found = self.found(tree).to_vec();
         if found.is_empty() {
             empty_state(
@@ -182,18 +210,23 @@ impl CleanupView {
         let left = (total_width * 0.4)
             .max(table_min)
             .min((total_width - 360.0).max(table_min));
-        let height = ui.available_height();
+        let height = if low {
+            DETAIL_MIN
+        } else {
+            ui.available_height()
+        };
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
                 Vec2::new(left, height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(left);
-                    self.table(ui, &found, opts);
+                    self.table(ui, &found, opts, low);
                 },
             );
             ui.separator();
             ui.vertical(|ui| {
+                ui.set_max_height(height);
                 let Some(entry) = found.iter().find(|f| Some(f.category) == self.selected) else {
                     return;
                 };
@@ -202,7 +235,7 @@ impl CleanupView {
         });
     }
 
-    fn table(&mut self, ui: &mut egui::Ui, found: &[Found], opts: DisplayOptions) {
+    fn table(&mut self, ui: &mut egui::Ui, found: &[Found], opts: DisplayOptions, low: bool) {
         let label_width = (ui.available_width() - COLUMNS.iter().sum::<f32>()).max(LABEL_MIN);
         header(
             ui,
@@ -212,6 +245,10 @@ impl CleanupView {
             text::GUI_CLEAN_COL_WHAT.get(),
         );
         ui.spacing_mut().item_spacing.y = 0.0;
+        if low {
+            self.kinds(ui, found, opts, label_width);
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt("cleanup-kinds")
             .auto_shrink([false, false])

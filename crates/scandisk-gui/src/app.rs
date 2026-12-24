@@ -6000,10 +6000,17 @@ mod tests {
     /// Fenêtre basse et six catégories : la dernière s'atteint en défilant, et se choisit.
     #[test]
     fn the_last_cleanup_category_is_reached_in_a_low_window() {
+        // Sous Windows, un bouton de plus prend de la hauteur : 400 points le remplacent ici.
+        for height in [420.0, 400.0, 340.0] {
+            reach_the_last_cleanup_category(Vec2::new(900.0, height));
+        }
+    }
+
+    fn reach_the_last_cleanup_category(size: Vec2) {
         use scandisk_core::cleanup::{Category, Found};
         let dir = sample_dir("nettoyage-bas");
         let mut h = Harness::new(&dir);
-        h.size = Vec2::new(900.0, 420.0);
+        h.size = size;
         let items = vec![h.id_of("Gamma.txt")];
         let session = h.app.session.as_mut().expect("session");
         session.tab = Tab::Cleanup;
@@ -6025,9 +6032,11 @@ mod tests {
         for _ in 0..3 {
             h.frame(vec![]);
         }
-        let first = h.session().cleanup.rows[0].1;
+        // Dans la fenêtre la plus basse, la première catégorie est sous le bord de la page.
+        let mut over = h.session().cleanup.rows[0].1.center();
+        over.y = over.y.min(size.y - 80.0);
         for _ in 0..20 {
-            wheel(&mut h, first.center());
+            wheel(&mut h, over);
         }
         let (last, rect) = *h.session().cleanup.rows.last().expect("catégories");
         assert_eq!(last, Category::TeamsCache);
